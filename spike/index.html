@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dédalo · Spike · "El contrato"</title>
+<style>
+  :root{ --bg:#0a0a0f; --fg:#f4f4f6; --muted:#9aa0ac; --accent:#c9a24a; --card:#14141c; }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);min-height:100vh}
+  header{padding:18px 20px;border-bottom:1px solid #1e1e28;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;letter-spacing:.5px}
+  header .tag{font-size:12px;color:var(--muted)}
+  .wrap{max-width:460px;margin:0 auto;padding:18px}
+  .stage{position:relative;width:100%;aspect-ratio:9/16;background:#000;border-radius:16px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+  video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:20px;gap:12px;
+    background:linear-gradient(to top,rgba(0,0,0,.85) 0%,rgba(0,0,0,0) 45%);opacity:0;pointer-events:none;transition:opacity .4s}
+  .overlay.show{opacity:1;pointer-events:auto}
+  .q{font-size:17px;font-weight:600;margin-bottom:4px;text-shadow:0 2px 8px #000}
+  .choices{display:flex;flex-direction:column;gap:10px}
+  button.choice{appearance:none;border:1px solid rgba(255,255,255,.25);background:rgba(20,20,28,.72);color:#fff;
+    padding:14px 16px;border-radius:12px;font-size:15px;text-align:left;cursor:pointer;backdrop-filter:blur(6px);transition:.15s}
+  button.choice:hover{border-color:var(--accent);background:rgba(40,36,24,.8)}
+  .cap{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .badge{font-size:11px;padding:4px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#e9e9ee;border:1px solid rgba(255,255,255,.14)}
+  .controls{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center}
+  .controls button{appearance:none;border:1px solid #2a2a36;background:var(--card);color:var(--fg);padding:9px 13px;border-radius:9px;font-size:13px;cursor:pointer}
+  .controls button:hover{border-color:var(--accent)}
+  .controls .sep{flex:1}
+  .hint{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.5}
+  .path{color:var(--accent);font-size:12px;margin-top:6px;min-height:16px}
+  select{background:var(--card);color:var(--fg);border:1px solid #2a2a36;border-radius:8px;padding:7px 9px;font-size:13px}
+  label{font-size:12px;color:var(--muted)}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <h1>DÉDALO</h1>
+  <span class="tag">Spike · microdrama interactivo "El contrato" · 9:16 · generado con IA (gpt-image-2 → Grok Imagine Video)</span>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <div class="cap">
+      <span class="badge" id="nodeBadge">Inicio</span>
+      <span class="badge" id="modelBadge">Grok Imagine</span>
+    </div>
+    <video id="player" playsinline controls></video>
+    <div class="overlay" id="overlay">
+      <div class="q" id="question"></div>
+      <div class="choices" id="choices"></div>
+    </div>
+  </div>
+
+  <div class="path" id="pathLabel"></div>
+
+  <div class="controls">
+    <button onclick="restart()">⟲ Empezar de nuevo</button>
+    <span class="sep"></span>
+    <label>Comparar motor:&nbsp;</label>
+    <select id="engine" onchange="engineChange()">
+      <option value="grok">Grok (set completo)</option>
+      <option value="veo">Veo 3.1 Fast (solo N1 y Final A)</option>
+    </select>
+  </div>
+
+  <div class="hint">
+    Pulsa ▶ y sube el volumen. Al terminar cada clip aparecen las decisiones.<br>
+    Ruta A (Aceptar → Final A) y Ruta B (Investigar → Final B). El selector "Comparar motor"
+    reproduce los nodos N1 y Final A generados con Veo 3.1 frente a Grok.<br>
+    <b>Nota:</b> el audio es el nativo del modelo (ambiente/voz de muestra), no la voz final en español del guion.
+  </div>
+</div>
+
+<script>
+const NODES = {
+  n1:    { file:"assets/clip_n1.mp4",     veo:"assets/clip_n1_veo.mp4",     badge:"N1 · La propuesta",
+           q:"Recibes un mensaje anónimo: «No confíes en Montenegro». ¿Firmas el contrato?",
+           choices:[ {t:"Aceptar el matrimonio", go:"n2a"}, {t:"Investigar a Adrián", go:"n2b"} ] },
+  n2a:   { file:"assets/clip_n2a.mp4",    badge:"N2A · La habitación",
+           q:"Descubres una pared con fotos de tu familia. Adrián aparece detrás.",
+           choices:[ {t:"Escuchar su versión →", go:"finalA"} ] },
+  n2b:   { file:"assets/clip_n2b.mp4",    badge:"N2B · Los documentos",
+           q:"Encuentras documentos comprometedores. Suena el teléfono: es tu madre.",
+           choices:[ {t:"Enfrentar la verdad →", go:"finalB"} ] },
+  finalA:{ file:"assets/clip_finalA.mp4", veo:"assets/clip_finalA_veo.mp4", badge:"FINAL A · Un amor imposible",
+           q:"FINAL A — «Un amor imposible». Decidís huir juntos.",
+           choices:[ {t:"⟲ Volver a empezar", go:"__restart"} ] },
+  finalB:{ file:"assets/clip_finalB.mp4", badge:"FINAL B · La verdadera heredera",
+           q:"FINAL B — «La verdadera heredera». Tomas el control del imperio.",
+           choices:[ {t:"⟲ Volver a empezar", go:"__restart"} ] },
+};
+
+const player = document.getElementById('player');
+const overlay = document.getElementById('overlay');
+const question = document.getElementById('question');
+const choicesEl = document.getElementById('choices');
+const nodeBadge = document.getElementById('nodeBadge');
+const modelBadge = document.getElementById('modelBadge');
+const pathLabel = document.getElementById('pathLabel');
+let current = null, pathTaken = [];
+
+function engine(){ return document.getElementById('engine').value; }
+function engineChange(){ modelBadge.textContent = engine()==='veo' ? 'Veo 3.1 Fast' : 'Grok Imagine'; if(current) load(current,false); }
+
+function srcFor(node){
+  const n = NODES[node];
+  if(engine()==='veo' && n.veo) return n.veo;
+  return n.file;
+}
+
+function load(node, pushPath=true){
+  current = node;
+  const n = NODES[node];
+  if(pushPath){ pathTaken.push(n.badge); pathLabel.textContent = '◆ ' + pathTaken.join('  →  '); }
+  nodeBadge.textContent = n.badge;
+  modelBadge.textContent = (engine()==='veo' && n.veo) ? 'Veo 3.1 Fast' : 'Grok Imagine';
+  overlay.classList.remove('show');
+  player.src = srcFor(node);
+  player.currentTime = 0;
+  player.play().catch(()=>{});
+}
+
+function showChoices(){
+  const n = NODES[current];
+  question.textContent = n.q;
+  choicesEl.innerHTML = '';
+  n.choices.forEach(c=>{
+    const b = document.createElement('button');
+    b.className='choice'; b.textContent=c.t;
+    b.onclick=()=>{ if(c.go==='__restart'){restart();} else {load(c.go);} };
+    choicesEl.appendChild(b);
+  });
+  overlay.classList.add('show');
+}
+
+player.addEventListener('ended', showChoices);
+function restart(){ pathTaken=[]; pathLabel.textContent=''; load('n1'); }
+restart();
+</script>
+</body>
+</html>

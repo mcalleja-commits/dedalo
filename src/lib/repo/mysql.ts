@@ -1,0 +1,629 @@
+import mysql from "mysql2/promise";
+import { nanoid } from "nanoid";
+import type { Repo } from "./types";
+import type {
+  Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
+  DialogueLine, CharacterRef, Job, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+} from "@/lib/types";
+import { currentActor } from "@/lib/auth/actor-context";
+
+/** Backend MySQL sobre la BD argo (tablas dedalo_*). Para producción. */
+
+let pool: mysql.Pool | null = null;
+function db(): mysql.Pool {
+  if (!pool) {
+    pool = mysql.createPool({
+      host: process.env.DEDALO_DB_HOST ?? "127.0.0.1",
+      port: Number(process.env.DEDALO_DB_PORT ?? 3306),
+      user: process.env.DEDALO_DB_USER,
+      password: process.env.DEDALO_DB_PASSWORD,
+      database: process.env.DEDALO_DB_NAME ?? "argo",
+      connectionLimit: 8,
+      namedPlaceholders: true,
+      charset: "utf8mb4",
+    });
+  }
+  return pool;
+}
+
+const id = () => nanoid(16);
+const bool = (v: unknown) => Boolean(Number(v));
+
+async function q<T = Record<string, unknown>>(sql: string, params?: Record<string, unknown>): Promise<T[]> {
+  const [rows] = await db().query(sql, (params ?? {}) as never);
+  return rows as T[];
+}
+
+/**
+ * Obtiene created_by y updated_by del actor actual.
+ * Para insertar en MySQL (create o update).
+ */
+function auditFields(isCreate: boolean): { created_by?: string | null; updated_by?: string | null } {
+  const actor = currentActor();
+  const login = actor.login;
+  if (isCreate) {
+    return { created_by: login, updated_by: login };
+  }
+  return { updated_by: login };
+}
+
+/**
+ * Escribe una entrada de auditoría en dedalo_audit.
+ */
+async function writeAudit(
+  action: "create" | "update" | "delete",
+  entity: string,
+  entityId: string,
+  seriesId: string | null,
+  details?: Record<string, unknown>
+) {
+  const actor = currentActor();
+  await q(`INSERT INTO dedalo_audit (actor_login, actor_email, action, entity, entity_id, series_id, details)
+           VALUES (:actor_login, :actor_email, :action, :entity, :entity_id, :series_id, :details)`, {
+    actor_login: actor.login,
+    actor_email: actor.correo,
+    action,
+    entity,
+    entity_id: entityId,
+    series_id: seriesId,
+    details: details ? JSON.stringify(details) : null,
+  });
+}
+
+function mapNode(r: Record<string, unknown>): StoryNode {
+  return { ...r, is_start: bool(r.is_start), is_ending: bool(r.is_ending) } as StoryNode;
+}
+function mapShot(r: Record<string, unknown>): Shot {
+  const cids = r.character_ids;
+  const refUrls = r.reference_image_urls;
+  const refAudioUrls = r.reference_audio_urls;
+  return {
+    ...r,
+    requires_lip_sync: bool(r.requires_lip_sync),
+    clip_stale: bool(r.clip_stale),
+    cost_usd: Number(r.cost_usd ?? 0),
+    playback_speed: Number(r.playback_speed ?? 1.0),
+    character_ids: typeof cids === "string" ? JSON.parse(cids) : (cids ?? null),
+    reference_image_urls: typeof refUrls === "string" ? JSON.parse(refUrls) : (refUrls ?? null),
+    reference_audio_urls: typeof refAudioUrls === "string" ? JSON.parse(refAudioUrls) : (refAudioUrls ?? null),
+  } as Shot;
+}
+function mapLocation(r: Record<string, unknown>): SeriesLocation {
+  const refs = r.ref_image_urls;
+  return {
+    ...r,
+    ref_image_urls: typeof refs === "string" ? JSON.parse(refs) : (refs ?? null),
+  } as SeriesLocation;
+}
+function mapJob(r: Record<string, unknown>): Job {
+  const payload = r.payload;
+  return {
+    ...r,
+    attempts: Number(r.attempts ?? 0),
+    cost_usd: Number(r.cost_usd ?? 0),
+    payload: typeof payload === "string" ? JSON.parse(payload) : (payload ?? null),
+  } as Job;
+}
+
+export class MysqlRepo implements Repo {
+  async listSeries() {
+    return q<Series>("SELECT * FROM dedalo_series ORDER BY updated_at DESC");
+  }
+  async getSeries(sid: string) {
+    return (await q<Series>("SELECT * FROM dedalo_series WHERE id=:id", { id: sid }))[0] ?? null;
+  }
+  async createSeries(i: Partial<Series> & { title: string }) {
+    const row = {
+      id: i.id ?? id(), title: i.title, logline: i.logline ?? null, synopsis: i.synopsis ?? null,
+      genre: i.genre ?? null, tone: i.tone ?? null, format: i.format ?? "interactive",
+      type: i.type ?? "serie", age_rating: i.age_rating ?? null,
+      language: i.language ?? "es-ES", aspect_ratio: i.aspect_ratio ?? "9:16",
+      status: i.status ?? "draft", cover_url: i.cover_url ?? null, owner: i.owner ?? null,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_series (id,title,logline,synopsis,genre,tone,format,type,age_rating,language,aspect_ratio,status,cover_url,owner,created_by,updated_by)
+             VALUES (:id,:title,:logline,:synopsis,:genre,:tone,:format,:type,:age_rating,:language,:aspect_ratio,:status,:cover_url,:owner,:created_by,:updated_by)`, row);
+    await writeAudit("create", "series", row.id, row.id, { title: row.title });
+    return (await this.getSeries(row.id))!;
+  }
+  async updateSeries(sid: string, patch: Partial<Series>) {
+    await updateRow("dedalo_series", sid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "series", sid, sid, { keys: Object.keys(patch) });
+    return (await this.getSeries(sid))!;
+  }
+
+  async listCharacters(seriesId: string) {
+    return q<Character>("SELECT * FROM dedalo_characters WHERE series_id=:s ORDER BY created_at", { s: seriesId });
+  }
+  async createCharacter(i: Partial<Character> & { series_id: string; name: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, age: i.age ?? null, role: i.role ?? null,
+      description: i.description ?? null, image_prompt: i.image_prompt ?? null,
+      base_image_url: i.base_image_url ?? null, voice_id: i.voice_id ?? null,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_characters (id,series_id,name,age,role,description,image_prompt,base_image_url,voice_id,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:age,:role,:description,:image_prompt,:base_image_url,:voice_id,:created_by,:updated_by)`, row);
+    await writeAudit("create", "character", row.id, row.series_id, { name: row.name });
+    return (await q<Character>("SELECT * FROM dedalo_characters WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateCharacter(cid: string, patch: Partial<Character>) {
+    const c = (await q<Character>("SELECT series_id FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
+    await updateRow("dedalo_characters", cid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "character", cid, c?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q<Character>("SELECT * FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
+  }
+  async deleteCharacter(cid: string) {
+    const c = (await q<Character>("SELECT series_id FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
+    await q("DELETE FROM dedalo_characters WHERE id=:id", { id: cid });
+    if (c) await writeAudit("delete", "character", cid, c.series_id);
+  }
+
+  async listLocations(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_locations WHERE series_id=:s", { s: seriesId })).map(mapLocation);
+  }
+  async createLocation(i: Partial<SeriesLocation> & { series_id: string; name: string }) {
+    // NOTA: si la tabla es anterior a los ángulos múltiples de localización, aplicar:
+    //   ALTER TABLE dedalo_locations ADD COLUMN ref_image_urls JSON NULL;
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
+      image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
+      ref_image_urls: i.ref_image_urls ? JSON.stringify(i.ref_image_urls) : null,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_locations (id,series_id,name,description,image_prompt,image_url,ref_image_urls,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:ref_image_urls,:created_by,:updated_by)`, row);
+    await writeAudit("create", "location", row.id, row.series_id, { name: row.name });
+    return (await q("SELECT * FROM dedalo_locations WHERE id=:id", { id: row.id })).map(mapLocation)[0];
+  }
+  async updateLocation(lid: string, patch: Partial<SeriesLocation>) {
+    const l = (await q<SeriesLocation>("SELECT series_id FROM dedalo_locations WHERE id=:id", { id: lid }))[0];
+    const p: Record<string, unknown> = { ...patch };
+    if ("ref_image_urls" in p && p.ref_image_urls) p.ref_image_urls = JSON.stringify(p.ref_image_urls);
+    await updateRow("dedalo_locations", lid, { ...p, ...auditFields(false) });
+    await writeAudit("update", "location", lid, l?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q("SELECT * FROM dedalo_locations WHERE id=:id", { id: lid })).map(mapLocation)[0];
+  }
+  async deleteLocation(lid: string) {
+    const l = (await q<SeriesLocation>("SELECT series_id FROM dedalo_locations WHERE id=:id", { id: lid }))[0];
+    await q("DELETE FROM dedalo_locations WHERE id=:id", { id: lid });
+    if (l) await writeAudit("delete", "location", lid, l.series_id);
+  }
+
+  async listProps(seriesId: string) {
+    return q<Prop>("SELECT * FROM dedalo_props WHERE series_id=:s", { s: seriesId });
+  }
+  async createProp(i: Partial<Prop> & { series_id: string; name: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
+      image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_props (id,series_id,name,description,image_prompt,image_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:created_by,:updated_by)`, row);
+    await writeAudit("create", "prop", row.id, row.series_id, { name: row.name });
+    return (await q<Prop>("SELECT * FROM dedalo_props WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateProp(pid: string, patch: Partial<Prop>) {
+    const p = (await q<Prop>("SELECT series_id FROM dedalo_props WHERE id=:id", { id: pid }))[0];
+    await updateRow("dedalo_props", pid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "prop", pid, p?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q<Prop>("SELECT * FROM dedalo_props WHERE id=:id", { id: pid }))[0];
+  }
+  async deleteProp(pid: string) {
+    const p = (await q<Prop>("SELECT series_id FROM dedalo_props WHERE id=:id", { id: pid }))[0];
+    await q("DELETE FROM dedalo_props WHERE id=:id", { id: pid });
+    if (p) await writeAudit("delete", "prop", pid, p.series_id);
+  }
+
+  async listVariables(seriesId: string) {
+    return q<Variable>("SELECT * FROM dedalo_variables WHERE series_id=:s", { s: seriesId });
+  }
+  async createVariable(i: Partial<Variable> & { series_id: string; name: string }) {
+    const row = { id: i.id ?? id(), series_id: i.series_id, name: i.name, initial_value: i.initial_value ?? null, description: i.description ?? null, ...auditFields(true) };
+    await q(`INSERT INTO dedalo_variables (id,series_id,name,initial_value,description,created_by,updated_by) VALUES (:id,:series_id,:name,:initial_value,:description,:created_by,:updated_by)`, row);
+    await writeAudit("create", "variable", row.id, row.series_id, { name: row.name });
+    return (await q<Variable>("SELECT * FROM dedalo_variables WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateVariable(vid: string, patch: Partial<Variable>) {
+    const v = (await q<Variable>("SELECT series_id FROM dedalo_variables WHERE id=:id", { id: vid }))[0];
+    await updateRow("dedalo_variables", vid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "variable", vid, v?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q<Variable>("SELECT * FROM dedalo_variables WHERE id=:id", { id: vid }))[0];
+  }
+  async deleteVariable(vid: string) {
+    const v = (await q<Variable>("SELECT series_id FROM dedalo_variables WHERE id=:id", { id: vid }))[0];
+    await q("DELETE FROM dedalo_variables WHERE id=:id", { id: vid });
+    if (v) await writeAudit("delete", "variable", vid, v.series_id);
+  }
+
+  async listNodes(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_nodes WHERE series_id=:s", { s: seriesId })).map(mapNode);
+  }
+  async getNode(nid: string) {
+    const r = (await q("SELECT * FROM dedalo_nodes WHERE id=:id", { id: nid }))[0];
+    return r ? mapNode(r) : null;
+  }
+  async getNodeByCode(seriesId: string, code: string) {
+    const r = (await q("SELECT * FROM dedalo_nodes WHERE series_id=:s AND code=:c", { s: seriesId, c: code }))[0];
+    return r ? mapNode(r) : null;
+  }
+  async createNode(i: Partial<StoryNode> & { series_id: string; code: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, code: i.code, title: i.title ?? null, summary: i.summary ?? null,
+      script: i.script ?? null, location_id: i.location_id ?? null, is_start: i.is_start ? 1 : 0,
+      is_ending: i.is_ending ? 1 : 0, ending_label: i.ending_label ?? null,
+      decision_prompt: i.decision_prompt ?? null, decision_cue: i.decision_cue ?? "end",
+      pos_x: i.pos_x ?? 0, pos_y: i.pos_y ?? 0,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_nodes (id,series_id,code,title,summary,script,location_id,is_start,is_ending,ending_label,decision_prompt,decision_cue,pos_x,pos_y,created_by,updated_by)
+             VALUES (:id,:series_id,:code,:title,:summary,:script,:location_id,:is_start,:is_ending,:ending_label,:decision_prompt,:decision_cue,:pos_x,:pos_y,:created_by,:updated_by)`, row);
+    await writeAudit("create", "node", row.id, row.series_id, { code: row.code, title: row.title });
+    return (await this.getNode(row.id))!;
+  }
+  async updateNode(nid: string, patch: Partial<StoryNode>) {
+    const n = (await q("SELECT series_id FROM dedalo_nodes WHERE id=:id", { id: nid }))[0] as { series_id: string } | undefined;
+    const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
+    if ("is_start" in p) p.is_start = p.is_start ? 1 : 0;
+    if ("is_ending" in p) p.is_ending = p.is_ending ? 1 : 0;
+    await updateRow("dedalo_nodes", nid, p);
+    await writeAudit("update", "node", nid, n?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await this.getNode(nid))!;
+  }
+  async deleteNode(nid: string) {
+    const n = (await q("SELECT series_id FROM dedalo_nodes WHERE id=:id", { id: nid }))[0] as { series_id: string } | undefined;
+    // cascada: decisiones entrantes/salientes, planos y líneas del nodo
+    await q("DELETE FROM dedalo_choices WHERE from_node_id=:n OR to_node_id=:n", { n: nid });
+    await q("DELETE FROM dedalo_shots WHERE node_id=:n", { n: nid });
+    await q("DELETE FROM dedalo_lines WHERE node_id=:n", { n: nid });
+    await q("DELETE FROM dedalo_nodes WHERE id=:n", { n: nid });
+    if (n) await writeAudit("delete", "node", nid, n.series_id, { cascade: true });
+  }
+
+  async listChoices(seriesId: string) {
+    return q<Choice>("SELECT * FROM dedalo_choices WHERE series_id=:s ORDER BY order_index", { s: seriesId });
+  }
+  async createChoice(i: Partial<Choice> & { series_id: string; from_node_id: string; to_node_id: string; label: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, from_node_id: i.from_node_id, to_node_id: i.to_node_id,
+      label: i.label, effect: i.effect ?? null, order_index: i.order_index ?? 0,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_choices (id,series_id,from_node_id,to_node_id,label,effect,order_index,created_by,updated_by)
+             VALUES (:id,:series_id,:from_node_id,:to_node_id,:label,:effect,:order_index,:created_by,:updated_by)`, row);
+    await writeAudit("create", "choice", row.id, row.series_id, { from: row.from_node_id, to: row.to_node_id, label: row.label });
+    return (await q<Choice>("SELECT * FROM dedalo_choices WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateChoice(cid: string, patch: Partial<Choice>) {
+    const c = (await q<Choice>("SELECT series_id FROM dedalo_choices WHERE id=:id", { id: cid }))[0];
+    await updateRow("dedalo_choices", cid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "choice", cid, c?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q<Choice>("SELECT * FROM dedalo_choices WHERE id=:id", { id: cid }))[0];
+  }
+  async deleteChoice(cid: string) {
+    const c = (await q<Choice>("SELECT series_id FROM dedalo_choices WHERE id=:id", { id: cid }))[0];
+    await q("DELETE FROM dedalo_choices WHERE id=:id", { id: cid });
+    if (c) await writeAudit("delete", "choice", cid, c.series_id);
+  }
+
+  async listShots(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_shots WHERE series_id=:s ORDER BY order_index", { s: seriesId })).map(mapShot);
+  }
+  async createShot(i: Partial<Shot> & { series_id: string; node_id: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, node_id: i.node_id, order_index: i.order_index ?? 0,
+      shot_type: i.shot_type ?? null, duration_seconds: i.duration_seconds ?? 5, description: i.description ?? null,
+      frame_prompt: i.frame_prompt ?? null, motion_prompt: i.motion_prompt ?? null,
+      tech_prompt: i.tech_prompt ?? null, aspect_ratio: i.aspect_ratio ?? null, dialogue: i.dialogue ?? null,
+      character_ids: i.character_ids ? JSON.stringify(i.character_ids) : null, camera_motion: i.camera_motion ?? null,
+      requires_lip_sync: i.requires_lip_sync ? 1 : 0, provider: i.provider ?? null,
+      model: i.model ?? null, resolution: i.resolution ?? null, reference_mode: i.reference_mode ?? null,
+      reference_image_urls: i.reference_image_urls ? JSON.stringify(i.reference_image_urls) : null,
+      playback_speed: i.playback_speed ?? 1.0,
+      generation_mode: i.generation_mode ?? null,
+      last_frame_url: i.last_frame_url ?? null,
+      reference_audio_urls: i.reference_audio_urls ? JSON.stringify(i.reference_audio_urls) : null,
+      transition: i.transition ?? "continue",
+      context: i.context ?? null,
+      location_id: i.location_id ?? null,
+      clip_stale: i.clip_stale ? 1 : 0,
+      status: i.status ?? "planned", cost_usd: i.cost_usd ?? 0,
+      ...auditFields(true),
+    };
+    // NOTA: requiere
+    //   ALTER TABLE dedalo_shots ADD COLUMN transition VARCHAR(16) NULL DEFAULT 'continue';
+    //   ALTER TABLE dedalo_shots ADD COLUMN context TEXT NULL;
+    //   ALTER TABLE dedalo_shots ADD COLUMN location_id VARCHAR(64) NULL;
+    //   ALTER TABLE dedalo_shots ADD COLUMN clip_stale TINYINT(1) NOT NULL DEFAULT 0;
+    //   ALTER TABLE dedalo_shots ADD COLUMN tech_prompt TEXT NULL;
+    //   ALTER TABLE dedalo_shots ADD COLUMN aspect_ratio VARCHAR(16) NULL;
+    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,last_frame_url,reference_audio_urls,transition,context,location_id,clip_stale,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:last_frame_url,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await writeAudit("create", "shot", row.id, row.series_id, { node_id: row.node_id, order_index: row.order_index });
+    return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
+  }
+  async updateShot(sid: string, patch: Partial<Shot>) {
+    const s = (await q("SELECT series_id FROM dedalo_shots WHERE id=:id", { id: sid }))[0] as { series_id: string } | undefined;
+    const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
+    if ("character_ids" in p && p.character_ids) p.character_ids = JSON.stringify(p.character_ids);
+    if ("reference_image_urls" in p && p.reference_image_urls) p.reference_image_urls = JSON.stringify(p.reference_image_urls);
+    if ("reference_audio_urls" in p && p.reference_audio_urls) p.reference_audio_urls = JSON.stringify(p.reference_audio_urls);
+    if ("requires_lip_sync" in p) p.requires_lip_sync = p.requires_lip_sync ? 1 : 0;
+    if ("clip_stale" in p) p.clip_stale = p.clip_stale ? 1 : 0;
+    await updateRow("dedalo_shots", sid, p);
+    await writeAudit("update", "shot", sid, s?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: sid })).map(mapShot)[0];
+  }
+  async deleteShot(sid: string) {
+    const s = (await q("SELECT series_id FROM dedalo_shots WHERE id=:id", { id: sid }))[0] as { series_id: string } | undefined;
+    await q("DELETE FROM dedalo_lines WHERE shot_id=:id", { id: sid }); // cascada: el habla cuelga del plano
+    await q("DELETE FROM dedalo_shots WHERE id=:id", { id: sid });
+    if (s) await writeAudit("delete", "shot", sid, s.series_id);
+  }
+
+  async listLines(seriesId: string) {
+    return q<DialogueLine>("SELECT * FROM dedalo_lines WHERE series_id=:s ORDER BY order_index", { s: seriesId });
+  }
+  async createLine(i: Partial<DialogueLine> & { series_id: string; node_id: string; text: string }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, node_id: i.node_id, shot_id: i.shot_id ?? null, order_index: i.order_index ?? 0,
+      kind: i.kind ?? "dialogue", character_id: i.character_id ?? null, speaker: i.speaker ?? null,
+      text: i.text, voice_id: i.voice_id ?? null, direction: i.direction ?? null,
+      audio_url: i.audio_url ?? null, status: i.status ?? "pending", cost_usd: i.cost_usd ?? 0,
+      ...auditFields(true),
+    };
+    // NOTA: requiere columna `shot_id` en dedalo_lines (ALTER TABLE dedalo_lines ADD COLUMN shot_id VARCHAR(40) NULL).
+    await q(`INSERT INTO dedalo_lines (id,series_id,node_id,shot_id,order_index,kind,character_id,speaker,text,voice_id,direction,audio_url,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:shot_id,:order_index,:kind,:character_id,:speaker,:text,:voice_id,:direction,:audio_url,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await writeAudit("create", "line", row.id, row.series_id, { node_id: row.node_id, speaker: row.speaker });
+    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateLine(lid: string, patch: Partial<DialogueLine>) {
+    const l = (await q<DialogueLine>("SELECT series_id FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
+    await updateRow("dedalo_lines", lid, { ...patch, ...auditFields(false) });
+    await writeAudit("update", "line", lid, l?.series_id ?? null, { keys: Object.keys(patch) });
+    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
+  }
+  async deleteLine(lid: string) {
+    const l = (await q<DialogueLine>("SELECT series_id FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
+    await q("DELETE FROM dedalo_lines WHERE id=:id", { id: lid });
+    if (l) await writeAudit("delete", "line", lid, l.series_id);
+  }
+
+  async listCharacterRefs(characterId: string) {
+    return q<CharacterRef>("SELECT * FROM dedalo_character_refs WHERE character_id=:c ORDER BY created_at", { c: characterId });
+  }
+  async createCharacterRef(i: Partial<CharacterRef> & { character_id: string; kind: CharacterRef["kind"]; url: string }) {
+    const row = {
+      id: i.id ?? id(), character_id: i.character_id, kind: i.kind, url: i.url, note: i.note ?? null,
+    };
+    await q(`INSERT INTO dedalo_character_refs (id,character_id,kind,url,note) VALUES (:id,:character_id,:kind,:url,:note)`, row);
+    return (await q<CharacterRef>("SELECT * FROM dedalo_character_refs WHERE id=:id", { id: row.id }))[0];
+  }
+  async updateCharacterRef(rid: string, patch: Partial<CharacterRef>) {
+    await updateRow("dedalo_character_refs", rid, patch);
+    return (await q<CharacterRef>("SELECT * FROM dedalo_character_refs WHERE id=:id", { id: rid }))[0];
+  }
+  async deleteCharacterRef(rid: string) {
+    await q("DELETE FROM dedalo_character_refs WHERE id=:id", { id: rid });
+  }
+
+  async listJobs(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_jobs WHERE series_id=:s ORDER BY created_at DESC", { s: seriesId })).map(mapJob);
+  }
+  async getJob(jid: string) {
+    const r = (await q("SELECT * FROM dedalo_jobs WHERE id=:id", { id: jid }))[0];
+    return r ? mapJob(r) : null;
+  }
+  async createJob(i: Partial<Job> & { series_id: string; kind: Job["kind"] }) {
+    const actor = currentActor();
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, kind: i.kind, provider: i.provider ?? null,
+      model: i.model ?? null, payload: i.payload ? JSON.stringify(i.payload) : null,
+      ext_job_id: i.ext_job_id ?? null, status: i.status ?? "pending", attempts: i.attempts ?? 0,
+      cost_usd: i.cost_usd ?? 0, result_url: i.result_url ?? null, error: i.error ?? null,
+      node_id: i.node_id ?? null, shot_id: i.shot_id ?? null,
+      created_by: actor.login,
+    };
+    await q(`INSERT INTO dedalo_jobs (id,series_id,kind,provider,model,payload,ext_job_id,status,attempts,cost_usd,result_url,error,node_id,shot_id,created_by)
+             VALUES (:id,:series_id,:kind,:provider,:model,:payload,:ext_job_id,:status,:attempts,:cost_usd,:result_url,:error,:node_id,:shot_id,:created_by)`, row);
+    await writeAudit("create", "job", row.id, row.series_id, { kind: row.kind });
+    return (await this.getJob(row.id))!;
+  }
+  async updateJob(jid: string, patch: Partial<Job>) {
+    const p: Record<string, unknown> = { ...patch };
+    if ("payload" in p && p.payload) p.payload = JSON.stringify(p.payload);
+    await updateRow("dedalo_jobs", jid, p);
+    // No se audita updateJob porque son actualizaciones del sistema (status, result_url, etc.)
+    return (await this.getJob(jid))!;
+  }
+  async deleteJob(jid: string) {
+    const j = (await q("SELECT series_id FROM dedalo_jobs WHERE id=:id", { id: jid }))[0] as { series_id: string } | undefined;
+    await q("DELETE FROM dedalo_jobs WHERE id=:id", { id: jid });
+    if (j) await writeAudit("delete", "job", jid, j.series_id);
+  }
+
+  async getGraph(seriesId: string): Promise<SeriesGraph | null> {
+    const series = await this.getSeries(seriesId);
+    if (!series) return null;
+    const characters = await this.listCharacters(seriesId);
+    const character_refs: Record<string, import("@/lib/types").CharacterRef[]> = {};
+    for (const c of characters) character_refs[c.id] = await this.listCharacterRefs(c.id);
+    return {
+      series,
+      characters,
+      locations: await this.listLocations(seriesId),
+      props: await this.listProps(seriesId),
+      variables: await this.listVariables(seriesId),
+      nodes: await this.listNodes(seriesId),
+      choices: await this.listChoices(seriesId),
+      shots: await this.listShots(seriesId),
+      lines: await this.listLines(seriesId),
+      character_refs,
+    };
+  }
+
+  async createSession(i: Partial<ChatSession>) {
+    const row = { id: i.id ?? id(), series_id: i.series_id ?? null, title: i.title ?? null, llm_ref: i.llm_ref ?? null, cost_usd: i.cost_usd ?? 0 };
+    await q(`INSERT INTO dedalo_sessions (id,series_id,title,llm_ref,cost_usd) VALUES (:id,:series_id,:title,:llm_ref,:cost_usd)`, row);
+    return (await q<ChatSession>("SELECT * FROM dedalo_sessions WHERE id=:id", { id: row.id }))[0];
+  }
+  async getSession(sid: string) {
+    return (await q<ChatSession>("SELECT * FROM dedalo_sessions WHERE id=:id", { id: sid }))[0] ?? null;
+  }
+  async listSessions(seriesId: string) {
+    return q<ChatSession>("SELECT * FROM dedalo_sessions WHERE series_id=:s ORDER BY created_at", { s: seriesId });
+  }
+  async addSessionCost(sid: string, delta: number) {
+    await q("UPDATE dedalo_sessions SET cost_usd = cost_usd + :d WHERE id=:id", { d: delta, id: sid });
+  }
+  async appendMessage(sessionId: string, role: ChatMessage["role"], content: unknown) {
+    const row = { id: id(), session_id: sessionId, role, content: JSON.stringify(content) };
+    await q(`INSERT INTO dedalo_messages (id,session_id,role,content) VALUES (:id,:session_id,:role,:content)`, row);
+    return { ...row, content, created_at: new Date().toISOString() } as ChatMessage;
+  }
+  async listMessages(sessionId: string) {
+    const rows = await q("SELECT * FROM dedalo_messages WHERE session_id=:s ORDER BY created_at", { s: sessionId });
+    return rows.map((r) => ({ ...r, content: typeof r.content === "string" ? JSON.parse(r.content) : r.content })) as ChatMessage[];
+  }
+
+  // Provider Auth (OAuth) — cifrado opcional con DEDALO_SECRET_KEY
+  async getProviderAuth(provider: string): Promise<ProviderAuth | null> {
+    const rows = await q("SELECT * FROM dedalo_provider_auth WHERE provider=:p", { p: provider });
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    return decryptProviderAuthMySQL({
+      provider: String(row.provider),
+      client_information: typeof row.client_information === "string" ? JSON.parse(row.client_information) : row.client_information,
+      tokens: typeof row.tokens === "string" ? JSON.parse(row.tokens) : row.tokens,
+      code_verifier: row.code_verifier ? String(row.code_verifier) : null,
+      account: row.account ? String(row.account) : null,
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
+    });
+  }
+
+  async saveProviderAuth(provider: string, patch: Partial<ProviderAuth>): Promise<ProviderAuth> {
+    const existing = await this.getProviderAuth(provider);
+    const row: ProviderAuth = {
+      provider,
+      client_information: patch.client_information !== undefined ? patch.client_information : (existing?.client_information ?? null),
+      tokens: patch.tokens !== undefined ? patch.tokens : (existing?.tokens ?? null),
+      code_verifier: patch.code_verifier !== undefined ? patch.code_verifier : (existing?.code_verifier ?? null),
+      account: patch.account !== undefined ? patch.account : (existing?.account ?? null),
+      created_at: existing?.created_at ?? new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    // Cifra antes de guardar
+    const encrypted = encryptProviderAuthMySQL(row);
+    const dbRow = {
+      provider,
+      client_information: encrypted.client_information ? JSON.stringify(encrypted.client_information) : null,
+      tokens: encrypted.tokens ? JSON.stringify(encrypted.tokens) : null,
+      code_verifier: encrypted.code_verifier,
+      account: encrypted.account,
+    };
+
+    if (existing) {
+      await q(`UPDATE dedalo_provider_auth SET client_information=:client_information, tokens=:tokens, code_verifier=:code_verifier, account=:account WHERE provider=:provider`, dbRow);
+    } else {
+      await q(`INSERT INTO dedalo_provider_auth (provider, client_information, tokens, code_verifier, account) VALUES (:provider, :client_information, :tokens, :code_verifier, :account)`, dbRow);
+    }
+
+    return row; // devuelve sin cifrar
+  }
+
+  async deleteProviderAuth(provider: string): Promise<void> {
+    await q("DELETE FROM dedalo_provider_auth WHERE provider=:p", { p: provider });
+  }
+
+  // Audit (trazabilidad)
+  async appendAudit(entry: Omit<AuditEntry, "id" | "created_at">): Promise<void> {
+    await q(`INSERT INTO dedalo_audit (actor_login, actor_email, action, entity, entity_id, series_id, details)
+             VALUES (:actor_login, :actor_email, :action, :entity, :entity_id, :series_id, :details)`, {
+      actor_login: entry.actor_login ?? null,
+      actor_email: entry.actor_email ?? null,
+      action: entry.action,
+      entity: entry.entity,
+      entity_id: entry.entity_id,
+      series_id: entry.series_id ?? null,
+      details: entry.details ? JSON.stringify(entry.details) : null,
+    });
+  }
+
+  async listAudit(seriesId: string, limit = 100): Promise<AuditEntry[]> {
+    const rows = await q<AuditEntry>(
+      `SELECT * FROM dedalo_audit WHERE series_id=:s ORDER BY created_at DESC LIMIT :limit`,
+      { s: seriesId, limit }
+    );
+    return rows.map((r) => ({
+      ...r,
+      details: r.details && typeof r.details === "string" ? JSON.parse(r.details as string) : (r.details ?? null),
+    }));
+  }
+}
+
+/** UPDATE dinámico y seguro: solo columnas de una allowlist implícita (claves del patch). */
+async function updateRow(table: string, rowId: string, patch: Record<string, unknown>) {
+  const keys = Object.keys(patch).filter((k) => k !== "id" && /^[a-z_]+$/.test(k));
+  if (keys.length === 0) return;
+  const sets = keys.map((k) => `\`${k}\` = :${k}`).join(", ");
+  await q(`UPDATE \`${table}\` SET ${sets} WHERE id = :__id`, { ...patch, __id: rowId });
+}
+
+// Cifrado opcional con AES-256-GCM (MySQL versión)
+function encryptProviderAuthMySQL(auth: Partial<ProviderAuth>): Partial<ProviderAuth> {
+  const secretKey = process.env.DEDALO_SECRET_KEY;
+  if (!secretKey) {
+    return auth;
+  }
+
+  return {
+    ...auth,
+    client_information: auth.client_information ? encryptFieldMySQL(JSON.stringify(auth.client_information), secretKey) as unknown as Record<string, unknown> : null,
+    tokens: auth.tokens ? encryptFieldMySQL(JSON.stringify(auth.tokens), secretKey) as unknown as Record<string, unknown> : null,
+  };
+}
+
+function decryptProviderAuthMySQL(auth: ProviderAuth): ProviderAuth {
+  const secretKey = process.env.DEDALO_SECRET_KEY;
+  if (!secretKey) {
+    return auth;
+  }
+
+  return {
+    ...auth,
+    client_information: auth.client_information && typeof auth.client_information === "string"
+      ? JSON.parse(decryptFieldMySQL(auth.client_information, secretKey))
+      : auth.client_information,
+    tokens: auth.tokens && typeof auth.tokens === "string"
+      ? JSON.parse(decryptFieldMySQL(auth.tokens as unknown as string, secretKey))
+      : auth.tokens,
+  };
+}
+
+function encryptFieldMySQL(plaintext: string, secretKey: string): string {
+  const crypto = require("crypto");
+  const key = crypto.scryptSync(secretKey, "salt", 32);
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  let encrypted = cipher.update(plaintext, "utf8", "hex");
+  encrypted += cipher.final("hex");
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString("hex")}:${authTag.toString("hex")}:${encrypted}`;
+}
+
+function decryptFieldMySQL(ciphertext: string, secretKey: string): string {
+  const crypto = require("crypto");
+  const [ivHex, authTagHex, encryptedHex] = ciphertext.split(":");
+  const key = crypto.scryptSync(secretKey, "salt", 32);
+  const iv = Buffer.from(ivHex, "hex");
+  const authTag = Buffer.from(authTagHex, "hex");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(authTag);
+  let decrypted = decipher.update(encryptedHex, "hex", "utf8");
+  decrypted += decipher.final("utf8");
+  return decrypted;
+}

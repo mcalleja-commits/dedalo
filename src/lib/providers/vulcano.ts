@@ -1,0 +1,422 @@
+/**
+ * VulcanoProvider: adapter HTTP contra la API interna de Vulcano.
+ *
+ * Patrón tomado de Trazzo (`agente/turno_sdk.py::_vulcano`): dirección interna de la
+ * compañía, **sin credenciales** (confianza de red — no hay API key ni token). Es el
+ * proveedor secundario (Buzzy es el primario vía OAuth MCP).
+ *
+ * Contrato:
+ *   - POST JSON a `${DEDALO_VULCANO}/model/{TextToImage|ImageToImage|TextToVideo|ImageToVideo}`
+ *     y `${DEDALO_VULCANO}/tool/get_async_response`.
+ *   - Body lleva `config:{provider,model,project,description}`.
+ *   - Imagen: SÍNCRONA → `result.content` es la URL del asset.
+ *   - Vídeo: ASÍNCRONO (`asynchronous_method:true`) → `result.async_job_struct.id`;
+ *     se pollea `tool/get_async_response` hasta que `result.content` llega
+ *     (o `result.status === "error"`).
+ *   - Envelope: `success` / `!error`; el payload real vive en `result`. En desarrollo el
+ *     PHP puede anteponer avisos al JSON → se recorta desde el primer `{`.
+ *
+ * Gating: se activa si la env var `DEDALO_VULCANO_URL` está definida (la dirección interna).
+ * Sin ella, el router usa MockProvider. No hay token.
+ */
+
+import type {
+  VideoProvider,
+  ImageProvider,
+  AudioProvider,
+  SubmitResult,
+  PollResult,
+  JobPayload,
+  ProviderCapabilities,
+} from "./types";
+
+/** Dirección interna de Vulcano (sin credenciales). Gating del router por su presencia. */
+export const VULCANO_URL = process.env.DEDALO_VULCANO_URL;
+
+const PROJECT = "dedalo";
+const PROVIDER = "grok";
+const MODELO_IMAGEN = "grok_imagine_image";
+const MODELO_VIDEO = "grok_imagine_video_15";
+
+/**
+ * Precio $/s de los modelos de vídeo BASE (grok/gemini), por id de modelo. Fuente única de verdad.
+ *
+ * El gateway HTTP de Vulcano que usa Dédalo NO expone el pricing de los modelos base
+ * (`get_models_capabilities` solo trae flags de capacidad, y la ruta de ficha con precio está
+ * restringida), así que se mantiene aquí a partir de la ficha de Vulcano. Los ROUTERS sí traen el
+ * precio dinámico en `listModels` (→ `catalog_cost`), por lo que no necesitan esta tabla.
+ */
+export const BASE_VIDEO_COST_PER_SECOND: Record<string, number> = {
+  grok_imagine_video_15: 0.08,
+  grok_imagine_video_15_lite: 0.02,
+};
+
+interface VulcanoResult {
+  content?: unknown;
+  status?: string;
+  reason?: string;
+  detail?: string;
+  async_job_struct?: { id?: string };
+  errors?: unknown;
+}
+
+/**
+ * Llama a Vulcano por su dirección interna y devuelve su `result`.
+ * Lanza si la env no está configurada, si la red falla o si Vulcano devuelve error.
+ */
+async function callVulcano(route: string, body: Record<string, unknown>): Promise<VulcanoResult> {
+  if (!VULCANO_URL) {
+    throw new Error("VulcanoProvider: DEDALO_VULCANO no configurada. Usa MockProvider.");
+  }
+
+  // El `config` siempre acarrea project + description (traza en Vulcano), preservando lo que ya traiga.
+  const config = { ...((body.config as Record<string, unknown>) ?? {}), project: PROJECT, description: "Dedalo" };
+  const payload = { ...body, config };
+
+  const t0 = Date.now();
+  const res = await fetch(`${VULCANO_URL}/${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  const elapsedMs = Date.now() - t0;
+  // Cronometraje por petición (imagen de personaje/localización es SÍNCRONA → esto es su tiempo de generación).
+  console.log(`[vulcano] ${route} → ${res.status} en ${elapsedMs}ms (${(elapsedMs / 1000).toFixed(1)}s)`);
+
+  // En desarrollo el PHP puede anteponer avisos antes del JSON: recorta desde el primer `{`.
+  const brace = text.indexOf("{");
+  if (brace < 0) throw new Error(`Vulcano devolvió una respuesta no-JSON (${res.status})`);
+  const d = JSON.parse(text.slice(brace)) as { success?: boolean; error?: unknown; result?: VulcanoResult; errors?: unknown };
+
+  const ok = d.success ?? !d.error;
+  if (!ok) {
+    const errs = (d.result as VulcanoResult | undefined)?.errors ?? d.errors ?? d.error ?? d;
+    throw new Error("Vulcano no pudo: " + JSON.stringify(errs).slice(0, 300));
+  }
+  return d.result ?? {};
+}
+
+/** Normaliza el ratio a los que acepta Vulcano; cae a 9:16 (vertical, por defecto en Dedalo). */
+function normalizeRatio(ratio?: string | null): string {
+  const allowed = ["1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "3:2"];
+  return ratio && allowed.includes(ratio) ? ratio : "9:16";
+}
+
+/**
+ * ImageRouter-vídeo exige `size` = 'auto' o 'ANCHOxALTO' (p. ej. '1024x768'); NO acepta etiquetas
+ * tipo "480p". Como cada modelo tiene sus propias combinaciones válidas (p. ej. minimax/h3 rechaza
+ * 720x1280), por defecto usamos 'auto' (el modelo elige una resolución válida) y solo respetamos un
+ * valor explícito si ya viene como ANCHOxALTO.
+ */
+function routerVideoSize(resolution?: string | null): string {
+  return resolution && /^\d+x\d+$/i.test(resolution) ? resolution.toLowerCase() : "auto";
+}
+
+/**
+ * Dimensiones píxel (width/height) a partir de la resolución ("720p", "480p"… o ya "ANCHOxALTO")
+ * y el aspect ratio ("9:16", "16:9"). Muchos modelos de ImageRouter (seedance, kling, veo, wan…)
+ * EXIGEN width y height explícitos; y calcularlos desde el 9:16 nos da por fin vídeo vertical real.
+ * 720p · 9:16 → 720×1280; 720p · 16:9 → 1280×720.
+ */
+function routerVideoDimensions(resolution?: string | null, aspectRatio?: string | null): { width: number; height: number } {
+  if (resolution && /^\d+x\d+$/i.test(resolution)) {
+    const [w, h] = resolution.toLowerCase().split("x").map(Number);
+    return { width: w, height: h };
+  }
+  const m = resolution?.match(/^(\d+)\s*p$/i);
+  const shortSide = m ? parseInt(m[1], 10) : 720;
+  const am = (aspectRatio ?? "9:16").match(/^(\d+)\s*:\s*(\d+)$/);
+  const rw = am ? parseInt(am[1], 10) : 9;
+  const rh = am ? parseInt(am[2], 10) : 16;
+  let width: number, height: number;
+  if (rw <= rh) {
+    width = shortSide;
+    height = Math.round((shortSide * rh) / rw);
+  } else {
+    height = shortSide;
+    width = Math.round((shortSide * rw) / rh);
+  }
+  return { width: width - (width % 2), height: height - (height % 2) };
+}
+
+/**
+ * Ajusta el body de VÍDEO a las claves que espera cada proveedor del gateway Vulcano.
+ * El modelo base/alias ya va en `config.model`; aquí se añade lo específico de cada driver:
+ *
+ *   grok        → resolution tal cual ("480p"); duration_seconds; aspect_ratio; image = 1 fotograma. Sin router.
+ *                 Grok Imagine Video 1.5 ya genera audio+diálogo NATIVO sin pedir nada.
+ *   wiroai      → modelo real (owner/slug, p. ej. "alibaba/happywan") en `model`; resolution en MAYÚSCULA (480P/720P/1080P).
+ *   imagerouter → modelo real en `model` (no `router_model`); duración en `seconds`; `size` ('auto' | ANCHOxALTO), NO `resolution`.
+ *   openrouter  → modelo real en `model`; aspect_ratio/duration_seconds estándar.
+ *
+ * `generate_audio` se pide a los routers cuyo modelo lo soporte (minimax/h3…); Grok no lo necesita (audio nativo).
+ */
+function applyVideoProviderParams(provider: string, body: Record<string, unknown>, job: JobPayload, duration: number): void {
+  switch (provider) {
+    case "wiroai":
+      if (job.router_model) body.model = job.router_model;
+      if (job.resolution) body.resolution = job.resolution.toUpperCase();
+      if (job.generate_audio) body.generate_audio = true;
+      break;
+    case "imagerouter": {
+      // El gateway lee el modelo real en `model` (el alias "imagerouter_dynamic" de config.model
+      // resuelve a "dynamic", que NO es ejecutable); router_model solo no basta.
+      if (job.router_model) body.model = job.router_model;
+      body.seconds = duration; // ImageRouter usa `seconds`
+      delete body.resolution; // usa `size` / width+height, no `resolution`
+      const rm = (job.router_model ?? "").toLowerCase();
+      if (/minimax/.test(rm)) {
+        // minimax exige size 'auto' y RECHAZA combinaciones width/height explícitas.
+        body.size = routerVideoSize(job.resolution);
+      } else {
+        // El resto (seedance, kling, veo, wan…) EXIGE width y height explícitos; damos ambos
+        // (más `size` = ANCHOxALTO) calculados desde resolución + ratio → vídeo vertical real.
+        const { width, height } = routerVideoDimensions(job.resolution, job.aspect_ratio);
+        body.width = width;
+        body.height = height;
+        body.size = `${width}x${height}`;
+      }
+      if (job.generate_audio) body.generate_audio = true;
+      break;
+    }
+    case "openrouter":
+      if (job.router_model) body.model = job.router_model;
+      if (job.generate_audio) body.generate_audio = true;
+      break;
+    // grok / gemini (Veo) y cualquier base: resolution/aspect_ratio/duration_seconds estándar.
+    // Grok genera audio nativo por sí solo; no hay que mandar generate_audio.
+  }
+}
+
+/**
+ * Ajusta el body de IMAGEN a las claves que espera cada proveedor.
+ *
+ *   grok        → image (URL o array de referencias); aspect_ratio. Sin resolution ni router.
+ *   wiroai      → modelo real (owner/slug) en `model`; resolution ∈ {1K,2K,4K,8K} (por defecto 2K).
+ *   imagerouter → modelo real en `router_model`; output_format=png.
+ *   openrouter  → modelo real en `router_model`.
+ */
+function applyImageProviderParams(provider: string, body: Record<string, unknown>, job: JobPayload): void {
+  switch (provider) {
+    case "wiroai":
+      if (job.router_model) body.model = job.router_model;
+      // Wiro-imagen exige una resolución tipo 1K/2K/4K/8K; si no viene en ese formato, por defecto 2K.
+      body.resolution = job.resolution && /^\d+K$/i.test(job.resolution) ? job.resolution.toUpperCase() : "2K";
+      break;
+    case "imagerouter":
+      // El gateway lee el modelo real en `model` (el alias resuelve a "dynamic", no ejecutable).
+      if (job.router_model) body.model = job.router_model;
+      body.output_format = "png";
+      break;
+    case "openrouter":
+      if (job.router_model) body.model = job.router_model;
+      break;
+    // grok / gemini y cualquier base: solo image + aspect_ratio.
+  }
+}
+
+export class VulcanoVideoProvider implements VideoProvider {
+  name = "vulcano";
+
+  capabilities(): ProviderCapabilities {
+    return {
+      provider: "vulcano",
+      display_name: "Vulcano (Grok)",
+      models: [
+        {
+          model: MODELO_VIDEO,
+          display_name: "Grok Imagine Video 1.5",
+          resolutions: ["480p", "720p", "1080p"],
+          ratios: ["9:16", "16:9", "1:1"],
+          durations: { min: 1, max: 10 },
+          generation_modes: ["t2v", "i2v"],
+          cost_per_second: BASE_VIDEO_COST_PER_SECOND[MODELO_VIDEO],
+          supports_audio: true, // Grok Imagine Video 1.5 genera audio y diálogo de forma nativa (sin flag)
+        },
+      ],
+    };
+  }
+
+  async submit(job: JobPayload): Promise<SubmitResult> {
+    // i2v/first_last/r2v parten de una imagen inicial; t2v no.
+    const base = job.frame_image_url && job.generation_mode !== "t2v" ? job.frame_image_url : "";
+    const provider = job.vulcano_provider ?? PROVIDER;
+    const model = job.model ?? MODELO_VIDEO; // en routers, el alias (p. ej. wiroai_dynamic)
+    const duration = Math.max(1, Math.min(30, job.duration_seconds ?? 4));
+
+    const body: Record<string, unknown> = {
+      config: { provider, model },
+      prompt: job.prompt,
+      aspect_ratio: normalizeRatio(job.aspect_ratio),
+      duration_seconds: duration,
+      asynchronous_method: true,
+    };
+    if (job.resolution) body.resolution = job.resolution;
+    if (base) body.image = base;
+
+    // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
+    applyVideoProviderParams(provider, body, job, duration);
+
+    const result = await callVulcano(base ? "model/ImageToVideo" : "model/TextToVideo", body);
+    const extId = result.async_job_struct?.id;
+    if (!extId) throw new Error("Vulcano no devolvió async_job_struct.id para el vídeo");
+
+    // Coste estimado para el presupuesto: modelos base por su $/s (tabla única); routers, precio de catálogo.
+    const catalog = typeof job.catalog_cost === "number" ? (job.catalog_cost as number) : undefined;
+    const baseRate = BASE_VIDEO_COST_PER_SECOND[model];
+    const cost = baseRate != null ? baseRate * duration : catalog;
+    return { extId, cost };
+  }
+
+  async poll(extId: string): Promise<PollResult> {
+    const result = await callVulcano("tool/get_async_response", {
+      result: { async_job_struct: { id: extId } },
+    });
+
+    if (result.status === "error") {
+      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
+    }
+    if (typeof result.content === "string" && result.content.startsWith("http")) {
+      return { status: "done", url: result.content };
+    }
+    return { status: "running" };
+  }
+}
+
+export class VulcanoImageProvider implements ImageProvider {
+  name = "vulcano";
+
+  capabilities(): ProviderCapabilities {
+    return {
+      provider: "vulcano",
+      display_name: "Vulcano (Grok)",
+      models: [
+        {
+          model: MODELO_IMAGEN,
+          display_name: "Grok Imagine Image",
+          resolutions: ["1024x1024", "1792x1024", "1024x1792"],
+          ratios: ["1:1", "16:9", "9:16", "3:4", "4:3"],
+          durations: { min: 0, max: 0 },
+          generation_modes: ["t2v", "i2v"],
+          cost_per_second: 0.075,
+        },
+      ],
+    };
+  }
+
+  async submit(job: JobPayload): Promise<SubmitResult> {
+    const provider = job.vulcano_provider ?? PROVIDER;
+    const model = job.model ?? MODELO_IMAGEN; // en routers, el alias (p. ej. imagerouter_dynamic)
+
+    // Entrada i2i para el fotograma: si ya hay un fotograma inicial, manda ese; si no, compón el
+    // fotograma desde las referencias https del plano (personaje/localización) para anclar la cara y
+    // estética reales en vez de inventarlas desde el texto. Vulcano acepta `image` como una URL o
+    // como array de URLs de referencia; si no hay ninguna, cae a TextToImage (solo guion).
+    const httpsRefs = (job.reference_image_urls ?? []).filter(
+      (u): u is string => typeof u === "string" && u.startsWith("https://"),
+    );
+    const imageInput: string | string[] =
+      job.frame_image_url
+        ? job.frame_image_url
+        : httpsRefs.length === 1
+          ? httpsRefs[0]
+          : httpsRefs; // 0 → [] (TextToImage); >1 → array de referencias
+    const hasImage = Array.isArray(imageInput) ? imageInput.length > 0 : !!imageInput;
+
+    const body: Record<string, unknown> = {
+      config: { provider, model },
+      prompt: job.prompt,
+      aspect_ratio: normalizeRatio(job.aspect_ratio ?? "1:1"),
+    };
+    if (hasImage) body.image = imageInput;
+
+    // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
+    applyImageProviderParams(provider, body, job);
+
+    const result = await callVulcano(hasImage ? "model/ImageToImage" : "model/TextToImage", body);
+    const catalog = typeof job.catalog_cost === "number" ? (job.catalog_cost as number) : 0.075;
+
+    // Grok/ImageRouter devuelven la URL directa (síncrono). Wiro es asíncrono → async_job_struct.id.
+    const url = result.content;
+    if (typeof url === "string" && url.startsWith("http")) {
+      return { extId: `sync:${url}`, cost: catalog };
+    }
+    const extId = result.async_job_struct?.id;
+    if (extId) return { extId, cost: catalog };
+    throw new Error("Vulcano no devolvió ni URL de imagen ni async_job_struct.id");
+  }
+
+  async poll(extId: string): Promise<PollResult> {
+    // El coste ya lo fijó submit (catalog_cost del modelo: Grok 0.075, nano-banana ~0.034). No lo
+    // machacamos aquí: al no devolver `cost`, el tick conserva el cost_usd registrado al encolar.
+    if (extId.startsWith("sync:")) {
+      return { status: "done", url: extId.slice("sync:".length) };
+    }
+    // Por robustez: si alguna vez llegara async, se consulta igual.
+    const result = await callVulcano("tool/get_async_response", {
+      result: { async_job_struct: { id: extId } },
+    });
+    if (result.status === "error") {
+      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
+    }
+    if (typeof result.content === "string" && result.content.startsWith("http")) {
+      return { status: "done", url: result.content };
+    }
+    return { status: "running" };
+  }
+}
+
+export class VulcanoAudioProvider implements AudioProvider {
+  name = "vulcano";
+
+  capabilities(): ProviderCapabilities {
+    return {
+      provider: "vulcano",
+      display_name: "Vulcano (TTS)",
+      models: [
+        {
+          model: "elevenlabs_tts",
+          display_name: "ElevenLabs TTS",
+          resolutions: [],
+          ratios: [],
+          durations: { min: 1, max: 300 },
+          generation_modes: ["t2v"],
+          cost_per_second: 0.015,
+        },
+      ],
+    };
+  }
+
+  async submit(job: JobPayload): Promise<SubmitResult> {
+    const body: Record<string, unknown> = {
+      config: { provider: "elevenlabs", model: "elevenlabs_tts" },
+      prompt: job.prompt,
+    };
+    if (job.voiceId) body.id = job.voiceId;
+
+    // TTS es síncrono en Vulcano: URL directa en result.content.
+    const result = await callVulcano("model/TextToSpeech", body);
+    const url = result.content;
+    if (typeof url !== "string" || !url.startsWith("http")) {
+      throw new Error("Vulcano no devolvió la URL del audio");
+    }
+    return { extId: `sync:${url}`, cost: 0.05 };
+  }
+
+  async poll(extId: string): Promise<PollResult> {
+    if (extId.startsWith("sync:")) {
+      return { status: "done", url: extId.slice("sync:".length), cost: 0.05 };
+    }
+    const result = await callVulcano("tool/get_async_response", {
+      result: { async_job_struct: { id: extId } },
+    });
+    if (result.status === "error") {
+      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
+    }
+    if (typeof result.content === "string" && result.content.startsWith("http")) {
+      return { status: "done", url: result.content, cost: 0.05 };
+    }
+    return { status: "running" };
+  }
+}

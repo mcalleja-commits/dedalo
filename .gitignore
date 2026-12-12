@@ -1,0 +1,28 @@
+/node_modules
+/.next
+/out
+/build
+*.tsbuildinfo
+next-env.d.ts
+
+# dédalo
+/.data
+.env
+.env.local
+.env*.local
+
+.DS_Store
+*.pem
+npm-debug.log*
+
+# ── Media generada / artefactos pesados (viven en S3, NO en git) ──
+/public/generated/
+/public/assets/
+/public/merged/
+/public/share/
+/share/
+/spike/assets/
+
+# Claude: ajustes locales/personales (no compartir)
+.claude/settings.local.json
+.tmp/

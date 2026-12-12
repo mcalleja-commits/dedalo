@@ -1,0 +1,96 @@
+import type {
+  Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
+  DialogueLine, CharacterRef, Job, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+} from "@/lib/types";
+
+/** Contrato de persistencia. Lo implementan el backend JSON (demo) y MySQL (argo). */
+export interface Repo {
+  // Series
+  listSeries(): Promise<Series[]>;
+  getSeries(id: string): Promise<Series | null>;
+  createSeries(input: Partial<Series> & { title: string }): Promise<Series>;
+  updateSeries(id: string, patch: Partial<Series>): Promise<Series>;
+
+  // Characters
+  listCharacters(seriesId: string): Promise<Character[]>;
+  createCharacter(input: Partial<Character> & { series_id: string; name: string }): Promise<Character>;
+  updateCharacter(id: string, patch: Partial<Character>): Promise<Character>;
+  deleteCharacter(id: string): Promise<void>;
+
+  // Locations
+  listLocations(seriesId: string): Promise<SeriesLocation[]>;
+  createLocation(input: Partial<SeriesLocation> & { series_id: string; name: string }): Promise<SeriesLocation>;
+  updateLocation(id: string, patch: Partial<SeriesLocation>): Promise<SeriesLocation>;
+  deleteLocation(id: string): Promise<void>;
+
+  // Props
+  listProps(seriesId: string): Promise<Prop[]>;
+  createProp(input: Partial<Prop> & { series_id: string; name: string }): Promise<Prop>;
+  updateProp(id: string, patch: Partial<Prop>): Promise<Prop>;
+  deleteProp(id: string): Promise<void>;
+
+  // Variables
+  listVariables(seriesId: string): Promise<Variable[]>;
+  createVariable(input: Partial<Variable> & { series_id: string; name: string }): Promise<Variable>;
+  updateVariable(id: string, patch: Partial<Variable>): Promise<Variable>;
+  deleteVariable(id: string): Promise<void>;
+
+  // Nodes
+  listNodes(seriesId: string): Promise<StoryNode[]>;
+  getNode(id: string): Promise<StoryNode | null>;
+  getNodeByCode(seriesId: string, code: string): Promise<StoryNode | null>;
+  createNode(input: Partial<StoryNode> & { series_id: string; code: string }): Promise<StoryNode>;
+  updateNode(id: string, patch: Partial<StoryNode>): Promise<StoryNode>;
+  deleteNode(id: string): Promise<void>;
+
+  // Choices
+  listChoices(seriesId: string): Promise<Choice[]>;
+  createChoice(input: Partial<Choice> & { series_id: string; from_node_id: string; to_node_id: string; label: string }): Promise<Choice>;
+  updateChoice(id: string, patch: Partial<Choice>): Promise<Choice>;
+  deleteChoice(id: string): Promise<void>;
+
+  // Shots
+  listShots(seriesId: string): Promise<Shot[]>;
+  createShot(input: Partial<Shot> & { series_id: string; node_id: string }): Promise<Shot>;
+  updateShot(id: string, patch: Partial<Shot>): Promise<Shot>;
+  deleteShot(id: string): Promise<void>;
+
+  // Dialogue lines (narración + diálogos)
+  listLines(seriesId: string): Promise<DialogueLine[]>;
+  createLine(input: Partial<DialogueLine> & { series_id: string; node_id: string; text: string }): Promise<DialogueLine>;
+  updateLine(id: string, patch: Partial<DialogueLine>): Promise<DialogueLine>;
+  deleteLine(id: string): Promise<void>;
+
+  // Character refs (referencias visuales)
+  listCharacterRefs(characterId: string): Promise<CharacterRef[]>;
+  createCharacterRef(input: Partial<CharacterRef> & { character_id: string; kind: CharacterRef["kind"]; url: string }): Promise<CharacterRef>;
+  updateCharacterRef(id: string, patch: Partial<CharacterRef>): Promise<CharacterRef>;
+  deleteCharacterRef(id: string): Promise<void>;
+
+  // Jobs (cola de producción)
+  listJobs(seriesId: string): Promise<Job[]>;
+  getJob(id: string): Promise<Job | null>;
+  createJob(input: Partial<Job> & { series_id: string; kind: Job["kind"] }): Promise<Job>;
+  updateJob(id: string, patch: Partial<Job>): Promise<Job>;
+  deleteJob(id: string): Promise<void>;
+
+  // Graph
+  getGraph(seriesId: string): Promise<SeriesGraph | null>;
+
+  // Sessions & messages
+  createSession(input: Partial<ChatSession>): Promise<ChatSession>;
+  getSession(id: string): Promise<ChatSession | null>;
+  listSessions(seriesId: string): Promise<ChatSession[]>;
+  addSessionCost(id: string, deltaUsd: number): Promise<void>;
+  appendMessage(sessionId: string, role: ChatMessage["role"], content: unknown): Promise<ChatMessage>;
+  listMessages(sessionId: string): Promise<ChatMessage[]>;
+
+  // Provider Auth (OAuth)
+  getProviderAuth(provider: string): Promise<ProviderAuth | null>;
+  saveProviderAuth(provider: string, patch: Partial<ProviderAuth>): Promise<ProviderAuth>;
+  deleteProviderAuth(provider: string): Promise<void>;
+
+  // Audit (trazabilidad)
+  appendAudit(entry: Omit<AuditEntry, "id" | "created_at">): Promise<void>;
+  listAudit(seriesId: string, limit?: number): Promise<AuditEntry[]>;
+}

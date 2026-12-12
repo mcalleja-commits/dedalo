@@ -1,0 +1,161 @@
+/**
+ * Persistencia permanente de assets generados.
+ *
+ * Los proveedores (Vulcano) devuelven URLs TEMPORALES de su CDN (`cdn.vulcano-ai.com/temp/…?Expires=…`)
+ * que caducan a las pocas horas. Si las guardamos tal cual, las imágenes/vídeos dejan de verse.
+ * Aquí descargamos el asset y lo subimos a S3 con acceso público, devolviendo una URL permanente.
+ *
+ * Configuración por entorno:
+ *   DEDALO_S3_BUCKET       nombre del bucket (p. ej. test-mcalleja-contents)
+ *   DEDALO_S3_PUBLIC_BASE  base pública (p. ej. https://test-mcalleja-contents.s3.amazonaws.com)
+ *   DEDALO_S3_PREFIX       prefijo opcional dentro del bucket (por defecto "dedalo")
+ *   DEDALO_S3_ACL          ACL opcional (p. ej. "public-read"); si el bucket usa policy, déjalo vacío
+ *   DEDALO_S3_PROFILE      perfil de ~/.aws a usar SOLO para S3 (p. ej. "s3-b2c"); si se omite, usa la
+ *                          cadena por defecto (las env AWS_*, que aquí son las de Bedrock). Permite que
+ *                          S3 y el LLM usen credenciales/cuentas distintas sin meter el secreto en el repo.
+ *   DEDALO_S3_REGION       región del bucket de assets (puede diferir de AWS_REGION)
+ *
+ * Si no está configurado, o el asset no es temporal, o falla la subida, se devuelve la URL original
+ * (nunca rompe la generación).
+ */
+import { S3Client, PutObjectCommand, type ObjectCannedACL } from "@aws-sdk/client-s3";
+import { fromIni } from "@aws-sdk/credential-providers";
+import { randomUUID } from "crypto";
+import { writeFile, mkdir } from "fs/promises";
+import path from "path";
+
+// Backend de persistencia: "local" guarda en public/assets (permanente en disco del server),
+// "s3" sube al bucket público. Por defecto local hasta que S3 tenga permisos.
+const STORE = (process.env.DEDALO_ASSET_STORE || "local").trim().toLowerCase();
+const BUCKET = process.env.DEDALO_S3_BUCKET || "";
+const PUBLIC_BASE = (process.env.DEDALO_S3_PUBLIC_BASE || "").replace(/\/$/, "");
+const PREFIX = (process.env.DEDALO_S3_PREFIX || "dedalo").replace(/^\/|\/$/g, "");
+const ACL = (process.env.DEDALO_S3_ACL || "").trim();
+// Región del bucket de assets; puede diferir de AWS_REGION (que usa Bedrock para el LLM).
+const REGION = process.env.DEDALO_S3_REGION || process.env.AWS_REGION || "us-east-1";
+// Perfil de ~/.aws solo para S3 (opcional). Si está, el cliente S3 usa esas credenciales en lugar
+// de la cadena por defecto (que aquí son las env AWS_* de Bedrock, de otra cuenta sin acceso a S3).
+const PROFILE = (process.env.DEDALO_S3_PROFILE || "").trim();
+
+let _client: S3Client | null = null;
+function s3(): S3Client {
+  return (_client ??= new S3Client({
+    region: REGION,
+    ...(PROFILE ? { credentials: fromIni({ profile: PROFILE }) } : {}),
+  }));
+}
+
+/** ¿Hay S3 configurado? (bucket + base pública) */
+export function s3Configured(): boolean {
+  return !!BUCKET && !!PUBLIC_BASE;
+}
+
+/** ¿Podemos persistir assets de alguna forma? (local siempre; s3 si está configurado) */
+export function storageEnabled(): boolean {
+  return STORE === "local" || s3Configured();
+}
+
+/** ¿Es una URL efímera (CDN temporal con firma que caduca)? Las nuestras locales y las ya-en-S3 no lo son. */
+export function isEphemeral(url?: string | null): boolean {
+  if (!url) return false;
+  if (PUBLIC_BASE && url.startsWith(PUBLIC_BASE)) return false; // ya está en nuestro S3
+  return url.includes("cdn.vulcano") || /[?&]Expires=\d+/.test(url) || /[?&](X-Amz-Expires|Signature)=/.test(url);
+}
+
+/** ¿Sigue viva una URL efímera (su Expires está en el futuro)? Para las no-efímeras, true. */
+export function isAlive(url?: string | null): boolean {
+  if (!url) return false;
+  const m = url.match(/[?&]Expires=(\d+)/);
+  if (!m) return true; // sin Expires explícito: asumimos viva
+  return Number(m[1]) * 1000 > Date.now();
+}
+
+function extFromContentType(ct: string): string | null {
+  const map: Record<string, string> = {
+    "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp",
+    "image/gif": "gif", "video/mp4": "mp4", "video/webm": "webm", "audio/mpeg": "mp3",
+    "audio/mp3": "mp3", "audio/wav": "wav", "audio/webm": "weba",
+  };
+  return map[ct.split(";")[0].trim().toLowerCase()] ?? null;
+}
+
+function extFromUrl(url: string): string | null {
+  const m = url.split("?")[0].match(/\.([a-z0-9]{2,5})$/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * Descarga el asset de `url` y lo sube a S3 público; devuelve la URL permanente.
+ * Si S3 no está configurado, la URL no es efímera, o algo falla, devuelve `url` sin tocar.
+ *
+ * @param url  URL de origen (CDN temporal del proveedor).
+ * @param kind categoría para organizar el prefijo (p. ej. "image", "video", "character", "cover").
+ */
+/**
+ * Sube un objeto propio (p. ej. un HTML generado) a nuestro almacenamiento público y devuelve su URL.
+ * A diferencia de `persistAsset`, no descarga nada: recibe el cuerpo ya en memoria y lo guarda en la
+ * `key` indicada (bajo el prefijo configurado). Si S3 no está activo, lo escribe en public/ (URL relativa).
+ *
+ * @param key  ruta relativa dentro del prefijo, p. ej. "share/<token>/index.html".
+ * @param body contenido del objeto.
+ * @param contentType MIME (p. ej. "text/html; charset=utf-8").
+ */
+export async function putPublicObject(key: string, body: string | Buffer, contentType: string): Promise<string> {
+  const cleanKey = key.replace(/^\/+/, "");
+  const buf = typeof body === "string" ? Buffer.from(body, "utf-8") : body;
+  if (STORE === "s3" && s3Configured()) {
+    const fullKey = `${PREFIX}/${cleanKey}`;
+    await s3().send(
+      new PutObjectCommand({
+        Bucket: BUCKET,
+        Key: fullKey,
+        Body: buf,
+        ContentType: contentType,
+        ...(ACL ? { ACL: ACL as ObjectCannedACL } : {}),
+      }),
+    );
+    return `${PUBLIC_BASE}/${fullKey}`;
+  }
+  // Backend local: public/<key> → URL relativa.
+  const dest = path.join(process.cwd(), "public", cleanKey);
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, buf);
+  return `/${cleanKey}`;
+}
+
+export async function persistAsset(url: string, kind = "asset"): Promise<string> {
+  if (!url || !storageEnabled() || !isEphemeral(url)) return url;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`descarga ${res.status}`);
+    const ct = res.headers.get("content-type") || "application/octet-stream";
+    const body = Buffer.from(await res.arrayBuffer());
+    const ext = extFromContentType(ct) || extFromUrl(url) || "bin";
+    const safeKind = kind.replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "asset";
+    const name = `${randomUUID()}.${ext}`;
+
+    // Backend S3 (si está activado y configurado).
+    if (STORE === "s3" && s3Configured()) {
+      const key = `${PREFIX}/${safeKind}/${name}`;
+      await s3().send(
+        new PutObjectCommand({
+          Bucket: BUCKET,
+          Key: key,
+          Body: body,
+          ContentType: ct,
+          ...(ACL ? { ACL: ACL as ObjectCannedACL } : {}),
+        }),
+      );
+      return `${PUBLIC_BASE}/${key}`;
+    }
+
+    // Backend local: public/assets/<kind>/<uuid>.<ext> → URL relativa permanente.
+    const dir = path.join(process.cwd(), "public", "assets", safeKind);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, name), body);
+    return `/assets/${safeKind}/${name}`;
+  } catch (e) {
+    console.error(`[storage] persistAsset falló (${url.slice(0, 60)}…), se mantiene la URL original:`, e);
+    return url; // nunca romper la generación por un fallo de persistencia
+  }
+}

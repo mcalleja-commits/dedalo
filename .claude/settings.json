@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__buzzy__run_prompt",
+      "mcp__buzzy__generate_image",
+      "mcp__buzzy__get_task",
+      "mcp__buzzy__generate_video",
+      "mcp__buzzy__merge_videos",
+      "mcp__buzzy__bash",
+      "mcp__buzzy__export_file",
+      "mcp__plugin_it-tools_vulcano__vulcano_get_router_models",
+      "mcp__plugin_it-tools_vulcano__vulcano_get_models",
+      "mcp__plugin_it-tools_vulcano__vulcano_get_model"
+    ]
+  }
+}
