@@ -19,6 +19,7 @@ import type { SeriesGraph } from "@/lib/types";
 /** Payload mínimo que consume el reproductor estático. */
 interface SharePayload {
   title: string;
+  synopsis: string | null;
   cover: string | null;
   startId: string | null;
   variables: { name: string; initial_value: number }[];
@@ -69,6 +70,9 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
   const reach = reachableNodeIds(graph, startId);
 
   const title = graph.series?.title?.trim() || "Serie interactiva";
+  // El logline es la frase gancho corta; el synopsis, el párrafo largo. En la portada queremos la
+  // corta (logline) y caemos al synopsis solo si no hay logline.
+  const synopsis = graph.series?.logline?.trim() || graph.series?.synopsis?.trim() || null;
 
   const nodes: SharePayload["nodes"] = {};
   const nodesWithoutClips: string[] = [];
@@ -100,6 +104,7 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
 
   const payload: SharePayload = {
     title,
+    synopsis,
     cover,
     startId,
     variables: graph.variables.map((v) => ({ name: v.name, initial_value: Number(v.initial_value ?? 0) || 0 })),
@@ -120,6 +125,8 @@ function renderHtml(payload: SharePayload): string {
   // cierre el <script> por accidente.
   const json = JSON.stringify(payload).replace(/</g, "\\u003c");
   const title = esc(payload.title);
+  const synopsis = payload.synopsis ? esc(payload.synopsis) : "";
+  const ogDesc = synopsis || "Microdrama interactivo — tú decides cómo sigue la historia.";
   const cover = payload.cover ? esc(payload.cover) : "";
   const firstVideo = (() => {
     const start = payload.startId ? payload.nodes[payload.startId] : null;
@@ -135,7 +142,7 @@ function renderHtml(payload: SharePayload): string {
 <title>${title}</title>
 <meta property="og:type" content="video.other">
 <meta property="og:title" content="${title}">
-<meta property="og:description" content="Microdrama interactivo — tú decides cómo sigue la historia.">
+<meta property="og:description" content="${ogDesc}">
 ${cover ? `<meta property="og:image" content="${cover}">` : ""}
 ${firstVideo ? `<meta property="og:video" content="${firstVideo}">` : ""}
 <meta name="twitter:card" content="${cover ? "summary_large_image" : "summary"}">
@@ -148,11 +155,20 @@ ${firstVideo ? `<meta property="og:video" content="${firstVideo}">` : ""}
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; transition: opacity .45s ease; }
   video.behind { opacity: 0; }
   .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* Barra de progreso: un segmento por plano del capítulo, clicable para saltar. */
+  .progress { position: absolute; top: 0; left: 0; right: 0; z-index: 7; display: none; gap: 4px; padding: 8px 8px 0; }
+  .progress.show { display: flex; }
+  .progress .seg { flex: 1; height: 16px; margin: -6px 0; padding: 6px 0; cursor: pointer; background: none; border: 0; }
+  .progress .seg > i { display: block; height: 3px; border-radius: 999px; background: rgba(255,255,255,.28); overflow: hidden; }
+  .progress .seg:hover > i { background: rgba(255,255,255,.5); }
+  .progress .seg > i > b { display: block; height: 100%; width: 0; border-radius: 999px; background: #e11d48; transition: width .15s linear; }
   .overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
              gap: 14px; padding: 24px; background: linear-gradient(0deg, rgba(0,0,0,.82), rgba(0,0,0,.35)); z-index: 5; text-align: center; }
   .overlay.show { display: flex; }
   .overlay h1 { font-size: clamp(20px, 5vw, 30px); font-weight: 800; line-height: 1.15; max-width: 92%; }
   .overlay p { font-size: 14px; opacity: .8; max-width: 90%; }
+  .overlay p.synopsis { font-size: 15px; line-height: 1.45; opacity: .95; max-width: 92%; max-height: 42vh; overflow-y: auto; }
+  .overlay p.tagline { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; opacity: .55; }
   .btns { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
   button.choice, button.primary { font: inherit; font-weight: 700; border: 0; border-radius: 14px; padding: 15px 18px; cursor: pointer;
              background: rgba(255,255,255,.12); color: #fff; backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.22); transition: transform .12s, background .12s; }
@@ -174,15 +190,19 @@ ${firstVideo ? `<meta property="og:video" content="${firstVideo}">` : ""}
     <video id="vA" playsinline webkit-playsinline preload="auto"></video>
     <video id="vB" class="behind" playsinline webkit-playsinline preload="auto"></video>
     ${cover ? `<img class="poster" id="poster" src="${cover}" alt="">` : `<div class="poster" id="poster" style="background:#111"></div>`}
+    <div class="progress" id="progress"></div>
     <div class="badge" id="badge" style="display:none"></div>
     <div class="tapzone" id="tapzone" style="display:none"></div>
     <div class="ctl" id="ctl" style="display:none">
+      <button id="btnPrev" title="Capítulo anterior">⏮</button>
+      <button id="btnNext" title="Capítulo siguiente">⏭</button>
       <button id="btnSound" title="Sonido">🔊</button>
       <button id="btnFs" title="Pantalla completa">⛶</button>
     </div>
     <div class="overlay show" id="ovStart">
       <h1>${title}</h1>
-      <p>Microdrama interactivo. Tú decides cómo sigue la historia.</p>
+      ${synopsis ? `<p class="synopsis">${synopsis}</p>` : ""}
+      <p class="tagline">Microdrama interactivo. Tú decides cómo sigue la historia.</p>
       <div class="btns"><button class="primary" id="btnStart">▶ Empezar</button></div>
     </div>
     <div class="overlay" id="ovDecision">
@@ -213,9 +233,15 @@ const PLAYER_JS = String.raw`
   var choiceBtns = document.getElementById('choiceBtns'), endTitle = document.getElementById('endTitle');
   var ctl = document.getElementById('ctl'), tapzone = document.getElementById('tapzone');
   var btnSound = document.getElementById('btnSound'), btnFs = document.getElementById('btnFs');
+  var btnPrev = document.getElementById('btnPrev'), btnNext = document.getElementById('btnNext');
+  var progress = document.getElementById('progress');
   var frame = document.getElementById('frame');
 
-  var vars = {}, curId = null, shotIdx = 0, active = 0, soundOn = true, holdTimer = null, cueHandler = null, decisionShown = false;
+  var vars = {}, curId = null, shotIdx = 0, active = 0, soundOn = true, holdTimer = null, cueHandler = null, progHandler = null, decisionShown = false;
+  // Historial de capítulos recorridos para navegar con ⏮/⏭. varsHist[i] = variables al ENTRAR a history[i].
+  var history = [], varsHist = [], pos = -1;
+  function snapVars() { var o = {}; for (var k in vars) o[k] = vars[k]; return o; }
+  function restoreVars(s) { vars = {}; for (var k in s) vars[k] = s[k]; }
 
   // ── Motor (paralelo a PlayerViewCore) ──
   function initVars() { vars = {}; (D.variables || []).forEach(function (x) { vars[x.name] = Number(x.initial_value) || 0; }); }
@@ -250,15 +276,59 @@ const PLAYER_JS = String.raw`
     if (!node) { return; }
     badge.style.display = ''; badge.textContent = node.code + (node.is_ending ? ' · final' : '');
     hideOverlays();
+    renderProgress(node);
+    updateNav();
     // decision_cue 'start': mostramos la decisión al entrar (si hay 2+ opciones)
     if (node.decision_cue === 'start' && !node.is_ending && visibleChoices(node).length >= 2) { showDecision(node); return; }
     playShot(0);
   }
 
+  // ── Barra de progreso (un segmento clicable por plano) ──
+  function renderProgress(node) {
+    progress.innerHTML = '';
+    var shots = node.shots || [];
+    for (var i = 0; i < shots.length; i++) {
+      (function (idx) {
+        var seg = document.createElement('button');
+        seg.className = 'seg';
+        var bar = document.createElement('i'); var fill = document.createElement('b');
+        bar.appendChild(fill); seg.appendChild(bar);
+        seg.onclick = function () { if (!decisionShown) playShot(idx); };
+        progress.appendChild(seg);
+      })(i);
+    }
+    paintProgress(0);
+    progress.classList.toggle('show', shots.length > 0);
+  }
+  // Pinta los rellenos según el plano actual y su avance (frac 0..1).
+  function paintProgress(frac) {
+    var segs = progress.children;
+    for (var k = 0; k < segs.length; k++) {
+      var fill = segs[k].firstChild.firstChild;
+      fill.style.width = (k < shotIdx ? 100 : k === shotIdx ? Math.max(0, Math.min(1, frac)) * 100 : 0) + '%';
+    }
+  }
+  function clearProgressCue() { if (progHandler) { var v = activeVideo(); v.removeEventListener('timeupdate', progHandler); progHandler = null; } }
+  function setupProgress(el) {
+    clearProgressCue();
+    progHandler = function () { paintProgress(el.duration ? el.currentTime / el.duration : 0); };
+    el.addEventListener('timeupdate', progHandler);
+  }
+
+  // Habilita/inhabilita ⏮ ⏭ según el historial y si el capítulo tiene salida.
+  function updateNav() {
+    var node = D.nodes[curId];
+    var canPrev = pos > 0;
+    var canNext = !!node && !node.is_ending && (visibleChoices(node).length >= 1 || pos < history.length - 1);
+    btnPrev.disabled = !canPrev; btnPrev.style.opacity = canPrev ? '' : '.3';
+    btnNext.disabled = !canNext; btnNext.style.opacity = canNext ? '' : '.3';
+  }
+
   function playShot(i) {
-    clearHold(); clearCue();
+    clearHold(); clearCue(); clearProgressCue();
     var node = D.nodes[curId]; if (!node) return;
     shotIdx = i;
+    paintProgress(0);
     var shot = node.shots[i];
     if (!shot) { endOfNode(); return; }
     if (!shot.v) {
@@ -278,6 +348,7 @@ const PLAYER_JS = String.raw`
       el.play().catch(function () {});
       setActive(incoming);        // funde el nuevo encima; a los ~520ms precarga el siguiente
       setupCue(node, el);
+      setupProgress(el);          // anima el segmento de la barra de progreso
     };
     if (el.readyState >= 3) go();
     else el.addEventListener('canplay', go, { once: true });
@@ -329,6 +400,8 @@ const PLAYER_JS = String.raw`
   function showDecision(node) {
     decisionShown = true;
     try { activeVideo().pause(); } catch (e) {}
+    clearProgressCue(); progress.classList.remove('show');
+    updateNav();
     choiceBtns.innerHTML = '';
     visibleChoices(node).forEach(function (c) {
       var b = document.createElement('button');
@@ -343,18 +416,42 @@ const PLAYER_JS = String.raw`
   function choose(c) {
     hideOverlays();
     applyEffect(c.effect);
+    // Trunca el camino "hacia delante" (si habíamos retrocedido) y registra el nuevo capítulo.
+    history = history.slice(0, pos + 1); history.push(c.to);
+    varsHist = varsHist.slice(0, pos + 1); varsHist.push(snapVars());
+    pos = history.length - 1;
     enter(c.to);
   }
 
+  // ── Navegación entre capítulos ──
+  function prevChapter() {
+    if (pos <= 0) return;
+    pos -= 1;
+    restoreVars(varsHist[pos] || {});
+    enter(history[pos]);
+  }
+  // Si el capítulo actual es una DECISIÓN real, abrimos el overlay para que el usuario elija.
+  // Si es lineal, encadena; si habíamos retrocedido, reproduce el capítulo ya recorrido.
+  function nextChapter() {
+    var node = D.nodes[curId]; if (!node || node.is_ending) return;
+    var vis = visibleChoices(node);
+    if (vis.length >= 2) { try { activeVideo().pause(); } catch (e) {} showDecision(node); return; }
+    if (pos < history.length - 1) { pos += 1; restoreVars(varsHist[pos] || {}); enter(history[pos]); return; }
+    if (vis.length === 1) { choose(vis[0]); }
+  }
+
   function showEnding(node) {
-    clearHold(); clearCue();
+    clearHold(); clearCue(); clearProgressCue();
+    progress.classList.remove('show');
     endTitle.textContent = node.ending_label || node.title || 'Fin';
     hideOverlays(); ovEnd.classList.add('show');
     badge.style.display = 'none';
+    updateNav(); // ⏮ sigue activo para volver atrás
   }
 
   function startStory() {
     initVars();
+    history = [D.startId]; varsHist = [snapVars()]; pos = 0;
     ctl.style.display = 'flex'; tapzone.style.display = '';
     if (poster.tagName === 'IMG' || poster.id === 'poster') poster.style.display = 'none';
     enter(D.startId);
@@ -363,6 +460,8 @@ const PLAYER_JS = String.raw`
   // ── Controles ──
   document.getElementById('btnStart').onclick = startStory;
   document.getElementById('btnRestart').onclick = startStory;
+  btnPrev.onclick = prevChapter;
+  btnNext.onclick = nextChapter;
   btnSound.onclick = function () {
     soundOn = !soundOn; btnSound.textContent = soundOn ? '🔊' : '🔇';
     var v = activeVideo(); v.muted = !soundOn; if (soundOn) v.play().catch(function () {});
