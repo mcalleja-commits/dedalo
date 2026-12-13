@@ -9,6 +9,33 @@ import {
   type ToolDef, type ToolContext, type ToolOutcome,
 } from "./shared";
 import { appendJobsMarker } from "../jobs-marker";
+import { collectAliases, uniqueAlias, validateAlias, type AliasedElement } from "@/lib/elements/alias";
+
+/** Índice de alias de toda la serie (los tres tipos de elemento), para autogenerar/validar un alias nuevo. */
+async function loadAliasIndex(ctx: ToolContext, sid: string): Promise<AliasedElement[]> {
+  const [characters, locations, props] = await Promise.all([
+    ctx.repo.listCharacters(sid),
+    ctx.repo.listLocations(sid),
+    ctx.repo.listProps(sid),
+  ]);
+  return collectAliases({ characters, locations, props });
+}
+
+/**
+ * Resuelve el alias de un elemento nuevo o editado: si se da uno, lo valida (formato + colisión,
+ * excluyendo el propio elemento en una edición); si se omite, lo autogenera a partir del nombre.
+ * Devuelve el error a mostrar (sin crear/actualizar nada) cuando el dado no es válido.
+ */
+function resolveAlias(
+  given: string | undefined,
+  name: string,
+  existing: AliasedElement[],
+  excludeId?: string,
+): { alias: string } | { error: string } {
+  if (given === undefined) return { alias: uniqueAlias(name, existing.map((e) => e.alias)) };
+  const result = validateAlias(given, existing, excludeId);
+  return result.ok ? { alias: result.alias } : { error: result.error };
+}
 
 function mediumOf(spec: VisualStyleSpec | null | undefined): string {
   return spec?.medium ?? "photorealistic, ultra-detailed skin and hair texture";
@@ -85,6 +112,19 @@ const CHARACTER_SHEET_PROMPT =
 
 const CHARACTER_FIELDS = z.object({
   name: z.string(),
+  alias: z.string().optional().describe("slug único en minúsculas sin acentos para @menciones; si lo omites, se genera solo del nombre"),
+  kind: z
+    .enum(["character", "narrator"])
+    .optional()
+    .describe('"narrator" = voz en off de la serie, SIN retrato ni hoja; úsalo para crear el narrador si la serie lo necesita'),
+  voice: z
+    .object({
+      description: z.string().optional(),
+      sample_url: z.string().optional(),
+      voice_ids: z.record(z.string(), z.string()).optional(),
+    })
+    .optional()
+    .describe("voz del personaje: descripción libre + opcional muestra de audio o IDs de voz por proveedor"),
   age: z.number().optional(),
   role: z.string().optional().describe("protagonista, antagonista, secundario… y su función en la trama"),
   personality: z.string().optional().describe("personalidad y deseo, en una frase"),
@@ -163,17 +203,25 @@ export const CHARACTER_TOOLS: ToolDef[] = [
     async run(i, ctx) {
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
-      const locked_prompt = i.locked_prompt ?? composeCharacterPrompt(i, mediumOf(series?.visual_style_spec));
+      const kind = i.kind ?? "character";
+      // El narrador no tiene identidad visual: sin locked_prompt a menos que se dé explícitamente.
+      const locked_prompt = i.locked_prompt ?? (kind === "narrator" ? null : composeCharacterPrompt(i, mediumOf(series?.visual_style_spec)));
+      const existingAliases = await loadAliasIndex(ctx, sid);
+      const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
+      if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado el personaje: omite alias para que se genere solo, o elige otro.`;
       const { wardrobe_variants, ...fields } = i;
       const merged = mergeWardrobeVariants([], wardrobe_variants ?? []);
       const c = await ctx.repo.createCharacter({
-        series_id: sid, ...fields, locked_prompt,
+        series_id: sid, ...fields, kind, voice: i.voice ?? null, alias: aliasResult.alias, locked_prompt,
         wardrobe_variants: merged.variants.length ? merged.variants : null,
       });
       ctx.emit({ type: "patch", seriesId: sid });
       const looks = merged.variants.length ? ` Vestuarios alternativos: ${merged.variants.map((v) => v.name).join(", ")} (cada uno necesitará su hoja).` : "";
       const notes = merged.notes.length ? `\n⚠️ ${merged.notes.join("\n⚠️ ")}` : "";
-      return `Personaje creado: ${c.name} (id ${c.id}). Prompt bloqueado guardado.${looks} Ofrece generar su retrato con generate_character_portrait (tiene coste, pide aprobación).${notes}`;
+      if (kind === "narrator") {
+        return `Personaje creado: ${c.name} (id ${c.id}, alias @${c.alias}). Es narrador: sin retrato ni hoja, por diseño.${looks}${notes}`;
+      }
+      return `Personaje creado: ${c.name} (id ${c.id}, alias @${c.alias}). Prompt bloqueado guardado.${looks} Ofrece generar su retrato con generate_character_portrait (tiene coste, pide aprobación).${notes}`;
     },
   }),
 
@@ -191,6 +239,12 @@ export const CHARACTER_TOOLS: ToolDef[] = [
       const { character_id, wardrobe_variants, remove_wardrobe_variants, ...patch } = i;
       let notes: string[] = [];
       const fullPatch: Partial<Character> = { ...patch };
+      if (patch.alias !== undefined) {
+        const existingAliases = await loadAliasIndex(ctx, sid);
+        const validated = validateAlias(patch.alias, existingAliases, character_id);
+        if (!validated.ok) return `⚠️ ${validated.error} No he tocado el alias actual.`;
+        fullPatch.alias = validated.alias;
+      }
       if (wardrobe_variants !== undefined || remove_wardrobe_variants?.length) {
         const current = (await ctx.repo.listCharacters(sid)).find((x) => x.id === character_id);
         if (!current) return `No existe el personaje ${character_id}.`;
@@ -203,7 +257,8 @@ export const CHARACTER_TOOLS: ToolDef[] = [
       const looks = c.wardrobe_variants?.length
         ? ` Vestuarios alternativos: ${c.wardrobe_variants.map((v) => `${v.name}${v.sheet_url ? "" : " (sin hoja)"}`).join(", ")}.`
         : "";
-      return `Personaje actualizado: ${c.name}.${looks}${notes.length ? `\n⚠️ ${notes.join("\n⚠️ ")}` : ""}`;
+      const aliasNote = patch.alias !== undefined ? ` (alias: @${c.alias})` : "";
+      return `Personaje actualizado: ${c.name}${aliasNote}.${looks}${notes.length ? `\n⚠️ ${notes.join("\n⚠️ ")}` : ""}`;
     },
   }),
 
@@ -378,6 +433,7 @@ const LOCATION_SHEET_PROMPT =
 
 const LOCATION_FIELDS = z.object({
   name: z.string(),
+  alias: z.string().optional().describe("slug único en minúsculas sin acentos para @menciones; si lo omites, se genera solo del nombre"),
   description: z.string().optional().describe("arquitectura, materiales, mobiliario y atrezo fijo, tamaño del espacio"),
   kind: z.enum(["interior", "exterior"]).optional(),
   era_state: z.string().optional().describe("época y estado: nuevo, decadente, abandonado…"),
@@ -402,9 +458,12 @@ export const LOCATION_TOOLS: ToolDef[] = [
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
       const locked_prompt = i.locked_prompt ?? composeLocationPrompt(i, mediumOf(series?.visual_style_spec));
-      const l = await ctx.repo.createLocation({ series_id: sid, ...i, locked_prompt });
+      const existingAliases = await loadAliasIndex(ctx, sid);
+      const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
+      if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado la localización: omite alias para que se genere solo, o elige otro.`;
+      const l = await ctx.repo.createLocation({ series_id: sid, ...i, alias: aliasResult.alias, locked_prompt });
       ctx.emit({ type: "patch", seriesId: sid });
-      return `Localización creada: ${l.name} (id ${l.id}). Prompt bloqueado guardado. Ofrece generar su imagen con generate_location_image (tiene coste, pide aprobación).`;
+      return `Localización creada: ${l.name} (id ${l.id}, alias @${l.alias}). Prompt bloqueado guardado. Ofrece generar su imagen con generate_location_image (tiene coste, pide aprobación).`;
     },
   }),
 
@@ -413,10 +472,18 @@ export const LOCATION_TOOLS: ToolDef[] = [
     description: "Actualiza la ficha de una localización (nombre, tipo, descripción, época/estado, luz, atmósfera, elementos fijos, prompt bloqueado).",
     schema: LOCATION_FIELDS.partial().extend({ location_id: z.string() }),
     async run(i, ctx) {
+      const sid = needSeries(ctx);
       const { location_id, ...patch } = i;
+      if (patch.alias !== undefined) {
+        const existingAliases = await loadAliasIndex(ctx, sid);
+        const validated = validateAlias(patch.alias, existingAliases, location_id);
+        if (!validated.ok) return `⚠️ ${validated.error} No he tocado el alias actual.`;
+        patch.alias = validated.alias;
+      }
       const l = await ctx.repo.updateLocation(location_id, patch);
-      ctx.emit({ type: "patch", seriesId: needSeries(ctx) });
-      return `Localización actualizada: ${l.name}.`;
+      ctx.emit({ type: "patch", seriesId: sid });
+      const aliasNote = patch.alias !== undefined ? ` (alias: @${l.alias})` : "";
+      return `Localización actualizada: ${l.name}${aliasNote}.`;
     },
   }),
 
@@ -539,6 +606,7 @@ const PROP_SHEET_PROMPT =
 
 const PROP_FIELDS = z.object({
   name: z.string(),
+  alias: z.string().optional().describe("slug único en minúsculas sin acentos para @menciones; si lo omites, se genera solo del nombre"),
   plot_role: z.string().optional().describe("por qué importa (es la pista 2, es el arma, es el regalo)"),
   shape_size: z.string().optional().describe("dimensiones aproximadas y escala respecto a una mano o persona"),
   materials: z.string().optional().describe("materiales y colores, con acabado"),
@@ -562,9 +630,12 @@ export const PROP_TOOLS: ToolDef[] = [
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
       const locked_prompt = i.locked_prompt ?? composePropPrompt(i, mediumOf(series?.visual_style_spec));
-      const p = await ctx.repo.createProp({ series_id: sid, ...i, locked_prompt });
+      const existingAliases = await loadAliasIndex(ctx, sid);
+      const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
+      if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado el objeto: omite alias para que se genere solo, o elige otro.`;
+      const p = await ctx.repo.createProp({ series_id: sid, ...i, alias: aliasResult.alias, locked_prompt });
       ctx.emit({ type: "patch", seriesId: sid });
-      return `Objeto creado: ${p.name} (id ${p.id}). Prompt bloqueado guardado. Ofrece generar su imagen con generate_prop_image (tiene coste, pide aprobación).`;
+      return `Objeto creado: ${p.name} (id ${p.id}, alias @${p.alias}). Prompt bloqueado guardado. Ofrece generar su imagen con generate_prop_image (tiene coste, pide aprobación).`;
     },
   }),
 
@@ -573,10 +644,18 @@ export const PROP_TOOLS: ToolDef[] = [
     description: "Actualiza la ficha de un objeto (nombre, función en la trama, forma/tamaño, materiales, rasgo distintivo, estado, prompt bloqueado).",
     schema: PROP_FIELDS.partial().extend({ prop_id: z.string() }),
     async run(i, ctx) {
+      const sid = needSeries(ctx);
       const { prop_id, ...patch } = i;
+      if (patch.alias !== undefined) {
+        const existingAliases = await loadAliasIndex(ctx, sid);
+        const validated = validateAlias(patch.alias, existingAliases, prop_id);
+        if (!validated.ok) return `⚠️ ${validated.error} No he tocado el alias actual.`;
+        patch.alias = validated.alias;
+      }
       const p = await ctx.repo.updateProp(prop_id, patch);
-      ctx.emit({ type: "patch", seriesId: needSeries(ctx) });
-      return `Objeto actualizado: ${p.name}.`;
+      ctx.emit({ type: "patch", seriesId: sid });
+      const aliasNote = patch.alias !== undefined ? ` (alias: @${p.alias})` : "";
+      return `Objeto actualizado: ${p.name}${aliasNote}.`;
     },
   }),
 

@@ -155,6 +155,7 @@ mismo coste y los mismos avisos.
 | `references/11-trailer.md` | Tráiler de 20 s con la fórmula Countdown |
 | `references/12-validacion-storyboard.md` | Fase B: revisión del storyboard, bucle de cambios, validación, coste y producción |
 | `references/13-seguimiento-trabajos.md` | Seguir jobs/lotes hasta el final: cuándo esperar, cuándo solo informar, turno automático y bloque "Trabajos lanzados por ti" |
+| `references/14-dialogo-y-voz.md` | Líneas de diálogo/voz en off, lip-sync, el narrador como personaje, voz de la ficha y `audio_mode` |
 | `references/tools.md` | Catálogo de tools de la skill |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |

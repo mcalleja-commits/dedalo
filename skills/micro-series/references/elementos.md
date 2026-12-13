@@ -26,6 +26,21 @@ Cada generación (maestra u hoja) es un job: encárgala y síguela con `wait_for
 enseñarla (nunca digas "se está generando" y sigas sin más) — método completo en
 `13-seguimiento-trabajos.md`.
 
+## El `alias` de cada elemento
+
+Personajes, localizaciones y objetos tienen, además de su `name`, un `alias`: un slug corto, en
+minúsculas y sin acentos (`max`, `habitacion_max`, `espada`). Las tools de creación
+(`create_character`/`create_location`/`create_prop`) lo generan solas a partir del nombre; las de
+actualización (`update_character`/`update_location`/`update_prop`) lo pueden cambiar.
+
+Es **único en toda la serie**, cruzando los tres tipos: un personaje, una localización y un objeto
+nunca pueden compartir alias (si lo intentas, la tool lo rechaza o lo ajusta). Sirve para las
+**`@menciones`** en el guion de un clip (`@max mira a @maria mientras @laura entra en @salon`): es la
+forma preferida de referenciar elementos al planificar, en vez de (o junto a) los campos
+`characters`/`props`/`location` por nombre. Mencionar un alias que no existe (typo, o un elemento que
+todavía no se ha creado) vuelve como aviso: resuélvelo creando el elemento que falta o corrigiendo el
+alias, nunca lo ignores. Detalle de uso en `09-planificacion-clips.md`.
+
 ## Los cuatro pasos
 
 ### 1. Ficha → prompt bloqueado (gratis)

@@ -119,13 +119,16 @@ function mapSeries(r: Record<string, unknown>): Series {
 }
 function mapCharacter(r: Record<string, unknown>): Character {
   const variants = r.wardrobe_variants;
+  const voice = r.voice;
   return {
     ...r,
     wardrobe_variants: typeof variants === "string" ? JSON.parse(variants) : (variants ?? null),
+    voice: typeof voice === "string" ? JSON.parse(voice) : (voice ?? null),
   } as Character;
 }
 function mapJob(r: Record<string, unknown>): Job {
   const payload = r.payload;
+  const requestDebug = r.request_debug;
   const target = r.target;
   const deps = r.depends_on_job_ids;
   return {
@@ -134,6 +137,7 @@ function mapJob(r: Record<string, unknown>): Job {
     cost_usd: Number(r.cost_usd ?? 0),
     cost_real_usd: r.cost_real_usd == null ? null : Number(r.cost_real_usd),
     payload: typeof payload === "string" ? JSON.parse(payload) : (payload ?? null),
+    request_debug: typeof requestDebug === "string" ? JSON.parse(requestDebug) : (requestDebug ?? null),
     target: typeof target === "string" ? JSON.parse(target) : (target ?? null),
     depends_on_job_ids: typeof deps === "string" ? JSON.parse(deps) : (deps ?? null),
   } as Job;
@@ -198,7 +202,8 @@ export class MysqlRepo implements Repo {
   }
   async createCharacter(i: Partial<Character> & { series_id: string; name: string }) {
     const row = {
-      id: i.id ?? id(), series_id: i.series_id, name: i.name, age: i.age ?? null, role: i.role ?? null,
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, alias: i.alias ?? null, kind: i.kind ?? "character",
+      age: i.age ?? null, role: i.role ?? null,
       description: i.description ?? null, image_prompt: i.image_prompt ?? null,
       base_image_url: i.base_image_url ?? null, voice_id: i.voice_id ?? null,
       personality: i.personality ?? null, face: i.face ?? null, hair: i.hair ?? null,
@@ -206,10 +211,11 @@ export class MysqlRepo implements Repo {
       voice_description: i.voice_description ?? null, locked_prompt: i.locked_prompt ?? null,
       portrait_url: i.portrait_url ?? null, sheet_url: i.sheet_url ?? null,
       wardrobe_variants: i.wardrobe_variants ? JSON.stringify(i.wardrobe_variants) : null,
+      voice: i.voice ? JSON.stringify(i.voice) : null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_characters (id,series_id,name,age,role,description,image_prompt,base_image_url,voice_id,personality,face,hair,build,wardrobe,distinctive_trait,voice_description,locked_prompt,portrait_url,sheet_url,wardrobe_variants,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:age,:role,:description,:image_prompt,:base_image_url,:voice_id,:personality,:face,:hair,:build,:wardrobe,:distinctive_trait,:voice_description,:locked_prompt,:portrait_url,:sheet_url,:wardrobe_variants,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_characters (id,series_id,name,alias,kind,age,role,description,image_prompt,base_image_url,voice_id,personality,face,hair,build,wardrobe,distinctive_trait,voice_description,locked_prompt,portrait_url,sheet_url,wardrobe_variants,voice,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:alias,:kind,:age,:role,:description,:image_prompt,:base_image_url,:voice_id,:personality,:face,:hair,:build,:wardrobe,:distinctive_trait,:voice_description,:locked_prompt,:portrait_url,:sheet_url,:wardrobe_variants,:voice,:created_by,:updated_by)`, row);
     await writeAudit("create", "character", row.id, row.series_id, { name: row.name });
     return mapCharacter((await q("SELECT * FROM dedalo_characters WHERE id=:id", { id: row.id }))[0]);
   }
@@ -217,6 +223,7 @@ export class MysqlRepo implements Repo {
     const c = (await q<Character>("SELECT series_id FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
     const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
     if ("wardrobe_variants" in p && p.wardrobe_variants) p.wardrobe_variants = JSON.stringify(p.wardrobe_variants);
+    if ("voice" in p) p.voice = p.voice ? JSON.stringify(p.voice) : null;
     await updateRow("dedalo_characters", cid, p);
     await writeAudit("update", "character", cid, c?.series_id ?? null, { keys: Object.keys(patch) });
     return mapCharacter((await q("SELECT * FROM dedalo_characters WHERE id=:id", { id: cid }))[0]);
@@ -234,7 +241,7 @@ export class MysqlRepo implements Repo {
     // NOTA: si la tabla es anterior a los ángulos múltiples de localización, aplicar:
     //   ALTER TABLE dedalo_locations ADD COLUMN ref_image_urls JSON NULL;
     const row = {
-      id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, alias: i.alias ?? null, description: i.description ?? null,
       image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
       ref_image_urls: i.ref_image_urls ? JSON.stringify(i.ref_image_urls) : null,
       kind: i.kind ?? null, era_state: i.era_state ?? null, default_light: i.default_light ?? null,
@@ -242,8 +249,8 @@ export class MysqlRepo implements Repo {
       locked_prompt: i.locked_prompt ?? null, sheet_url: i.sheet_url ?? null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_locations (id,series_id,name,description,image_prompt,image_url,ref_image_urls,kind,era_state,default_light,atmosphere,fixed_elements,locked_prompt,sheet_url,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:ref_image_urls,:kind,:era_state,:default_light,:atmosphere,:fixed_elements,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_locations (id,series_id,name,alias,description,image_prompt,image_url,ref_image_urls,kind,era_state,default_light,atmosphere,fixed_elements,locked_prompt,sheet_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:alias,:description,:image_prompt,:image_url,:ref_image_urls,:kind,:era_state,:default_light,:atmosphere,:fixed_elements,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
     await writeAudit("create", "location", row.id, row.series_id, { name: row.name });
     return (await q("SELECT * FROM dedalo_locations WHERE id=:id", { id: row.id })).map(mapLocation)[0];
   }
@@ -266,15 +273,15 @@ export class MysqlRepo implements Repo {
   }
   async createProp(i: Partial<Prop> & { series_id: string; name: string }) {
     const row = {
-      id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
+      id: i.id ?? id(), series_id: i.series_id, name: i.name, alias: i.alias ?? null, description: i.description ?? null,
       image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
       plot_role: i.plot_role ?? null, shape_size: i.shape_size ?? null, materials: i.materials ?? null,
       distinctive_trait: i.distinctive_trait ?? null, state: i.state ?? null,
       locked_prompt: i.locked_prompt ?? null, sheet_url: i.sheet_url ?? null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_props (id,series_id,name,description,image_prompt,image_url,plot_role,shape_size,materials,distinctive_trait,state,locked_prompt,sheet_url,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:plot_role,:shape_size,:materials,:distinctive_trait,:state,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_props (id,series_id,name,alias,description,image_prompt,image_url,plot_role,shape_size,materials,distinctive_trait,state,locked_prompt,sheet_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:alias,:description,:image_prompt,:image_url,:plot_role,:shape_size,:materials,:distinctive_trait,:state,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
     await writeAudit("create", "prop", row.id, row.series_id, { name: row.name });
     return (await q<Prop>("SELECT * FROM dedalo_props WHERE id=:id", { id: row.id }))[0];
   }
@@ -406,6 +413,7 @@ export class MysqlRepo implements Repo {
       prop_ids: i.prop_ids ? JSON.stringify(i.prop_ids) : null,
       wardrobe_looks: i.wardrobe_looks ? JSON.stringify(i.wardrobe_looks) : null,
       music_override: i.music_override ?? null,
+      audio_mode: i.audio_mode ?? "model",
       status: i.status ?? "planned", cost_usd: i.cost_usd ?? 0,
       ...auditFields(true),
     };
@@ -416,8 +424,8 @@ export class MysqlRepo implements Repo {
     //   ALTER TABLE dedalo_shots ADD COLUMN clip_stale TINYINT(1) NOT NULL DEFAULT 0;
     //   ALTER TABLE dedalo_shots ADD COLUMN tech_prompt TEXT NULL;
     //   ALTER TABLE dedalo_shots ADD COLUMN aspect_ratio VARCHAR(16) NULL;
-    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,last_frame_url,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:last_frame_url,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,last_frame_url,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,audio_mode,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:last_frame_url,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:audio_mode,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "shot", row.id, row.series_id, { node_id: row.node_id, order_index: row.order_index });
     return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
   }
@@ -504,6 +512,7 @@ export class MysqlRepo implements Repo {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, kind: i.kind, provider: i.provider ?? null,
       model: i.model ?? null, payload: i.payload ? JSON.stringify(i.payload) : null,
+      request_debug: i.request_debug ? JSON.stringify(i.request_debug) : null,
       label: i.label ?? null, target: i.target ? JSON.stringify(i.target) : null,
       batch_id: i.batch_id ?? null, order_index: i.order_index ?? null,
       depends_on_job_ids: i.depends_on_job_ids ? JSON.stringify(i.depends_on_job_ids) : null,
@@ -518,11 +527,11 @@ export class MysqlRepo implements Repo {
       created_by: actor.login,
     };
     await q(`INSERT INTO dedalo_jobs
-             (id,series_id,kind,provider,model,payload,label,target,batch_id,order_index,depends_on_job_ids,
+             (id,series_id,kind,provider,model,payload,request_debug,label,target,batch_id,order_index,depends_on_job_ids,
               ext_job_id,execution_id,status,error_code,attempts,cost_usd,cost_real_usd,raw_result_url,result_url,
               error,node_id,shot_id,locked_by,locked_until,submitted_at,started_at,finished_at,reported_at,created_by)
              VALUES
-             (:id,:series_id,:kind,:provider,:model,:payload,:label,:target,:batch_id,:order_index,:depends_on_job_ids,
+             (:id,:series_id,:kind,:provider,:model,:payload,:request_debug,:label,:target,:batch_id,:order_index,:depends_on_job_ids,
               :ext_job_id,:execution_id,:status,:error_code,:attempts,:cost_usd,:cost_real_usd,:raw_result_url,:result_url,
               :error,:node_id,:shot_id,:locked_by,:locked_until,:submitted_at,:started_at,:finished_at,:reported_at,:created_by)`, row);
     await writeAudit("create", "job", row.id, row.series_id, { kind: row.kind });
@@ -531,6 +540,7 @@ export class MysqlRepo implements Repo {
   async updateJob(jid: string, patch: Partial<Job>) {
     const p: Record<string, unknown> = { ...patch };
     if ("payload" in p && p.payload) p.payload = JSON.stringify(p.payload);
+    if ("request_debug" in p) p.request_debug = p.request_debug ? JSON.stringify(p.request_debug) : null;
     if ("target" in p) p.target = p.target ? JSON.stringify(p.target) : null;
     if ("depends_on_job_ids" in p) p.depends_on_job_ids = p.depends_on_job_ids ? JSON.stringify(p.depends_on_job_ids) : null;
     await updateRow("dedalo_jobs", jid, p);

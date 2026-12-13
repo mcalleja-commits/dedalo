@@ -12,6 +12,10 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] Estilo visual guardado, con `medium`, y con `Era & world` y `Avoid` si la serie es de época.
 - [ ] Ajustes de producción guardados: modelo, límites del modelo, resolución, ratio y banda sonora
       (`plan_shots` los estampa en cada clip al crearlo; desde ahí el clip es su único dueño).
+- [ ] `get_series_checklist` → `planos.voz_sin_referencia` está vacío. Si no lo está: dilo al usuario
+      y ofrécele **añadir la voz que falta** al personaje (`update_character`) o **cambiar esos clips
+      a `audio_mode:"model"`** (`update_shot`). Nunca generes ignorando este aviso (ver
+      `references/14-dialogo-y-voz.md`).
 
 ## Elementos
 

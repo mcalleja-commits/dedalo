@@ -97,22 +97,20 @@ Cada eslabón de una cadena hereda una imagen comprimida del anterior, así que 
 se degradan poco a poco. **No encadenes más de 4 clips seguidos**: después, mete un corte (relación B),
 por ejemplo un primer plano de reacción compuesto desde las hojas, que vuelve a fijar la identidad.
 
-## 3. Diálogo y lip-sync
+## 3. Diálogo, voz y lip-sync
 
-El modelo solo sincroniza los labios cuando hay **una cara clara en primer plano o plano medio** y el
-texto dice que **ese** personaje habla.
+Esta sección se quedó corta: ahora todo el detalle (líneas en `lines`, presupuesto de palabras por
+segundo con los valores reales, lip-sync, el narrador como personaje, voz de la ficha y `audio_mode`
+por clip) vive en `references/14-dialogo-y-voz.md`. Léela antes de escribir el habla de un episodio.
 
-- **Un clip, un hablante.** Nunca dos personajes hablando en el mismo clip, ni diálogo de boca en un
-  plano general (sale como voz desincronizada).
+Lo mínimo para escribir la descripción del clip (desarrollado en el punto 6):
+
+- **Un clip, un hablante.** Nunca dos personajes hablando en el mismo clip.
 - Una conversación se rueda en **plano/contraplano** (relación B): un clip por réplica.
-- Escribe el habla así: *"Primer plano de @Valeria, mirando a @Álvaro, mueve los labios y dice en
-  español con lip-sync: {¿Doce años… y me lo dices ahora?}"*. Las **llaves `{…}`** marcan el habla
-  sincronizada.
-- La **voz en off** va sin llaves: *"Voz en off (en español): …"*. Vale sobre cualquier plano.
-- Marca `requires_lip_sync: true` en los clips con habla en pantalla.
-- Describe la voz con **las mismas palabras** de la ficha del personaje en todos sus clips.
-- Añade también cada intervención en `lines` (`dialogue` si se le ve hablar, `narration` si es voz en
-  off).
+- El habla **no se escribe en `description`**: va solo en `lines` (`{kind, character, text}`), en el
+  idioma de `series.language` (nunca asumas español). El compilador construye el bloque de diálogo/voz
+  en off a partir de `lines`, no del texto de la descripción.
+- Marca `requires_lip_sync: true` solo si el encuadre de ESE clip muestra la cara con claridad.
 
 ## 4. Identidad en cada clip
 
@@ -126,6 +124,18 @@ El fotograma inicial fija la cara, pero el modelo de vídeo puede derivar si el 
   «Vestuario en cada clip», abajo).
 - En escenas oscuras, añade una luz que revele el rasgo: *"la luz de la antorcha le dora el pelo rubio"*.
   Sin ella, un rubio en penumbra se vuelve moreno.
+
+### Mencionar elementos con `@alias`
+
+Todo personaje, localización y objeto tiene un `alias` (slug único en la serie, ver `03-personajes.md`,
+`04-localizaciones.md`, `05-objetos.md` y `elementos.md`). La forma **preferida** de referenciarlos en
+`description` es mencionarlos ahí con `@alias` (*"@max mira a @maria mientras @laura entra en
+@salon"*), en vez de (o además de) rellenar `characters`/`props`/`location` por nombre exacto: el
+backend lee las `@menciones` del texto y mantiene esos campos sincronizados solo.
+
+Si mencionas un `@alias` que no existe en el inventario de la serie (typo, o un elemento que todavía no
+has creado), vuelve como aviso en la respuesta de `plan_shots`/`update_shot`. No lo ignores: crea el
+elemento que falta o corrige el alias.
 
 ### Vestuario en cada clip
 
@@ -164,13 +174,15 @@ Español, un solo párrafo, en este orden:
 
 1. **Movimiento de cámara y encuadre, en las primeras 8-10 palabras** (*"Lento travelling de avance en
    primer plano de @Valeria…"*). Si va al final, el modelo lo ignora.
-2. **Quién y dónde**, con sus `@nombres` y los rasgos clave.
+2. **Quién y dónde**, con sus `@alias` y los rasgos clave.
 3. **La acción**, concreta y física.
-4. **El habla**, con llaves si es lip-sync.
-5. **Sonido** propio del clip (ambiente, efecto). La música general la añade el backend.
-6. En los encadenados, la **pose final mantenida** (clip A) o la **pose inicial mantenida** (clip B).
+4. **Sonido** propio del clip (ambiente, efecto). La música general la añade el backend.
+5. En los encadenados, la **pose final mantenida** (clip A) o la **pose inicial mantenida** (clip B).
 
-No hace falta repetir el estilo visual, la época ni la música: el backend los añade a cada clip.
+`description` es acción, encuadre y luz — **nunca** el habla: el diálogo y la narración van solo en
+`lines` (ver «Qué escribes tú y qué monta el compilador» más abajo y `references/14-dialogo-y-voz.md`).
+Repetirlo en `description` lo duplicaría. No hace falta repetir el estilo visual, la época ni la
+música: el backend los añade a cada clip.
 
 ## 7. Apertura y cierre del episodio
 
@@ -179,19 +191,33 @@ No hace falta repetir el estilo visual, la época ni la música: el backend los 
 - **Último clip:** el cliffhanger. Corta en el pico de tensión, idealmente en un primer plano o una
   revelación a medias. Si el episodio lleva decisión, el último clip prepara la pregunta.
 
+## Qué escribes tú y qué monta el compilador
+
+Tú escribes `description` (acción/encuadre/luz con `@alias`), `camera_motion`, `lines`,
+`requires_lip_sync`, `audio_mode` y `wardrobe`. El compilador arma el prompt final en este orden:
+(1) cabecera de identificación de referencias y voces, (2) tu descripción con cada `@alias` sustituido
+por el nombre+etiqueta del modelo, (3) la cámara, (4) el diálogo/voz en off construido desde `lines`,
+(5) la línea de idioma (`series.language`) y la restricción de audio, (6) el pie de consistencia.
+
+Nunca escribas tú etiquetas de modelo (`Image 1`, `<IMAGE_0>`, `@Image1`, `Audio 1`), ni dupliques el
+diálogo en `description`, ni restates el idioma o la voz — el compilador ya lo hace. Detalle completo,
+con ejemplo, en `references/14-dialogo-y-voz.md` (punto 10). El payload exacto que se enviaría se ve en
+la sección «Debug · payload» del clip o con `dry_run`.
+
 ## Campos de cada clip en `plan_shots`
 
 | Campo | Qué poner |
 |---|---|
-| `description` | El guion del clip (punto 6) |
+| `description` | El guion del clip (punto 6); puedes (y debes) usar `@alias` para mencionar elementos |
 | `duration_seconds` | Dentro de los límites del modelo, según la acción y el texto |
-| `characters` / `location` / `props` | Nombres exactos de los elementos que salen |
+| `characters` / `location` / `props` | Nombres exactos de los elementos que salen (o déjalos a las `@menciones` de la descripción) |
 | `wardrobe` | Solo para personajes con vestuarios alternativos: cuál lleva cada uno (dos si se transforma) |
 | `camera_motion` | El movimiento, con su verbo (ver `10-direccion-camara.md`) |
 | `transition` | `continue` (encadenado) o `cut` |
 | `context` | Solo si el clip está en un contexto distinto al dominante |
-| `requires_lip_sync` | `true` si alguien habla en pantalla |
+| `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
 | `lines` | Las intervenciones habladas del clip |
+| `audio_mode` | `"model"` (por defecto, voz generada desde el texto) o `"references"` (voz real de quien habla, si el modelo la admite). Ver `references/14-dialogo-y-voz.md` |
 
 `plan_shots` **reemplaza** todos los clips del episodio: pasa siempre la lista completa. Para corregir
 un solo clip, usa `update_shot`.

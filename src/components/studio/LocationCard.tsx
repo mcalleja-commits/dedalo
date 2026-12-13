@@ -67,6 +67,18 @@ export function LocationCard({ l }: { l: SeriesLocation }) {
         </div>
 
         <div className="min-w-0 space-y-2">
+          <div>
+            <FieldLabel>Alias (@mención en el guion)</FieldLabel>
+            <EditableText
+              value={l.alias ?? ""}
+              onSave={async (v) => {
+                const outcome = await update({ alias: v });
+                if (outcome.status === "error") alert(outcome.message);
+              }}
+              placeholder="se genera solo"
+              className="text-xs"
+            />
+          </div>
           <div><FieldLabel>Tipo</FieldLabel>
             <select value={l.kind ?? ""} onChange={(e) => update({ kind: e.target.value || undefined })} className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs outline-none">
               <option value="">— sin definir —</option>

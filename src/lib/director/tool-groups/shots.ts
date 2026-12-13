@@ -7,9 +7,12 @@ import {
   buildShotJobData, resolveEffectiveProduction, resolveEffectiveModelLimits,
   isDefaultLook, findWardrobeVariant, characterLookSheet, shotsMissingLookSheets, estimateShotCost,
 } from "@/lib/production";
-import type { Character, Shot, SeriesGraph } from "@/lib/types";
+import type { Character, Shot, SeriesLocation, Prop, SeriesGraph } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
 import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, outcomeToText, type ToolContext, type ToolDef, type ToolOutcome } from "./shared";
+import { resolveMentions } from "@/lib/elements/alias";
+import { checkVoiceReferences } from "@/lib/r2v/validator";
+import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -85,6 +88,27 @@ function resolveWardrobe(
   return out.length ? out : null;
 }
 
+/**
+ * Resuelve las `@menciones` de la descripción de un plano contra el inventario de la serie y avisa
+ * (en `warnings`, con el prefijo `label`) de los alias que no existen. Las usan `plan_shots` y
+ * `update_shot` para mantener personajes/localización/objetos en sincronía con lo que cuenta el
+ * guión, además de los campos explícitos (`characters`/`location`/`props`), que siempre mandan.
+ */
+function syncMentionsIntoShot(
+  description: string | undefined,
+  chars: Character[],
+  locs: SeriesLocation[],
+  props: Prop[],
+  warnings: string[],
+  label: string,
+): { character_ids: string[]; location_id: string | null; prop_ids: string[] } {
+  const resolved = resolveMentions(description ?? "", { characters: chars, locations: locs, props });
+  for (const alias of resolved.unknown) {
+    warnings.push(`${label}: @${alias} no existe en el inventario (revisa el alias o créalo).`);
+  }
+  return { character_ids: resolved.character_ids, location_id: resolved.location_id, prop_ids: resolved.prop_ids };
+}
+
 const SHOT_SCHEMA = z.object({
   shot_type: z.string().optional().describe("close_up, wide, two_shot... (opcional; mejor descríbelo en el guión)"),
   duration_seconds: z.number().optional(),
@@ -94,6 +118,14 @@ const SHOT_SCHEMA = z.object({
   wardrobe: WARDROBE_SCHEMA,
   camera_motion: z.string().optional().describe("el movimiento de cámara, con su verbo (ver references/10-direccion-camara.md)"),
   requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
+  audio_mode: z
+    .enum(["references", "model"])
+    .optional()
+    .describe(
+      'Cómo se resuelve la voz: "model" (por defecto) = el modelo genera su propia voz a partir de la ' +
+        "descripción; \"references\" = se adjunta la voz real de quien habla, si el modelo la admite y " +
+        "el personaje la tiene configurada.",
+    ),
   transition: z
     .enum(["continue", "cut"])
     .optional()
@@ -133,6 +165,20 @@ const GENERATE_BASE_SCHEMA = {
     .boolean()
     .optional()
     .describe("Solo UI (actor usuario): valida el storyboard (como approve_storyboard) y continúa generando en la misma llamada."),
+  acknowledge_voice_fallback: z
+    .boolean()
+    .optional()
+    .describe(
+      "true para generar igualmente cuando algún clip con audio_mode:'references' tiene un hablante sin voz " +
+        "utilizable por el modelo: se generará describiendo la voz por texto, sin referencia de audio.",
+    ),
+  set_audio_mode_model: z
+    .boolean()
+    .optional()
+    .describe(
+      "true para cambiar a audio_mode:'model' (voz generada por el modelo) los clips afectados por el aviso de " +
+        "voz sin referencia, y continuar generando.",
+    ),
 };
 
 const GENERATE_SHOT_SCHEMA = z.object({
@@ -157,6 +203,8 @@ interface GenerateInput {
   generate_chain?: boolean;
   break_chain?: boolean;
   approve_and_generate?: boolean;
+  acknowledge_voice_fallback?: boolean;
+  set_audio_mode_model?: boolean;
 }
 
 export const SHOT_TOOLS: ToolDef[] = [
@@ -231,6 +279,12 @@ export const SHOT_TOOLS: ToolDef[] = [
             return p?.id;
           })
           .filter((x): x is string => !!x);
+        // Sincroniza las @menciones de la descripción con el inventario del plano: añaden personajes/
+        // objetos que el guión nombra y no están en `characters`/`props`; `characters`/`props`/`location`
+        // (explícitos) mandan siempre sobre lo que diga la descripción.
+        const mentionSync = syncMentionsIntoShot(sh.description, chars, locs, props, warnings, `Clip ${order + 1}`);
+        for (const id of mentionSync.character_ids) if (!shotCharIds.includes(id)) shotCharIds.push(id);
+        for (const id of mentionSync.prop_ids) if (!shotPropIds.includes(id)) shotPropIds.push(id);
         const wardrobeLooks = resolveWardrobe(`Clip ${order + 1}`, sh.wardrobe, chars, shotCharIds, sh.description, warnings);
         // Tras una transformación, el siguiente plano se corta (fotograma nuevo con la hoja del vestuario final).
         if (order > 0 && (sh.transition ?? "cut") === "continue" && prevTransformed) {
@@ -241,6 +295,13 @@ export const SHOT_TOOLS: ToolDef[] = [
         if (sh.location) {
           shotLocId = locs.find((l) => l.name === sh.location)?.id ?? null;
           if (!shotLocId) missingLocs.add(sh.location);
+        }
+        if (mentionSync.location_id) {
+          if (shotLocId && shotLocId !== mentionSync.location_id) {
+            warnings.push(`Clip ${order + 1}: la descripción menciona (@) una localización distinta de la indicada en \`location\`; se usa la indicada explícitamente.`);
+          } else if (!shotLocId) {
+            shotLocId = mentionSync.location_id;
+          }
         }
 
         const duration = sh.duration_seconds ?? 5;
@@ -273,6 +334,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           context: sh.context ?? null,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
+          audio_mode: sh.audio_mode ?? undefined,
           music_override: sh.music_override ?? null,
           status: "planned",
           // El plano es el ÚNICO dueño de su producción desde que se crea: se estampan aquí los
@@ -333,6 +395,14 @@ export const SHOT_TOOLS: ToolDef[] = [
       props: z.array(z.string()).optional(),
       camera_motion: z.string().optional(),
       requires_lip_sync: z.boolean().optional(),
+      audio_mode: z
+        .enum(["references", "model"])
+        .optional()
+        .describe(
+          'Cómo se resuelve la voz: "model" (por defecto) = el modelo genera su propia voz a partir de la ' +
+            "descripción; \"references\" = se adjunta la voz real de quien habla, si el modelo la admite y " +
+            "el personaje la tiene configurada.",
+        ),
       transition: z.enum(["continue", "cut"]).optional(),
       context: z.string().optional(),
       location: z.string().optional(),
@@ -373,6 +443,39 @@ export const SHOT_TOOLS: ToolDef[] = [
       if (location !== undefined) {
         const locs = await ctx.repo.listLocations(sid);
         patch.location_id = locs.find((l) => l.name === location)?.id ?? null;
+      }
+
+      // @menciones de la descripción: se sincronizan con el inventario del plano. Los campos
+      // explícitos (characters/props/location) siempre mandan; esto solo añade lo que la descripción
+      // nombra y no se había indicado, y avisa de los alias desconocidos.
+      if (i.description !== undefined || characters !== undefined || props !== undefined || location !== undefined || wardrobe !== undefined) {
+        const chars = await ctx.repo.listCharacters(sid);
+        const propsList = await ctx.repo.listProps(sid);
+        const locs = await ctx.repo.listLocations(sid);
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        const description = i.description ?? current?.description ?? undefined;
+        const mentionSync = syncMentionsIntoShot(description, chars, locs, propsList, warnings, "Plano");
+
+        const charIds = [...((patch.character_ids as string[] | null | undefined) ?? current?.character_ids ?? [])];
+        if (mentionSync.character_ids.some((id) => !charIds.includes(id))) {
+          for (const id of mentionSync.character_ids) if (!charIds.includes(id)) charIds.push(id);
+          patch.character_ids = charIds;
+        }
+
+        const propIds = [...((patch.prop_ids as string[] | null | undefined) ?? current?.prop_ids ?? [])];
+        if (mentionSync.prop_ids.some((id) => !propIds.includes(id))) {
+          for (const id of mentionSync.prop_ids) if (!propIds.includes(id)) propIds.push(id);
+          patch.prop_ids = propIds;
+        }
+
+        if (mentionSync.location_id) {
+          const explicitLocId = location !== undefined ? (patch.location_id as string | null) : (current?.location_id ?? null);
+          if (explicitLocId && explicitLocId !== mentionSync.location_id) {
+            warnings.push(`Plano: la descripción menciona (@) una localización distinta de la indicada en \`location\`; se usa la indicada explícitamente.`);
+          } else if (!explicitLocId && location === undefined) {
+            patch.location_id = mentionSync.location_id;
+          }
+        }
       }
       if (affectsImage) patch.clip_stale = true;
 
@@ -718,6 +821,66 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     warnings.push(
       `${missingLooks.length} plano(s) piden un vestuario sin hoja (${[...new Set(missingLooks.map((m) => `${m.character} · ${m.look}`))].join(", ")}): se compondrán con la hoja por defecto.`,
     );
+  }
+
+  // Gate de voz por referencia: planos con audio_mode:"references" necesitan que cada hablante tenga
+  // una referencia de voz utilizable por el modelo del plano (checkVoiceReferences). Si no, R2V no
+  // genera en silencio (ver `src/lib/r2v/validator.ts`): el Director nunca decide solo; la UI puede
+  // elegir degradar a voz por texto o pasar ese clip a audio_mode:"model".
+  const allLines = await ctx.repo.listLines(sid);
+  const voiceFailingShots: { shot: Shot; characterNames: string[] }[] = [];
+  for (const shot of targetShots) {
+    if ((shot.audio_mode ?? "model") !== "references") continue;
+    const speakerIds = new Set(
+      allLines
+        .filter((l) => l.shot_id === shot.id && !!l.character_id)
+        .filter((l) => l.kind === "dialogue" || graph.characters.find((c) => c.id === l.character_id)?.kind === "narrator")
+        .map((l) => l.character_id as string),
+    );
+    const speakers = graph.characters.filter((c) => speakerIds.has(c.id));
+    if (!speakers.length) continue;
+    // `checkVoiceReferences` espera la clave propia de `R2V_REGISTRY`, no el modelo nativo que guarda
+    // el plano (`resolveEffectiveProduction(...).model`): hay que resolverla con
+    // `findR2VEntryByNativeModel` (ver su doc-comment en `src/lib/r2v/registry.ts`). Si el modelo no
+    // tiene entrada R2V (modelo de Vulcano de siempre, sin referencias), se pasa igualmente el id
+    // nativo: no coincidirá con ninguna entrada y `checkVoiceReferences` lo trata, correctamente, como
+    // "este modelo no admite referencias de voz" (no hay que saltárselo: es justo lo que hay que avisar).
+    const effectiveModel = resolveEffectiveProduction(shot, graph.series).model;
+    const r2vEntry = findR2VEntryByNativeModel(effectiveModel);
+    const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effectiveModel, speakers });
+    if (!check.ok) voiceFailingShots.push({ shot, characterNames: [...new Set(check.issues.map((is) => is.character_name))] });
+  }
+
+  if (voiceFailingShots.length) {
+    if (input.set_audio_mode_model) {
+      for (const { shot } of voiceFailingShots) {
+        await ctx.repo.updateShot(shot.id, { audio_mode: "model" });
+        shot.audio_mode = "model";
+      }
+    } else if (!input.acknowledge_voice_fallback) {
+      const detail = voiceFailingShots
+        .map(({ shot, characterNames }) => `plano #${shot.order_index + 1} de ${input.node_code} (${characterNames.join(", ")})`)
+        .join("; ");
+      if (ctx.actor === "director") {
+        return {
+          status: "blocked",
+          code: "voice_reference_missing",
+          message:
+            `Sin voz utilizable para el modelo elegido en: ${detail}. Pregunta al usuario si quiere añadir la voz ` +
+            `a esos personajes (update_character, campo voice), generar describiendo la voz por texto, o cambiar ` +
+            `esos clips a audio_mode:"model".`,
+        };
+      }
+      return {
+        status: "needs_confirmation",
+        code: "voice_reference_missing",
+        message: `Sin voz utilizable para el modelo elegido en: ${detail}.`,
+        options: [
+          { id: "text_fallback", label: "Generar describiendo la voz con texto", input_patch: { acknowledge_voice_fallback: true } },
+          { id: "use_model_voice", label: "Cambiar este clip a voz del modelo", input_patch: { set_audio_mode_model: true } },
+        ],
+      };
+    }
   }
 
   const hasConfirmedCost = input.user_confirmed_cost === true && typeof input.estimated_cost_usd === "number";

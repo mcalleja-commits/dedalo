@@ -4,14 +4,31 @@
  */
 import { z } from "zod";
 import { readSkillReference, skillIdForSeries } from "@/lib/skills/loader";
-import type { WizardStepId, WizardStepStatus } from "@/lib/types";
+import type { WizardStepId, WizardStepStatus, Shot, Character, SeriesGraph } from "@/lib/types";
 import { def, needSeries, type ToolDef } from "./shared";
-import { shotsMissingLookSheets } from "@/lib/production";
+import { shotsMissingLookSheets, resolveEffectiveProduction } from "@/lib/production";
+import { checkVoiceReferences } from "@/lib/r2v/validator";
+import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 
 const WIZARD_STEPS: [WizardStepId, ...WizardStepId[]] = [
   "idea", "visual_style", "characters", "locations", "props", "episodes", "production", "cover",
 ];
 const WIZARD_STATUSES: [WizardStepStatus, ...WizardStepStatus[]] = ["pending", "in_progress", "completed", "skipped"];
+
+/**
+ * Personajes que hablan en un plano (diálogo, o narración de un personaje "narrator"): mismo criterio
+ * que el gate de voz de `generate_shot`/`generate_episode` (`shots.ts`), duplicado aquí (sin cruzar
+ * imports entre grupos de tools) para la checklist.
+ */
+function shotSpeakers(shot: Shot, g: SeriesGraph): Character[] {
+  const ids = new Set(
+    g.lines
+      .filter((l) => l.shot_id === shot.id && !!l.character_id)
+      .filter((l) => l.kind === "dialogue" || g.characters.find((c) => c.id === l.character_id)?.kind === "narrator")
+      .map((l) => l.character_id as string),
+  );
+  return g.characters.filter((c) => ids.has(c.id));
+}
 
 export const CORE_TOOLS: ToolDef[] = [
   def({
@@ -214,8 +231,9 @@ export const CORE_TOOLS: ToolDef[] = [
       if (!g) return "No hay serie activa.";
 
       const charsNoPrompt = g.characters.filter((c) => !c.locked_prompt).map((c) => c.name);
-      const charsNoPortrait = g.characters.filter((c) => !c.portrait_url).map((c) => c.name);
-      const charsNoSheet = g.characters.filter((c) => !c.sheet_url).map((c) => c.name);
+      // El narrador no tiene retrato ni hoja por diseño (sin identidad visual): no se incluye aquí.
+      const charsNoPortrait = g.characters.filter((c) => c.kind !== "narrator" && !c.portrait_url).map((c) => c.name);
+      const charsNoSheet = g.characters.filter((c) => c.kind !== "narrator" && !c.sheet_url).map((c) => c.name);
       const looksNoSheet = g.characters.flatMap((c) =>
         (c.wardrobe_variants ?? []).filter((v) => !v.sheet_url).map((v) => `${c.name} · ${v.name}`),
       );
@@ -242,6 +260,29 @@ export const CORE_TOOLS: ToolDef[] = [
       const shotsTotal = g.shots.length;
       const shotsDone = g.shots.filter((s) => s.clip_video_url).length;
       const shotsStale = g.shots.filter((s) => s.clip_stale).map((s) => s.id);
+
+      // Planos con audio_mode:"references" cuyos hablantes no tienen voz utilizable por el modelo
+      // elegido (mismo criterio que el gate de voz de generate_shot/generate_episode en shots.ts).
+      const shotsVoiceNoRef: { node_code: string; shot_order: number; characters: string[] }[] = [];
+      for (const shot of g.shots) {
+        if ((shot.audio_mode ?? "model") !== "references") continue;
+        const speakers = shotSpeakers(shot, g);
+        if (!speakers.length) continue;
+        // `checkVoiceReferences` espera la clave de `R2V_REGISTRY`, no el modelo nativo del plano: se
+        // resuelve con `findR2VEntryByNativeModel` (si no hay entrada R2V, se deja el id nativo tal
+        // cual, que tampoco coincidirá con nada y se trata, correctamente, como "sin soporte de voz").
+        const effectiveModel = resolveEffectiveProduction(shot, g.series).model;
+        const r2vEntry = findR2VEntryByNativeModel(effectiveModel);
+        const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effectiveModel, speakers });
+        if (!check.ok) {
+          const node = g.nodes.find((n) => n.id === shot.node_id);
+          shotsVoiceNoRef.push({
+            node_code: node?.code ?? shot.node_id,
+            shot_order: shot.order_index,
+            characters: [...new Set(check.issues.map((is) => is.character_name))],
+          });
+        }
+      }
 
       // Cadenas de "continue" consecutivas (por nodo, en orden): avisa si alguna supera 4.
       const longChains: string[] = [];
@@ -270,7 +311,10 @@ export const CORE_TOOLS: ToolDef[] = [
           sin_continuidad: nodesNoContinuity, sin_localizacion: nodesNoLocation, sin_cliffhanger: nodesNoCliffhanger, sin_planos: nodesNoShots,
         },
         produccion: g.series.production_settings ? "ajustes guardados" : "pendiente",
-        planos: { total: shotsTotal, con_clip: shotsDone, pendientes: shotsTotal - shotsDone, desfasados: shotsStale, cadenas_largas: longChains, vestuario_sin_hoja: shotsLookNoSheet },
+        planos: {
+          total: shotsTotal, con_clip: shotsDone, pendientes: shotsTotal - shotsDone, desfasados: shotsStale,
+          cadenas_largas: longChains, vestuario_sin_hoja: shotsLookNoSheet, voz_sin_referencia: shotsVoiceNoRef,
+        },
         portada: g.series.cover_url ? "generada" : "pendiente",
       };
       return JSON.stringify(report, null, 2) +

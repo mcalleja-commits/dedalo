@@ -46,9 +46,49 @@ el reparto en una línea por personaje y pasa al siguiente paso (sin pedir confi
 | **Complexión** | Altura aproximada, constitución |
 | **Vestuario** | Prenda por prenda, **con tejidos y colores** (*faded red cotton apron over a white tee, a rolled paisley bandana at the neck, a steel wristwatch*). Es el vestuario por defecto de la serie |
 | **Vestuarios alternativos** | **Todos** los demás que la historia necesita, cada uno con un nombre corto (`Traje`, `Armadura`, `Gala`) y descrito igual de concreto que el por defecto. Van en `wardrobe_variants` de la misma ficha. Si el personaje siempre viste igual, se deja vacío |
-| **Voz** | Cómo habla (grave, rápida, susurrante, acento). Sirve para describir el habla en los clips |
+| **Voz** | Campo estructurado `voice` (ver «Alias y voz», abajo): cómo habla, y opcionalmente una muestra o un id de voz de catálogo |
 
 Cuanto más concreto, más consistente. Recuérdaselo al usuario cuando describa a alguien de forma vaga.
+
+## Alias y voz
+
+### El `alias`
+
+Todo personaje tiene un `alias`: un slug corto en minúsculas y sin acentos (`max`, `valeria`,
+`narrador`). `create_character` lo genera solo a partir del nombre; es editable con `update_character`
+y **único en toda la serie**, también frente a localizaciones y objetos (un personaje y un lugar nunca
+pueden compartir alias).
+
+Sirve para las **`@menciones`** en el guion de un clip (`@max mira a @valeria`): es la forma preferida
+de referenciar personajes al planificar. Ver `09-planificacion-clips.md` (cómo se usan en la
+descripción) y `elementos.md` (mecánica común de generación/edición del alias, compartida con
+localizaciones y objetos).
+
+### La `voice`
+
+Cada personaje —también el narrador— puede llevar un campo `voice` con:
+
+| Campo | Qué poner |
+|---|---|
+| `description` | Cómo suena: tono, ritmo, acento. Rellénalo **siempre**, aunque no haya audio real: describe la voz cuando el clip la genera el modelo a partir del texto |
+| `sample_url` | Opcional: una muestra de audio real de esa voz |
+| `voice_ids` | Opcional: un id de voz de catálogo por proveedor, si ya está dado de alta en alguno |
+
+`sample_url`/`voice_ids` solo los aprovechan los modelos que admiten referencia de voz real; la
+`description` siempre cuenta, se use o no una referencia. Detalle completo (incluido `audio_mode` por
+clip) en `references/14-dialogo-y-voz.md`.
+
+### El narrador, como personaje
+
+Si la serie necesita voz en off, créala como un personaje más, con `kind: "narrator"` (por ejemplo
+`alias: "narrador"`) la primera vez que haga falta. Un narrador:
+
+- No tiene retrato ni hoja de referencia (nunca se le ve): no generes ninguno de los dos.
+- Nunca se adjunta como referencia visual en un clip.
+- Sí lleva nombre, personalidad/descripción (opcional, da el tono) y `voice` (igual que cualquier
+  personaje).
+
+Detalle completo del narrador y de `audio_mode` en `references/14-dialogo-y-voz.md`.
 
 ## El prompt bloqueado del personaje
 

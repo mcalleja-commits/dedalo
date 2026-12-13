@@ -58,6 +58,18 @@ export function PropCard({ p }: { p: Prop }) {
         </div>
 
         <div className="min-w-0 space-y-2">
+          <div>
+            <FieldLabel>Alias (@mención en el guion)</FieldLabel>
+            <EditableText
+              value={p.alias ?? ""}
+              onSave={async (v) => {
+                const outcome = await update({ alias: v });
+                if (outcome.status === "error") alert(outcome.message);
+              }}
+              placeholder="se genera solo"
+              className="text-xs"
+            />
+          </div>
           <div><FieldLabel>Función en la trama</FieldLabel><EditableArea value={p.plot_role ?? ""} onSave={(v) => update({ plot_role: v })} rows={2} placeholder="Por qué importa (es la pista 2, es el arma, es el regalo)…" /></div>
           <div className="flex gap-2">
             <div className="flex-1"><FieldLabel>Forma y tamaño</FieldLabel><EditableArea value={p.shape_size ?? ""} onSave={(v) => update({ shape_size: v })} rows={2} /></div>

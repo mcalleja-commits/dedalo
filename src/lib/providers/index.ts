@@ -17,6 +17,10 @@ import { MockVideoProvider, MockImageProvider, MockAudioProvider } from "./mock"
 import { BuzzyVideoProvider, BuzzyImageProvider, BuzzyAudioProvider, isBuzzyConnected } from "./buzzy";
 import { VulcanoVideoProvider, VulcanoImageProvider, VulcanoAudioProvider } from "./vulcano";
 import { getVulcanoCapabilities } from "@/lib/vulcano/catalog";
+import { findR2VEntryByNativeModel, type R2VTransport } from "@/lib/r2v/registry";
+import { XaiDirectVideoProvider } from "./xai-direct";
+import { ImageRouterVideoProvider } from "./imagerouter";
+import { WiroDirectVideoProvider } from "./wiro-direct";
 
 /** Claves de proveedor que se ejecutan por el adapter Vulcano (pasarela). */
 const VULCANO_KEYS = new Set(["vulcano", "grok", "gemini", "wiroai", "openrouter", "imagerouter"]);
@@ -37,8 +41,35 @@ function hasVulcano(): boolean {
   return Boolean(process.env.DEDALO_VULCANO_URL);
 }
 
-/** Obtiene el proveedor de vídeo configurado (1º Buzzy OAuth, 2º Vulcano, fallback Mock). */
-export async function getVideoProvider(preferredProvider?: string): Promise<VideoProvider> {
+/**
+ * Transporte R2V efectivo del modelo NATIVO `modelId` (el mismo valor que ya usa el resto de Dédalo,
+ * p. ej. `resolveEffectiveProduction(...).model`; NO la clave lógica propia de `R2V_REGISTRY` — ver
+ * `findR2VEntryByNativeModel` en `src/lib/r2v/registry.ts`). `null` si no tiene entrada en el registro
+ * (modelo normal de Vulcano, sin soporte R2V: cae al gating de siempre).
+ */
+function r2vTransportFor(modelId?: string): Exclude<R2VTransport, "legacy"> | null {
+  if (!modelId) return null;
+  const entry = findR2VEntryByNativeModel(modelId);
+  if (!entry || entry.transport === "legacy") return null;
+  return entry.transport;
+}
+
+/**
+ * Obtiene el proveedor de vídeo configurado. `modelId` (el modelo EFECTIVO del plano, ver
+ * `resolveEffectiveProduction` en `production.ts`) es opcional: solo lo usa `jobs/submit.ts` en el
+ * momento del envío real, para los modelos con transporte R2V directo (`xai_direct`/`imagerouter`/
+ * `wiro_direct`) o el router Wiro de Vulcano (`vulcano_wiro`, mismo `VulcanoVideoProvider` de
+ * siempre). Sin `modelId` (la mayoría de llamadas hoy, p. ej. `poll`/`recovery`), o si no resuelve a
+ * una entrada del registro, se mantiene EXACTAMENTE el gating de siempre (1º Buzzy OAuth, 2º
+ * Vulcano, fallback Mock).
+ */
+export async function getVideoProvider(preferredProvider?: string, modelId?: string): Promise<VideoProvider> {
+  const r2vTransport = r2vTransportFor(modelId);
+  if (r2vTransport === "xai_direct") return new XaiDirectVideoProvider();
+  if (r2vTransport === "imagerouter") return new ImageRouterVideoProvider();
+  if (r2vTransport === "wiro_direct") return new WiroDirectVideoProvider();
+  if (r2vTransport === "vulcano_wiro") return new VulcanoVideoProvider();
+
   if (preferredProvider === "buzzy" && (await hasBuzzyAuth())) {
     return new BuzzyVideoProvider();
   }
@@ -58,8 +89,13 @@ export async function getVideoProvider(preferredProvider?: string): Promise<Vide
   return new MockVideoProvider();
 }
 
-/** Obtiene el proveedor de imagen configurado (1º Buzzy OAuth, 2º Vulcano, fallback Mock). */
-export async function getImageProvider(preferredProvider?: string): Promise<ImageProvider> {
+/**
+ * Obtiene el proveedor de imagen configurado (1º Buzzy OAuth, 2º Vulcano, fallback Mock). `modelId`
+ * se acepta por simetría con `getVideoProvider` (misma firma para los tres getters), pero hoy no se
+ * usa: `R2V_REGISTRY` solo describe modelos de VÍDEO por referencia (reference-to-video); no hay
+ * entradas de imagen que cambien este gating.
+ */
+export async function getImageProvider(preferredProvider?: string, _modelId?: string): Promise<ImageProvider> {
   if (preferredProvider === "buzzy" && (await hasBuzzyAuth())) {
     return new BuzzyImageProvider();
   }
@@ -78,8 +114,11 @@ export async function getImageProvider(preferredProvider?: string): Promise<Imag
   return new MockImageProvider();
 }
 
-/** Obtiene el proveedor de audio configurado (1º Buzzy OAuth, 2º Vulcano, fallback Mock). */
-export async function getAudioProvider(preferredProvider?: string): Promise<AudioProvider> {
+/**
+ * Obtiene el proveedor de audio configurado (1º Buzzy OAuth, 2º Vulcano, fallback Mock). `modelId`
+ * se acepta por simetría con `getVideoProvider` (ver nota en `getImageProvider`); no se usa hoy.
+ */
+export async function getAudioProvider(preferredProvider?: string, _modelId?: string): Promise<AudioProvider> {
   if (preferredProvider === "buzzy" && (await hasBuzzyAuth())) {
     return new BuzzyAudioProvider();
   }

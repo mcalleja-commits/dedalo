@@ -64,6 +64,13 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 
 3. **Guardar** la hoja en el objeto. Desde ese momento es `@Frasco`.
 
+## El `alias` del objeto
+
+Cada objeto tiene, además de su `name`, un `alias` (slug único en toda la serie, auto-generado y
+editable): mismo mecanismo que personajes y localizaciones, explicado en `elementos.md`. Sirve para
+mencionarlo con `@alias` en el guion de un clip (ver `09-planificacion-clips.md`), en vez de poner su
+nombre exacto en `props`.
+
 ## Uso en los clips
 
 En la planificación, lista los objetos del plano en `props` (nombre exacto). Su hoja se adjunta para

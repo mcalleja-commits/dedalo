@@ -37,6 +37,8 @@ export function AddPropPanel({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // Alias: común a los dos caminos (guardar tal cual / revisar con IA), no forma parte del formulario.
+  const [alias, setAlias] = useState("");
 
   const set = <K extends keyof PropForm>(key: K, v: PropForm[K]) => setForm((f) => ({ ...f, [key]: v }));
 
@@ -70,8 +72,9 @@ export function AddPropPanel({ onClose }: { onClose: () => void }) {
   const saveAsIs = async () => {
     setSaving(true);
     try {
-      await runTool("create_prop", { name: deriveName(freeText) });
-      onClose();
+      const outcome = await runTool("create_prop", { name: deriveName(freeText), alias: alias.trim() || undefined });
+      if (outcome.status === "error") alert(outcome.message);
+      else onClose();
     } finally {
       setSaving(false);
     }
@@ -80,8 +83,9 @@ export function AddPropPanel({ onClose }: { onClose: () => void }) {
   const saveReview = async () => {
     setSaving(true);
     try {
-      await runTool("create_prop", {
+      const outcome = await runTool("create_prop", {
         name: form.name.trim() || "Nuevo objeto",
+        alias: alias.trim() || undefined,
         plot_role: form.plot_role || undefined,
         shape_size: form.shape_size || undefined,
         materials: form.materials || undefined,
@@ -89,7 +93,8 @@ export function AddPropPanel({ onClose }: { onClose: () => void }) {
         state: form.state || undefined,
         locked_prompt: form.locked_prompt || undefined,
       });
-      onClose();
+      if (outcome.status === "error") alert(outcome.message);
+      else onClose();
     } finally {
       setSaving(false);
     }
@@ -101,6 +106,15 @@ export function AddPropPanel({ onClose }: { onClose: () => void }) {
         <h3 className="text-sm font-semibold">Nuevo objeto</h3>
         <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
       </div>
+
+      <Labeled label="Alias (@mención, opcional)">
+        <input
+          value={alias}
+          onChange={(e) => setAlias(e.target.value)}
+          placeholder="se genera solo si lo dejas en blanco"
+          className={inputCls}
+        />
+      </Labeled>
 
       {step === "intro" ? (
         <>

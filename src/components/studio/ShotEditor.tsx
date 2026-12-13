@@ -23,6 +23,24 @@ interface AllCapabilities {
   audio: (ProviderCapabilities | null)[];
 }
 
+/** Respuesta de `POST .../preview-payload` (ver esa ruta): forma compartida por el caso R2V compilado y el fallback "legacy". */
+interface PreviewPayloadResult {
+  transport: string;
+  prompt: string;
+  payload: Record<string, unknown> | null;
+  endpoint?: string;
+  modelId?: string;
+  aliasMap?: Record<string, string>;
+  refs: { tag: string | null; alias: string | null; kind: string; label: string; look?: string | null; url: string | null }[];
+  warnings: string[];
+  blockers: string[];
+  voiceCheck: {
+    ok: boolean;
+    modelAcceptsAudioRefs: boolean;
+    issues: { character_id: string; character_name: string; reason: string }[];
+  } | null;
+}
+
 export function ShotEditor({ shot }: ShotEditorProps) {
   const mutate = useStudio((s) => s.mutate);
   const graph = useStudio((s) => s.graph)!;
@@ -66,9 +84,55 @@ export function ShotEditor({ shot }: ShotEditorProps) {
   const [playbackSpeed, setPlaybackSpeed] = useState(shot.playback_speed || 1);
   const [transition, setTransition] = useState<"continue" | "cut">(shot.transition ?? "continue");
   const [aspectRatio, setAspectRatio] = useState(shot.aspect_ratio ?? seriesPs?.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16");
+  const [audioMode, setAudioMode] = useState<"model" | "references">(shot.audio_mode ?? "model");
   const [allCapabilities, setAllCapabilities] = useState<AllCapabilities | null>(null);
   const [open, setOpen] = useState(false); // plano colapsado por defecto (hay muchos)
   const [uploads, setUploads] = useState<SceneRef[]>([]); // referencias de identidad añadidas a mano
+
+  // Preview R2V (panel "Referencias" + sección "Debug · payload"): SOLO LECTURA, nunca cobra ni
+  // encola nada. Comparte un único resultado entre los dos sitios que lo muestran.
+  const [preview, setPreview] = useState<PreviewPayloadResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const fetchPreview = async () => {
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const res = await fetch(`/api/series/${graph.series.id}/shots/${shot.id}/preview-payload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: provider === "auto" ? null : provider,
+          model: model || null,
+          resolution,
+          aspect_ratio: aspectRatio,
+          duration_seconds: durationSeconds,
+          audio_mode: audioMode,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setPreviewError(body?.error ?? `Error ${res.status} al calcular el preview.`);
+        setPreview(null);
+        return;
+      }
+      setPreview((await res.json()) as PreviewPayloadResult);
+    } catch (e) {
+      setPreviewError((e as Error).message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  // Último job de este plano con debug de envío real guardado (cualquier estado, no solo "done"):
+  // sección "Debug · payload" → "Último envío".
+  const lastDebugJob = useMemo(
+    () =>
+      jobs
+        .filter((j) => j.shot_id === shot.id && j.request_debug != null)
+        .sort((a, b) => new Date(b.updated_at ?? b.created_at).getTime() - new Date(a.updated_at ?? a.created_at).getTime())[0] ?? null,
+    [jobs, shot.id],
+  );
 
   // Carga las capacidades de todos los proveedores disponibles (desde la API)
   useEffect(() => {
@@ -158,6 +222,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         playback_speed: playbackSpeed,
         transition,
         aspect_ratio: aspectRatio,
+        audio_mode: audioMode,
       },
     });
   };
@@ -317,6 +382,88 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           </div>
         )}
       </div>
+
+      {/* Referencias R2V (reference-to-video): lo que se adjuntaría de verdad al proveedor para este
+          plano, con los ajustes locales (sin guardar) del editor. Solo lectura, nunca cobra. */}
+      <details
+        className="mt-2 rounded-md border border-dashed border-sky-500/40 bg-sky-500/5 p-2"
+        onToggle={(e) => {
+          if ((e.target as HTMLDetailsElement).open && !preview && !previewLoading) void fetchPreview();
+        }}
+      >
+        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+          Referencias (R2V)
+        </summary>
+        <div className="mt-2 space-y-2 text-[10px]">
+          {previewLoading && <div className="text-muted-foreground">Calculando…</div>}
+          {previewError && (
+            <div className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" /> {previewError}
+            </div>
+          )}
+          {preview && preview.transport === "legacy" && (
+            <div className="text-muted-foreground">Este modelo no usa referencias; sigue el flujo normal.</div>
+          )}
+          {preview && preview.transport !== "legacy" && (
+            <>
+              {preview.refs.length === 0 ? (
+                <div className="text-muted-foreground">Sin referencias `@alias` resueltas para este plano.</div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {preview.refs.map((r, i) => (
+                    <div key={`${r.alias ?? r.label}-${i}`} className="w-16">
+                      {r.url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={r.url} alt={r.label} className="aspect-square w-full rounded border border-border object-cover" />
+                      ) : (
+                        <div className="flex aspect-square w-full items-center justify-center rounded border border-dashed border-amber-500/40 text-center text-[8px] text-amber-400">
+                          sin hoja
+                        </div>
+                      )}
+                      <div className="mt-0.5 truncate text-center text-[9px] text-foreground/80" title={r.label}>
+                        {r.tag ?? "—"} · {r.label}
+                      </div>
+                      {r.look && <div className="truncate text-center text-[8px] text-muted-foreground">{r.look}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {preview.blockers.length > 0 && (
+                <div className="space-y-1 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
+                  {preview.blockers.map((b, i) => (
+                    <div key={i} className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{b}</div>
+                  ))}
+                </div>
+              )}
+              {preview.warnings.length > 0 && (
+                <div className="space-y-1 rounded border border-amber-500/40 bg-amber-500/10 p-1.5 text-amber-300">
+                  {preview.warnings.map((w, i) => (
+                    <div key={i} className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{w}</div>
+                  ))}
+                </div>
+              )}
+              {audioMode === "references" && preview.voiceCheck && (
+                <div
+                  className={`rounded border p-1.5 ${
+                    preview.voiceCheck.ok
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  }`}
+                >
+                  {preview.voiceCheck.ok
+                    ? "Voz por referencia: todos los que hablan tienen una referencia utilizable."
+                    : `Voz por referencia: falta una referencia utilizable para ${preview.voiceCheck.issues
+                        .map((i) => i.character_name)
+                        .join(", ")}.`}
+                </div>
+              )}
+            </>
+          )}
+          <button onClick={() => void fetchPreview()} className="text-[10px] text-primary hover:underline">
+            {preview ? "Actualizar" : "Ver referencias"}
+          </button>
+        </div>
+      </details>
 
       {/* Guión del clip: la descripción de la escena en lenguaje natural (acción + diálogo inline
           + estilo). Es el texto único que se envía al proveedor. */}
@@ -499,6 +646,24 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             >
               {[0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => <option key={s} value={s}>{s}x</option>)}
             </select>
+          </label>
+
+          <label className="col-span-2 flex flex-col gap-0.5">
+            <span className="text-[9px] uppercase tracking-wide text-muted-foreground">Voz</span>
+            <select
+              value={audioMode}
+              onChange={(e) => setAudioMode(e.target.value as "model" | "references")}
+              onBlur={saveChanges}
+              className="rounded-md border border-border bg-card px-2 py-1 outline-none"
+            >
+              <option value="model">El modelo genera su propia voz</option>
+              <option value="references">Voz por referencia</option>
+            </select>
+            <span className="text-[9px] text-muted-foreground">
+              {audioMode === "model"
+                ? "El modelo genera su propia voz a partir del guion."
+                : "Se adjunta la voz real de quien habla, si el modelo la admite."}
+            </span>
           </label>
         </div>
 
@@ -711,6 +876,56 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           </div>
         </div>
       )}
+
+      {/* DEBUG · payload: (i) lo que se envió REALMENTE la última vez (congelado en `Job.request_debug`),
+          (ii) lo que se enviaría AHORA con los ajustes locales — vía el mismo preview de arriba, nunca cobra. */}
+      <details className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
+        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-amber-400">Debug · payload</summary>
+        <div className="mt-2 space-y-3 text-[10px]">
+          <div>
+            <div className="mb-1 flex items-center gap-2">
+              <span className="font-semibold text-foreground/80">Último envío</span>
+              {lastDebugJob && (
+                <button
+                  onClick={() => void navigator.clipboard.writeText(JSON.stringify(lastDebugJob.request_debug, null, 2))}
+                  className="ml-auto text-primary hover:underline"
+                >
+                  Copiar
+                </button>
+              )}
+            </div>
+            {lastDebugJob ? (
+              <pre className="max-h-56 overflow-auto rounded bg-background/60 p-1.5 font-mono text-[9px] text-foreground/80">
+                {JSON.stringify(lastDebugJob.request_debug, null, 2)}
+              </pre>
+            ) : (
+              <div className="text-muted-foreground">Todavía no se envió ningún job con debug para este plano.</div>
+            )}
+          </div>
+          <div>
+            <div className="mb-1 flex items-center gap-2">
+              <span className="font-semibold text-foreground/80">Payload que se enviaría (preview, nunca se cobra)</span>
+              {preview && (
+                <button
+                  onClick={() => void navigator.clipboard.writeText(JSON.stringify(preview, null, 2))}
+                  className="ml-auto text-primary hover:underline"
+                >
+                  Copiar
+                </button>
+              )}
+            </div>
+            {!preview ? (
+              <button onClick={() => void fetchPreview()} className="text-primary hover:underline">
+                {previewLoading ? "Calculando…" : "Calcular preview"}
+              </button>
+            ) : (
+              <pre className="max-h-56 overflow-auto rounded bg-background/60 p-1.5 font-mono text-[9px] text-foreground/80">
+                {JSON.stringify(preview, null, 2)}
+              </pre>
+            )}
+          </div>
+        </div>
+      </details>
       </>
       )}
     </div>

@@ -1,18 +1,30 @@
 /**
- * Envío (submit) de un job `queued` al proveedor: inyecta el fotograma inicial que falte (plano
- * normal o cadena "continue"), marca `submitting` ANTES de llamar a Vulcano y `running` justo al
- * volver con el `ext_job_id` (decisión 2 de la spec: "submitting antes de llamar; running con el id
- * justo al volver"). Un solo reintento inmediato si la llamada falla por red/5xx.
+ * Envío (submit) de un job `queued` al proveedor: marca `submitting` ANTES de llamar al proveedor y
+ * `running` justo al volver con el `ext_job_id` (decisión 2 de la spec: "submitting antes de llamar;
+ * running con el id justo al volver"). Un solo reintento inmediato si la llamada falla por red/5xx.
+ *
+ * Antes de enviar, `resolveR2VPayload` decide la ruta: planos cuyo modelo efectivo tiene reglas R2V
+ * (`src/lib/r2v/registry.ts`) se compilan de nuevo con `compileShot` (función pura; nunca se
+ * recalcula al sondear/recuperar, ver `jobs/poll.ts`/`jobs/recovery.ts`) y, si hay bloqueos duros,
+ * el envío falla con `error_code:"blocked"` sin llamar a ningún proveedor; el resto (planos sin R2V,
+ * jobs de imagen/audio de elementos) sigue el flujo de siempre (`resolveVideoFrame` inyecta el
+ * fotograma inicial que falte, plano normal o cadena "continue"). TODO job guarda en
+ * `Job.request_debug` el payload real enviado (transporte, endpoint, prompt, parámetros), congelado
+ * en el momento del envío.
  */
 import type { Repo } from "@/lib/repo";
-import type { Job } from "@/lib/types";
+import type { Job, Shot, SeriesGraph } from "@/lib/types";
 import type { JobPayload } from "@/lib/providers/types";
 import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
+import { resolveEffectiveProduction } from "@/lib/production";
+import { findR2VEntryByNativeModel, type R2VModelEntry } from "@/lib/r2v/registry";
+import { compileShot } from "@/lib/r2v/compiler";
 
-async function providerFor(providers: ProviderGetters, job: Job) {
+/** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
+async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
   const preferred = job.provider ?? undefined;
-  if (job.kind === "video") return providers.getVideoProvider(preferred);
+  if (job.kind === "video") return providers.getVideoProvider(preferred, modelId);
   if (job.kind === "image") return providers.getImageProvider(preferred);
   if (job.kind === "audio") return providers.getAudioProvider(preferred);
   throw new Error(`submit: job kind "${job.kind}" no lo procesa un proveedor (¿merge?)`);
@@ -45,13 +57,188 @@ async function resolveVideoFrame(repo: Repo, job: Job, payload: JobPayload): Pro
   return payload;
 }
 
-async function doSubmit(repo: Repo, providers: ProviderGetters, job: Job): Promise<{ extId: string; cost?: number }> {
-  const provider = await providerFor(providers, job);
-  const payload = await resolveVideoFrame(repo, job, (job.payload ?? {}) as JobPayload);
-  return provider.submit(payload);
+/**
+ * Ruta de Vulcano que usaría HOY este job (best-effort, solo para el debug genérico: ver
+ * `applyVideoProviderParams`/`submit` en `providers/vulcano.ts`, que elige la ruta real según si ya
+ * hay imagen de entrada).
+ */
+function legacyVulcanoEndpoint(kind: Job["kind"], payload: JobPayload): string {
+  if (kind === "video") return payload.frame_image_url ? "model/ImageToVideo" : "model/TextToVideo";
+  if (kind === "image") {
+    const hasImage = !!payload.frame_image_url || !!(payload.reference_image_urls ?? []).length;
+    return hasImage ? "model/ImageToImage" : "model/TextToImage";
+  }
+  return "model/TextToSpeech";
 }
 
-/** Procesa un job `queued`: marca `submitting`, envía (con 1 reintento) y pasa a `running`. */
+/**
+ * Debug genérico (sin compilador R2V): todo job, incluidos los de imagen de elementos (sin
+ * `shot_id`) y los de vídeo con un modelo de Vulcano normal (sin reglas R2V), guarda SU payload real.
+ */
+function genericDebug(job: Job, payload: JobPayload): Record<string, unknown> {
+  const { prompt: _prompt, ...params } = payload as Record<string, unknown>;
+  return {
+    transport: "vulcano",
+    endpoint: legacyVulcanoEndpoint(job.kind, payload),
+    model: job.model ?? null,
+    provider: job.provider ?? null,
+    prompt: typeof payload.prompt === "string" ? payload.prompt : null,
+    params,
+  };
+}
+
+/**
+ * Fotograma final del plano anterior de la misma escena (cadena "continue"), mismo criterio que
+ * `preview-payload/route.ts` y `buildShotJobData`: null si el plano no encadena o aún no hay fotograma.
+ */
+function previousShotLastFrame(shot: Shot, graph: SeriesGraph): string | null {
+  if ((shot.transition ?? "continue") !== "continue") return null;
+  const siblings = graph.shots.filter((s) => s.node_id === shot.node_id).sort((a, b) => a.order_index - b.order_index);
+  const idx = siblings.findIndex((s) => s.id === shot.id);
+  const prev = idx > 0 ? siblings[idx - 1] : null;
+  return prev?.last_frame_url ?? null;
+}
+
+/**
+ * HALLAZGO (ver informe de esta tarea): el payload que `compileShot` produce para el transporte
+ * `vulcano_wiro` usa la forma GENÉRICA del registro R2V (`image`/`audio` como arrays bajo los
+ * nombres de campo de la entrada, `extra_params.generateAudio`, sin alias de router) — no la forma
+ * que `VulcanoVideoProvider.submit` (`providers/vulcano.ts`) realmente lee (`frame_image_url`,
+ * `generate_audio`, `vulcano_provider`, `model` = alias del router, `router_model` = modelo real).
+ * `compiler.ts`/`registry.ts` son de otro agente (no se tocan): el remapeo vive aquí. También
+ * resuelve la cadena "continue" para este modelo: su entrada no tiene `supportsFirstFrame`, así que
+ * `compileShot` NUNCA mete el fotograma anterior en el payload para él (ver doc-comment de
+ * `buildPayload` en compiler.ts); aquí se inyecta igual que hace `resolveVideoFrame` para el flujo
+ * normal, si no hay ya una imagen de referencia explícita.
+ */
+function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, previousShotLastFrameUrl: string | null): JobPayload {
+  const out: JobPayload = { ...payload };
+
+  const imageField = entry.image?.field;
+  const imageRefs = imageField ? out[imageField] : undefined;
+  const firstImage = Array.isArray(imageRefs) ? imageRefs.find((v): v is string => typeof v === "string") : typeof imageRefs === "string" ? imageRefs : undefined;
+  out.frame_image_url = firstImage ?? previousShotLastFrameUrl ?? out.frame_image_url ?? null;
+
+  const audioField = entry.audio?.field;
+  const audioRefs = audioField ? out[audioField] : undefined;
+  if (Array.isArray(audioRefs)) out.reference_audio_urls = audioRefs.filter((v): v is string => typeof v === "string");
+  else if (typeof audioRefs === "string") out.reference_audio_urls = [audioRefs];
+
+  const extraParams = out["extra_params"];
+  if (extraParams && typeof extraParams === "object" && "generateAudio" in (extraParams as object)) {
+    out.generate_audio = Boolean((extraParams as Record<string, unknown>).generateAudio);
+  }
+
+  // Vulcano necesita el alias del router (config.model) además del modelo real (ya en `router_model`
+  // vía `R2VModelEntry.defaults`): ver `ROUTER_ALIAS.wiroai` en `vulcano/catalog.ts`.
+  out.vulcano_provider = "wiroai";
+  out.model = "wiroai_dynamic";
+
+  // `pricePerSecond` del registro es un $/s real observado (ver registry.ts); `catalog_cost` es la
+  // única vía que `VulcanoVideoProvider.submit` tiene para estimar el coste de un alias de router
+  // (no está en `BASE_VIDEO_COST_PER_SECOND`, esa tabla es solo de modelos base).
+  if (entry.pricePerSecond != null && out.catalog_cost == null) {
+    const duration = typeof out.duration_seconds === "number" ? out.duration_seconds : 0;
+    out.catalog_cost = entry.pricePerSecond * duration;
+  }
+
+  return out;
+}
+
+/** Resultado de resolver el payload real a enviar: ver doc-comment de `resolveR2VPayload`. */
+interface ResolvedSubmitPayload {
+  payload: JobPayload;
+  debug: Record<string, unknown>;
+  /** Si viene, el envío debe fallar con `error_code:"blocked"` SIN llamar a ningún proveedor. */
+  blockedMessage?: string;
+  /** Modelo NATIVO efectivo (para que `providerFor` elija el transporte R2V correcto). */
+  modelId?: string;
+}
+
+/**
+ * Resuelve el payload REAL a enviar para un job `queued`, justo antes de enviarlo (no al encolarlo:
+ * freshness, ver doc-comment de `compileShot` en `r2v/compiler.ts`). Jobs sin plano (`kind!=="video"`
+ * o sin `shot_id`, p. ej. imagen de un personaje/localización) y planos cuyo modelo efectivo no tiene
+ * reglas R2V (`findR2VEntryByNativeModel` → `null`) NO pasan por el compilador: se mantiene el flujo
+ * normal (`resolveVideoFrame`), pero TODOS obtienen un `debug` genérico con su payload real (incluso
+ * los de Vulcano de siempre).
+ */
+async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
+  if (job.kind !== "video" || !job.shot_id) {
+    return { payload, debug: genericDebug(job, payload) };
+  }
+
+  const legacy = async (): Promise<ResolvedSubmitPayload> => {
+    const resolved = await resolveVideoFrame(repo, job, payload);
+    return { payload: resolved, debug: genericDebug(job, resolved) };
+  };
+
+  const graph = await repo.getGraph(job.series_id);
+  const shot = graph?.shots.find((s) => s.id === job.shot_id) ?? null;
+  const node = shot ? (graph?.nodes.find((n) => n.id === shot.node_id) ?? null) : null;
+  if (!graph || !shot || !node) return legacy();
+
+  const effective = resolveEffectiveProduction(shot, graph.series);
+  const r2vEntry = findR2VEntryByNativeModel(effective.model);
+  if (!r2vEntry || r2vEntry.transport === "legacy") return legacy();
+
+  const lines = graph.lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
+  const previousFrame = previousShotLastFrame(shot, graph);
+  const compiled = compileShot({ graph, node, shot, lines, modelId: r2vEntry.id, previousShotLastFrameUrl: previousFrame });
+
+  const audioBlocked = shot.audio_mode === "references" && !compiled.voiceCheck.ok;
+  if (compiled.blockers.length > 0 || audioBlocked) {
+    const blockers =
+      compiled.blockers.length > 0
+        ? compiled.blockers
+        : [`Se pidió voz por referencia para este plano pero falta para: ${compiled.voiceCheck.issues.map((i) => i.character_name).join(", ")}.`];
+    return {
+      payload,
+      debug: {
+        transport: compiled.transport,
+        endpoint: compiled.endpoint,
+        model: job.model ?? null,
+        provider: job.provider ?? null,
+        prompt: compiled.prompt,
+        warnings: compiled.warnings,
+        blockers,
+      },
+      blockedMessage: blockers.join("; "),
+    };
+  }
+
+  let finalPayload: JobPayload = { ...payload, ...(compiled.payload as JobPayload) };
+  if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, previousFrame);
+
+  const { prompt: _compiledPrompt, ...params } = compiled.payload as Record<string, unknown>;
+  const debug: Record<string, unknown> = {
+    transport: compiled.transport,
+    endpoint: compiled.endpoint,
+    model: job.model ?? null,
+    provider: job.provider ?? null,
+    prompt: compiled.prompt,
+    params,
+    refs: compiled.refs,
+    alias_map: compiled.aliasMap,
+    warnings: compiled.warnings,
+  };
+
+  return { payload: finalPayload, debug, modelId: effective.model };
+}
+
+async function doSubmit(
+  repo: Repo,
+  providers: ProviderGetters,
+  job: Job,
+  resolved: ResolvedSubmitPayload,
+): Promise<{ extId: string; cost?: number }> {
+  const provider = await providerFor(providers, job, resolved.modelId);
+  return provider.submit(resolved.payload);
+}
+
+/** Procesa un job `queued`: marca `submitting`, resuelve el payload (R2V o legacy), envía (con 1
+ * reintento) y pasa a `running`. Un bloqueo duro del compilador (`resolved.blockedMessage`) falla el
+ * job SIN llamar a ningún proveedor. */
 export async function submitJob(repo: Repo, providers: ProviderGetters, job: Job, instanceId: string): Promise<void> {
   await repo.updateJob(job.id, {
     status: "submitting",
@@ -61,13 +248,20 @@ export async function submitJob(repo: Repo, providers: ProviderGetters, job: Job
     attempts: job.attempts + 1,
   });
 
+  let resolved: ResolvedSubmitPayload | undefined;
   try {
+    resolved = await resolveR2VPayload(repo, job, (job.payload ?? {}) as JobPayload);
+    if (resolved.blockedMessage) {
+      await failJob(repo, job, "blocked", `Envío bloqueado: ${resolved.blockedMessage}`, resolved.debug);
+      return;
+    }
+
     let result;
     try {
-      result = await doSubmit(repo, providers, job);
+      result = await doSubmit(repo, providers, job, resolved);
     } catch (firstError) {
       console.warn(`[jobs] submit falló (reintento 1) para ${job.id}:`, firstError);
-      result = await doSubmit(repo, providers, job);
+      result = await doSubmit(repo, providers, job, resolved);
     }
     await repo.updateJob(job.id, {
       ext_job_id: result.extId,
@@ -77,22 +271,30 @@ export async function submitJob(repo: Repo, providers: ProviderGetters, job: Job
       locked_until: leaseUntil(WORK_LEASE_MS),
       error: null,
       error_code: null,
+      request_debug: { ...resolved.debug, provider_request_id: result.extId },
     });
   } catch (error) {
-    await failSubmit(repo, job, error);
+    await failSubmit(repo, job, error, resolved?.debug ?? null);
   }
 }
 
-async function failSubmit(repo: Repo, job: Job, error: unknown): Promise<void> {
+/** Marca el job (y su plano, si aplica) como fallido. `request_debug` es best-effort: null si no se
+ * llegó a resolver ningún payload (p. ej. `getGraph` ya falló). */
+async function failJob(repo: Repo, job: Job, errorCode: string, message: string, debug: Record<string, unknown> | null = null): Promise<void> {
   await repo.updateJob(job.id, {
     status: "failed",
-    error: `No se pudo enviar al proveedor: ${String((error as Error)?.message ?? error)}`,
-    error_code: "submit_error",
+    error: message,
+    error_code: errorCode,
     finished_at: nowIso(),
     locked_by: null,
     locked_until: null,
+    request_debug: debug,
   });
   if (job.kind === "video" && job.shot_id) {
     await repo.updateShot(job.shot_id, { status: "failed" }).catch(() => {});
   }
+}
+
+async function failSubmit(repo: Repo, job: Job, error: unknown, debug: Record<string, unknown> | null = null): Promise<void> {
+  await failJob(repo, job, "submit_error", `No se pudo enviar al proveedor: ${String((error as Error)?.message ?? error)}`, debug);
 }

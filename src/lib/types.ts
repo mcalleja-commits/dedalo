@@ -117,10 +117,35 @@ export interface WizardState {
   steps: Partial<Record<WizardStepId, WizardStepStatus>>;
 }
 
+/**
+ * Voz de un personaje (incluido el narrador, que es un `Character` con `kind: "narrator"`): lo que
+ * describe la ficha (texto libre, guía para el modelo cuando no admite referencia de voz) y, si existen,
+ * una muestra de audio y/o los IDs de voz ya dados de alta en cada proveedor. Ver
+ * `references/14-dialogo-y-voz.md` y `src/lib/r2v/validator.ts` (quién puede usarse como referencia en
+ * cada modelo).
+ */
+export interface CharacterVoice {
+  description?: string | null;
+  sample_url?: string | null;
+  /** Clave = id de proveedor ("xai", "imagerouter", "wiro"...), valor = voice_id de catálogo. */
+  voice_ids?: Record<string, string> | null;
+}
+
+/** "narrator" = voz en off de la serie, modelada como personaje (sin retrato/hoja; ver alias.ts). */
+export type CharacterKind = "character" | "narrator";
+
 export interface Character {
   id: string;
   series_id: string;
   name: string;
+  /**
+   * Alias semántico del personaje para menciones `@alias` en el guión de un plano (`Shot.description`).
+   * Minúsculas, sin acentos ni espacios (p. ej. "max", "narrador"). Único en toda la serie, también
+   * frente a localizaciones y objetos (`src/lib/elements/alias.ts`). Se autogenera al crear y es editable.
+   */
+  alias?: string | null;
+  /** "narrator" excluye al personaje de los huecos de retrato/hoja y de las referencias visuales. */
+  kind?: CharacterKind | null;
   age?: number | null;
   role?: string | null;
   description?: string | null;
@@ -152,6 +177,8 @@ export interface Character {
   sheet_url?: string | null;
   /** Variantes de vestuario del personaje, cada una con su propia hoja de referencia. */
   wardrobe_variants?: { name: string; wardrobe: string; sheet_url?: string | null }[] | null;
+  /** Voz estructurada (descripción + muestra + IDs por proveedor). Sustituye en uso a `voice_id`/`voice_description`. */
+  voice?: CharacterVoice | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -161,6 +188,8 @@ export interface SeriesLocation {
   id: string;
   series_id: string;
   name: string;
+  /** Alias semántico para menciones `@alias` (ver `Character.alias`). */
+  alias?: string | null;
   description?: string | null;
   /** Prompt que usaría (o usó) la generación para crear la imagen de la localización. */
   image_prompt?: string | null;
@@ -274,6 +303,15 @@ export interface Shot {
   wardrobe_looks?: { character_id: string; looks: string[] }[] | null;
   camera_motion?: string | null;
   requires_lip_sync: boolean;
+  /**
+   * Cómo se resuelve la voz de este clip (ver `references/14-dialogo-y-voz.md`):
+   * - "model" (por defecto): no se adjunta ninguna referencia de audio; el modelo genera su propia voz
+   *   y música/ambiente a partir de lo que describe el prompt (la ficha del personaje, en palabras).
+   * - "references": se adjuntan las referencias de voz (`Character.voice`) de quienes hablan en este
+   *   clip, si el modelo las admite; si no, o si a alguien le falta voz, el validador avisa y cae a
+   *   describirla por texto (nunca en silencio: ver `src/lib/r2v/validator.ts`).
+   */
+  audio_mode?: "references" | "model" | null;
   frame_image_url?: string | null;
   clip_video_url?: string | null;
   provider?: string | null;
@@ -355,6 +393,8 @@ export interface Prop {
   id: string;
   series_id: string;
   name: string;
+  /** Alias semántico para menciones `@alias` (ver `Character.alias`). */
+  alias?: string | null;
   description?: string | null;
   image_prompt?: string | null;
   image_url?: string | null;
@@ -434,6 +474,13 @@ export interface Job {
   provider?: string | null;
   model?: string | null;
   payload?: Record<string, unknown> | null;
+  /**
+   * Debug del envío real (sección "Debug · payload" de `ShotEditor`): transporte (vulcano/direct),
+   * URL del endpoint, modelo, prompt final compilado, parámetros, referencias (tag+url), mapa
+   * alias→tag y el id de petición del proveedor. NUNCA incluye claves/API keys ni cabeceras de
+   * autorización (se redactan antes de guardar; ver `src/lib/r2v/compiler.ts` y `jobs/submit.ts`).
+   */
+  request_debug?: Record<string, unknown> | null;
   /** Etiqueta legible para el panel de producción y el chat ("Retrato de Max", "E2 · clip 3"). */
   label?: string | null;
   /** Dónde guardar el resultado al completar (unifica los antiguos character_id/location_id/cover_series_id). */

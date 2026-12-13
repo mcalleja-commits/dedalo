@@ -1,0 +1,118 @@
+import { getRepo } from "@/lib/repo";
+import { resolveEffectiveProduction, buildShotActionText } from "@/lib/production";
+import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
+import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
+import type { Shot } from "@/lib/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Overrides del estado LOCAL (sin guardar) del editor de plano: lo que el usuario está a punto de guardar. */
+interface PreviewOverrides {
+  provider?: string | null;
+  model?: string | null;
+  resolution?: string | null;
+  aspect_ratio?: string | null;
+  duration_seconds?: number;
+  audio_mode?: "references" | "model" | null;
+}
+
+/** Forma mínima cuando el modelo efectivo no tiene reglas R2V: sigue el flujo normal (i2v/t2v de siempre). */
+interface LegacyPreview {
+  transport: "legacy";
+  prompt: string;
+  payload: null;
+  refs: [];
+  warnings: [];
+  blockers: [];
+  voiceCheck: null;
+}
+
+/**
+ * Preview de SOLO LECTURA del payload que se enviaría para un plano (panel "Referencias" + sección
+ * "Debug · payload" de `ShotEditor`). Aplica los overrides del estado local del editor sobre una copia
+ * del shot ya guardado, resuelve el modelo efectivo (`resolveEffectiveProduction`) y, si tiene reglas
+ * R2V (`getR2VModel`), delega en `compileShot` (función pura, sin red). Si no, devuelve un fallback
+ * "legacy" simple. NUNCA escribe en el repo, NUNCA crea un job, NUNCA llama a un proveedor.
+ */
+export async function POST(
+  req: Request,
+  { params }: { params: Promise<{ id: string; shotId: string }> },
+): Promise<Response> {
+  const { id: seriesId, shotId } = await params;
+
+  let overrides: PreviewOverrides;
+  try {
+    overrides = ((await req.json()) ?? {}) as PreviewOverrides;
+  } catch {
+    overrides = {};
+  }
+
+  const repo = getRepo();
+  const graph = await repo.getGraph(seriesId);
+  if (!graph) return Response.json({ error: "Serie no encontrada." }, { status: 404 });
+
+  const shot = graph.shots.find((s) => s.id === shotId) ?? null;
+  if (!shot) return Response.json({ error: "Plano no encontrado." }, { status: 404 });
+
+  const node = graph.nodes.find((n) => n.id === shot.node_id) ?? null;
+  if (!node) return Response.json({ error: "Nodo del plano no encontrado." }, { status: 404 });
+
+  const lines = graph.lines
+    .filter((l) => l.shot_id === shot.id)
+    .sort((a, b) => a.order_index - b.order_index);
+
+  // Copia superficial del shot con los overrides del editor (mismo tratamiento que `saveChanges()` en
+  // ShotEditor: "auto" de proveedor se guarda como null).
+  const patchedShot: Shot = {
+    ...shot,
+    ...(overrides.provider !== undefined ? { provider: overrides.provider === "auto" ? null : overrides.provider || null } : {}),
+    ...(overrides.model !== undefined ? { model: overrides.model || null } : {}),
+    ...(overrides.resolution !== undefined ? { resolution: overrides.resolution || null } : {}),
+    ...(overrides.aspect_ratio !== undefined ? { aspect_ratio: overrides.aspect_ratio || null } : {}),
+    ...(overrides.duration_seconds !== undefined ? { duration_seconds: overrides.duration_seconds } : {}),
+    ...(overrides.audio_mode !== undefined ? { audio_mode: overrides.audio_mode } : {}),
+  };
+
+  const effective = resolveEffectiveProduction(patchedShot, graph.series);
+  // `findR2VEntryByNativeModel` resuelve por el modelo NATIVO (lo que ya guarda `Shot.model`/
+  // `effective.model`, no la clave lógica propia del registro) y ya aplica el transporte efectivo
+  // (env `DEDALO_R2V_TRANSPORT`, pares wiro_direct/vulcano_wiro). Ver doc-comment en registry.ts.
+  const r2vModel = findR2VEntryByNativeModel(effective.model);
+
+  if (!r2vModel) {
+    const legacy: LegacyPreview = {
+      transport: "legacy",
+      prompt: buildShotActionText(patchedShot),
+      payload: null,
+      refs: [],
+      warnings: [],
+      blockers: [],
+      voiceCheck: null,
+    };
+    return Response.json(legacy);
+  }
+
+  // Fotograma final del plano anterior de la misma escena (mismo patrón que `buildShotJobData` en
+  // production.ts): solo importa si este plano encadena ("continue").
+  let previousShotLastFrameUrl: string | null = null;
+  if ((patchedShot.transition ?? "continue") === "continue") {
+    const siblings = graph.shots
+      .filter((s) => s.node_id === node.id)
+      .sort((a, b) => a.order_index - b.order_index);
+    const idx = siblings.findIndex((s) => s.id === shot.id);
+    const prev = idx > 0 ? siblings[idx - 1] : null;
+    previousShotLastFrameUrl = prev?.last_frame_url ?? null;
+  }
+
+  const compiled: CompiledShot = compileShot({
+    graph,
+    node,
+    shot: patchedShot,
+    lines,
+    modelId: r2vModel.id,
+    previousShotLastFrameUrl,
+  });
+
+  return Response.json(compiled);
+}

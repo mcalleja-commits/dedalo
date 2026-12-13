@@ -13,6 +13,7 @@ import type {
 } from "@/lib/types";
 import type { ProviderCapabilities, ModelCapabilities } from "@/lib/providers/types";
 import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
+import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 
 export interface SceneRef {
   label: string;
@@ -25,7 +26,7 @@ const LOC_NOTE = "Use the place and its light. Do not use the nine-grid or the a
 const OBJ_NOTE = "Use the object. Do not use the white background or the four-view sheet.";
 
 /** Imagen de referencia de un personaje: prefiere la hoja (`sheet_url`) sobre la imagen base/maestra. */
-function characterRefImage(c: Character): string | null {
+export function characterRefImage(c: Character): string | null {
   return c.sheet_url || c.base_image_url || null;
 }
 
@@ -100,7 +101,7 @@ function characterRefNote(c: Character, look: string, position: "only" | "before
 }
 
 /** Imagen de referencia de una localización: prefiere la hoja (`sheet_url`) sobre la imagen maestra. */
-function locationRefImage(l: SeriesLocation): string | null {
+export function locationRefImage(l: SeriesLocation): string | null {
   return l.sheet_url || l.image_url || null;
 }
 
@@ -363,12 +364,21 @@ export function estimateShotCost(shot: Shot, graph: Pick<SeriesGraph, "series">,
   const effective = resolveEffectiveProduction(shot, graph.series);
   const modelCaps = resolveVideoModelCaps(caps, effective.provider, effective.model || null);
   const duration = shot.duration_seconds || 5;
+  // Modelos de transporte directo (xai_direct/imagerouter/wiro_direct) no están en el catálogo de
+  // Vulcano (`caps`): si no hay precio ahí, se prueba el precio por segundo del registro R2V (solo
+  // cuando está confirmado, ver `R2VModelEntry.pricePerSecond`/`verified` en `r2v/registry.ts`).
+  const r2vPricePerSecond =
+    modelCaps?.catalog_cost == null && modelCaps?.cost_per_second == null
+      ? (findR2VEntryByNativeModel(effective.model)?.pricePerSecond ?? null)
+      : null;
   const videoCost =
     modelCaps?.catalog_cost != null
       ? modelCaps.catalog_cost
       : modelCaps?.cost_per_second != null
         ? modelCaps.cost_per_second * duration
-        : null;
+        : r2vPricePerSecond != null
+          ? r2vPricePerSecond * duration
+          : null;
 
   const needsFrame = (shot.generation_mode ?? "i2v") === "i2v" || (shot.generation_mode ?? "i2v") === "first_last";
   const isContinue = (shot.transition ?? "continue") === "continue";

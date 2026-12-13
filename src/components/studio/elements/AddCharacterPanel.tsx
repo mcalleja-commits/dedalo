@@ -48,6 +48,10 @@ export function AddCharacterPanel({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // Alias y "es el narrador" son comunes a los dos caminos (guardar tal cual / revisar con IA): se
+  // piden una sola vez, no forman parte del formulario de revisión.
+  const [alias, setAlias] = useState("");
+  const [isNarrator, setIsNarrator] = useState(false);
 
   const set = <K extends keyof CharacterForm>(key: K, v: CharacterForm[K]) => setForm((f) => ({ ...f, [key]: v }));
 
@@ -88,8 +92,14 @@ export function AddCharacterPanel({ onClose }: { onClose: () => void }) {
   const saveAsIs = async () => {
     setSaving(true);
     try {
-      await runTool("create_character", { name: deriveName(freeText), description: freeText.trim() || undefined });
-      onClose();
+      const outcome = await runTool("create_character", {
+        name: deriveName(freeText),
+        description: freeText.trim() || undefined,
+        alias: alias.trim() || undefined,
+        kind: isNarrator ? "narrator" : undefined,
+      });
+      if (outcome.status === "error") alert(outcome.message);
+      else onClose();
     } finally {
       setSaving(false);
     }
@@ -98,8 +108,10 @@ export function AddCharacterPanel({ onClose }: { onClose: () => void }) {
   const saveReview = async () => {
     setSaving(true);
     try {
-      await runTool("create_character", {
+      const outcome = await runTool("create_character", {
         name: form.name.trim() || "Nuevo personaje",
+        alias: alias.trim() || undefined,
+        kind: isNarrator ? "narrator" : undefined,
         age: form.age ? Number(form.age) : undefined,
         role: form.role || undefined,
         personality: form.personality || undefined,
@@ -112,7 +124,8 @@ export function AddCharacterPanel({ onClose }: { onClose: () => void }) {
         locked_prompt: form.locked_prompt || undefined,
         wardrobe_variants: form.wardrobe_variants.filter((v) => v.name.trim()),
       });
-      onClose();
+      if (outcome.status === "error") alert(outcome.message);
+      else onClose();
     } finally {
       setSaving(false);
     }
@@ -123,6 +136,21 @@ export function AddCharacterPanel({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold">Nuevo personaje</h3>
         <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
+      </div>
+
+      <div className="flex items-end gap-2">
+        <Labeled label="Alias (@mención, opcional)">
+          <input
+            value={alias}
+            onChange={(e) => setAlias(e.target.value)}
+            placeholder="se genera solo si lo dejas en blanco"
+            className={inputCls}
+          />
+        </Labeled>
+        <label className="mb-1.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
+          <input type="checkbox" checked={isNarrator} onChange={(e) => setIsNarrator(e.target.checked)} />
+          Es el narrador (voz en off, sin imagen)
+        </label>
       </div>
 
       {step === "intro" ? (

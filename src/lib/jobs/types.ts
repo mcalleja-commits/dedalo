@@ -9,9 +9,13 @@ import type { JobBatch } from "@/lib/types";
 import type { AssetFolder } from "@/lib/storage";
 
 export interface ProviderGetters {
-  getVideoProvider: (preferred?: string) => Promise<VideoProvider>;
-  getImageProvider: (preferred?: string) => Promise<ImageProvider>;
-  getAudioProvider: (preferred?: string) => Promise<AudioProvider>;
+  // `modelId`: modelo EFECTIVO del plano (ver `resolveEffectiveProduction` en `production.ts`), solo
+  // relevante para vídeo R2V (`src/lib/r2v/registry.ts`); lo usa `jobs/submit.ts` en el envío real
+  // para elegir el transporte (xai_direct/imagerouter/wiro_direct/vulcano_wiro). El resto de
+  // llamadores (p. ej. `jobs/poll.ts`) lo omiten y el gating de siempre no cambia.
+  getVideoProvider: (preferred?: string, modelId?: string) => Promise<VideoProvider>;
+  getImageProvider: (preferred?: string, modelId?: string) => Promise<ImageProvider>;
+  getAudioProvider: (preferred?: string, modelId?: string) => Promise<AudioProvider>;
 }
 
 export interface PersistDeps {

@@ -7,7 +7,7 @@ Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie 
 
 | Tool | Qué hace |
 |---|---|
-| `get_series_checklist` | Estado del asistente (paso actual y pasos completados) y lo que falta en cada fase: elementos sin hoja, episodios sin continuidad, clips sin generar… |
+| `get_series_checklist` | Estado del asistente (paso actual y pasos completados) y lo que falta en cada fase: elementos sin hoja, episodios sin continuidad, clips sin generar, y `planos.voz_sin_referencia` (clips en `audio_mode:"references"` cuyos hablantes no tienen voz utilizable para el modelo elegido, o cuyo modelo no admite referencias de voz). Revísala siempre antes de generar un episodio: ver `14-dialogo-y-voz.md` |
 | `set_wizard_step` | Marca un paso del asistente como `in_progress`, `completed` o `skipped` |
 | `get_series_overview` | Resumen completo de la serie: guion, estilo, elementos, episodios, ajustes |
 | `present_options` | Muestra opciones al usuario y termina el turno. Admite una imagen por opción (catálogo de estilos, variantes de portada) |
@@ -44,15 +44,15 @@ hecho desde ahí.
 
 | Tool | Qué hace |
 |---|---|
-| `create_character` · `update_character` | Ficha del personaje: rol, edad, personalidad, rostro, pelo, complexión, vestuario por defecto, **vestuarios alternativos** (`wardrobe_variants`, por nombre), rasgo distintivo, voz y prompt bloqueado. `update_character` añade o actualiza vestuarios por nombre sin borrar los demás; `remove_wardrobe_variants` los elimina |
+| `create_character` · `update_character` | Ficha del personaje: `alias` (slug único, auto-generado y editable, ver `elementos.md`), `kind` (`"character"` por defecto o `"narrator"`, ver `14-dialogo-y-voz.md`), rol, edad, personalidad, rostro, pelo, complexión, vestuario por defecto, **vestuarios alternativos** (`wardrobe_variants`, por nombre), rasgo distintivo, `voice` (`description`/`sample_url`/`voice_ids`) y prompt bloqueado. `update_character` añade o actualiza vestuarios por nombre sin borrar los demás; `remove_wardrobe_variants` los elimina |
 | `delete_character` | Elimina un personaje |
-| `generate_character_portrait` 💰 | Retrato con el prompt bloqueado. Nano Banana, 2K, TextToImage |
-| `generate_character_sheet` 💰 | Hoja de referencia con el retrato como imagen de entrada. Nano Banana, 2K, ImageToImage. Sin `wardrobe_variant_name`, la del vestuario por defecto; con él, la de ese vestuario alternativo, que se guarda aparte. Una llamada por vestuario |
-| `create_location` · `update_location` | Ficha de la localización: tipo, descripción, época y estado, luz, atmósfera, elementos fijos, prompt bloqueado |
+| `generate_character_portrait` 💰 | Retrato con el prompt bloqueado. Nano Banana, 2K, TextToImage. No se usa con personajes `kind: "narrator"` (sin retrato) |
+| `generate_character_sheet` 💰 | Hoja de referencia con el retrato como imagen de entrada. Nano Banana, 2K, ImageToImage. Sin `wardrobe_variant_name`, la del vestuario por defecto; con él, la de ese vestuario alternativo, que se guarda aparte. Una llamada por vestuario. No se usa con el narrador (sin hoja) |
+| `create_location` · `update_location` | Ficha de la localización: `alias` (slug único, ver `elementos.md`), tipo, descripción, época y estado, luz, atmósfera, elementos fijos, prompt bloqueado |
 | `delete_location` | Elimina una localización |
 | `generate_location_image` 💰 | Imagen maestra del lugar. Nano Banana, 2K |
 | `generate_location_sheet` 💰 | Hoja de la localización con la imagen maestra como entrada |
-| `create_prop` · `update_prop` | Ficha del objeto: función en la trama, forma y tamaño, materiales, rasgo distintivo, estado, prompt bloqueado |
+| `create_prop` · `update_prop` | Ficha del objeto: `alias` (slug único, ver `elementos.md`), función en la trama, forma y tamaño, materiales, rasgo distintivo, estado, prompt bloqueado |
 | `delete_prop` | Elimina un objeto |
 | `generate_prop_image` 💰 | Foto de producto del objeto. Nano Banana, 2K |
 | `generate_prop_sheet` 💰 | Hoja del objeto con la imagen maestra como entrada |
@@ -93,8 +93,8 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `plan_shots` | Reemplaza todos los clips de un episodio. Por clip: descripción, duración, personajes, **vestuario de cada personaje** (`wardrobe`: decide qué hoja se adjunta; dos si se transforma), localización, objetos, movimiento de cámara, transición, contexto, lip-sync y líneas de diálogo. Valida la duración contra los límites del modelo de la serie y avisa de cadenas de más de 4 clips. **Estampa en cada clip** el proveedor/modelo/resolución/ratio de los ajustes de producción de la serie: desde ahí, el PLANO es el único dueño de su producción (cambiar luego los ajustes de la serie no afecta a planos ya creados) |
-| `update_shot` | Modifica un solo clip sin replanificar el episodio (también su `wardrobe`) |
+| `plan_shots` | Reemplaza todos los clips de un episodio. Por clip: descripción (admite **`@alias`** para mencionar personajes/localizaciones/objetos; un alias desconocido vuelve como aviso), duración, personajes, **vestuario de cada personaje** (`wardrobe`: decide qué hoja se adjunta; dos si se transforma), localización, objetos, movimiento de cámara, transición, contexto, lip-sync, líneas de diálogo (`lines`) y `audio_mode` (`"model"` por defecto o `"references"`, ver `14-dialogo-y-voz.md`). Valida la duración contra los límites del modelo de la serie y avisa de cadenas de más de 4 clips. **Estampa en cada clip** el proveedor/modelo/resolución/ratio de los ajustes de producción de la serie: desde ahí, el PLANO es el único dueño de su producción (cambiar luego los ajustes de la serie no afecta a planos ya creados) |
+| `update_shot` | Modifica un solo clip sin replanificar el episodio (también `wardrobe`, `@alias` en la descripción y `audio_mode`) |
 | `approve_storyboard` | Registra que el usuario ha validado el storyboard completo. **Solo** justo después de que lo confirme con sus palabras. Cualquier cambio posterior de contenido anula la validación |
 | `generate_shot` 💰 | Genera UN clip (sin `shot_order`, el que indiques). Si ya tiene clip, no hace nada salvo `regenerate:true`. Si su transición es `continue` y el anterior todavía no está generado, no inventa nada: pide elegir entre generar también los anteriores pendientes de la cadena o generar este con fotograma nuevo (rompe la cadena solo esta vez). **Nunca por iniciativa propia**: exige storyboard validado y `user_confirmed_cost` + `estimated_cost_usd` |
 | `generate_episode` 💰 | Genera los clips PENDIENTES (sin clip, o `clip_stale`) de un episodio, respetando el orden de las cadenas, y monta el vídeo final cuando todos tengan clip. No regenera los ya hechos (usa `generate_shot` con `regenerate:true` sobre ese clip). Mismas condiciones que `generate_shot` |

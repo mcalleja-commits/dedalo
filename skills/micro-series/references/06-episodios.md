@@ -15,12 +15,18 @@ alternativos y las decisiones son las flechas entre ellos.
    historia cerrada, 10-12 si tiene muchas pistas. Recuerda que cada episodio multiplica el coste.
 2. **Duración aproximada por episodio.** Lo habitual en microdrama vertical es **60-120 segundos**.
    La duración decide cuántos clips tendrá cada episodio (ver `09-planificacion-clips.md`).
-3. **Idioma de la serie** (el de los diálogos y la narración). Por defecto, español de España. Si es
-   otro, los diálogos se escriben en ese idioma.
+3. **Idioma de la serie** (el de los diálogos y la narración): se fija **solo aquí**, en
+   `series.language`. Por defecto `es-ES` (el valor por defecto del `manifest.json` de la skill). Si
+   el usuario quiere otro idioma, guárdalo en ese campo: a partir de ahí, todos los diálogos y la
+   narración de la serie se escriben y se generan en ese idioma (nunca asumas español ni ningún otro
+   por defecto fuera de este paso). Se puede cambiar más tarde con `update_series`, aunque cambiarlo
+   a mitad de producción deja los clips ya generados en el idioma anterior. Ver
+   `references/14-dialogo-y-voz.md` para cómo se usa este idioma al escribir el diálogo de cada clip.
 El **formato** (interactiva o lineal) ya se decidió en el paso 1: no lo vuelvas a preguntar. Si quedó
 sin fijar, pregúntalo ahora antes que nada.
 
-Guárdalo con `set_episode_plan`.
+Guárdalo todo (episodios, duración e idioma) con `set_episode_plan`; para cambiar el idioma más
+adelante, sin tocar el resto del plan, usa `update_series`.
 
 Da al usuario un **orden de magnitud** en cuanto sepas episodios y duración: p. ej. 8 episodios × 90 s
 = 12 minutos de vídeo (más los episodios alternativos si es interactiva). El importe exacto llega en la

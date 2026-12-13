@@ -8,6 +8,7 @@ import type { Repo } from "@/lib/repo";
 import type { Job } from "@/lib/types";
 import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, hasTimedOut, WORK_LEASE_MS } from "./lease";
+import { resolveEffectiveProduction } from "@/lib/production";
 
 const MAX_CONSECUTIVE_POLL_ERRORS = 8;
 
@@ -15,9 +16,30 @@ const MAX_CONSECUTIVE_POLL_ERRORS = 8;
  * sobreviva mientras el proceso vive; un reinicio simplemente reinicia la cuenta, es inocuo). */
 const transientErrors = new Map<string, number>();
 
-async function providerFor(providers: ProviderGetters, job: Job) {
+/**
+ * Modelo NATIVO efectivo del plano en ESTE momento, con el mismo criterio que `resolveR2VPayload`
+ * en `jobs/submit.ts` (NO `job.model`, que puede ser el alias que Vulcano usa internamente y no el
+ * id nativo que espera `findR2VEntryByNativeModel`). Es solo para que `providerFor` elija la MISMA
+ * clase de proveedor (xai_direct/imagerouter/wiro_direct/vulcano_wiro) con la que se envió el job:
+ * nunca se usa para recompilar el payload (eso sigue prohibido al sondear, ver doc-comment de
+ * `submit.ts`). Si algo falla en la resolución (plano borrado, etc.) se cae a `undefined`: el
+ * gating de siempre (Buzzy→Vulcano→Mock) sigue igual, como hoy.
+ */
+async function resolveModelId(repo: Repo, job: Job): Promise<string | undefined> {
+  if (job.kind !== "video" || !job.shot_id) return undefined;
+  try {
+    const [series, shots] = await Promise.all([repo.getSeries(job.series_id), repo.listShots(job.series_id)]);
+    const shot = shots.find((s) => s.id === job.shot_id);
+    if (!series || !shot) return undefined;
+    return resolveEffectiveProduction(shot, series).model || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
   const preferred = job.provider ?? undefined;
-  if (job.kind === "video") return providers.getVideoProvider(preferred);
+  if (job.kind === "video") return providers.getVideoProvider(preferred, modelId);
   if (job.kind === "image") return providers.getImageProvider(preferred);
   return providers.getAudioProvider(preferred);
 }
@@ -53,7 +75,8 @@ export async function pollJob(repo: Repo, providers: ProviderGetters, job: Job):
   }
 
   try {
-    const provider = await providerFor(providers, job);
+    const modelId = await resolveModelId(repo, job);
+    const provider = await providerFor(providers, job, modelId);
     const result = await provider.poll(job.ext_job_id);
     transientErrors.delete(job.id);
 

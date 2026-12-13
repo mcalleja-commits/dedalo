@@ -73,6 +73,13 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 
 3. **Guardar** la hoja en la localización. Desde ese momento es `@Laboratorio`.
 
+## El `alias` de la localización
+
+Cada localización tiene, además de su `name`, un `alias` (slug único en toda la serie, auto-generado
+y editable): mismo mecanismo que personajes y objetos, explicado en `elementos.md`. Sirve para
+mencionarla con `@alias` en el guion de un clip (ver `09-planificacion-clips.md`), en vez de poner su
+nombre exacto en `location`.
+
 ## Asignar las localizaciones (lo harás en el paso 6 y en la planificación)
 
 - Cada episodio (nodo) lleva su **localización dominante**.
