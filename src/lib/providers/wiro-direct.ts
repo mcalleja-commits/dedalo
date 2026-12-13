@@ -4,65 +4,82 @@
  * en vez de pasar por el router `wiroai_dynamic` de Vulcano (eso es el otro transporte,
  * `vulcano_wiro`, que sigue usando `VulcanoVideoProvider`).
  *
- * IMPORTANTE (ver registry.ts): esta entrada queda `verified:false`. Confirmado en wiro.ai/docs:
- * base URL, cabecera `x-api-key`, patrón `POST /Run/{owner}/{model}`. NO confirmado (esquema real en
- * `/Tool/Detail`, que exige clave real — prohibido consultarlo en esta tarea): si `image`/`audio`
- * admiten array o solo un valor; `max:1` de la regla del registro es una inferencia de cómo lo usa
- * Dédalo HOY vía Vulcano (un personaje+voz por clip), no de la documentación pública de Wiro. La
- * ubicación de `duration`/`ratio` dentro de `extra_params` tampoco es pública: sale de la guía
- * interna de Vulcano citada en `registry.ts`.
+ * VERIFICADO (ver cabecera de `registry.ts`, entrada `SEEDANCE_25_WIRO_DIRECT`) contra
+ * `POST /Tool/Detail` real (llamada de solo lectura, gratuita, hecha con `WIROAI_API_KEY` el
+ * 13-12-2026) + wiro.ai/docs: campos `inputImage`/`inputAudio` (tipo `combinefileinput`, URL directa
+ * en el mismo campo repetido, SIN envoltorio `extra_params` — eso es solo la abstracción de Vulcano),
+ * `resolution`/`ratio`/`duration`/`generateAudio` como campos de TEXTO top-level, multipart/form-data
+ * (el modelo tiene parámetros de archivo), respuesta `{result,errors,taskid,socketaccesstoken}`, y
+ * sondeo con `POST /Task/Detail {taskid}` → `tasklist[0].{status,pexit,outputs[0].url,totalcost}`.
+ * TODO (solo con una llamada de pago real): coste efectivo frente a la estimación por fórmula.
  */
 import type { JobPayload, PollResult, ProviderCapabilities, SubmitResult, VideoProvider } from "./types";
 
 /** Ver registry.ts, `SEEDANCE_25_WIRO_DIRECT.endpoint`. */
 const WIRO_RUN_ENDPOINT = "https://api.wiro.ai/v1/Run/bytedance/seedance-2-5-reference";
+const WIRO_TASK_DETAIL_ENDPOINT = "https://api.wiro.ai/v1/Task/Detail";
 
 export interface WiroHttpRequest {
   url: string;
   method: "POST";
   /** Solo NOMBRES de cabecera, nunca valores (incluye la opcional `x-signature`, sin implementar aquí). */
   headerNames: string[];
-  body: Record<string, unknown>;
+  /**
+   * Campos multipart/form-data. Un array significa el mismo nombre de campo REPETIDO una vez por
+   * valor (convenio `combinefileinput` de Wiro: "cada URL directamente en `{id}`", sin sufijo `Url`).
+   */
+  fields: Record<string, string | string[]>;
 }
 
-/** Primer elemento de un array de referencias del payload compilado (o `undefined` si no hay). */
-function firstRef(value: unknown): string | undefined {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
-  return undefined;
+/** URLs de un valor del payload compilado (array genérico del compilador, o un único string). */
+function refUrls(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === "string");
+  return [];
 }
 
 /**
- * Construye la petición `Run` a partir del payload ya compilado. Sin red. `image`/`audio` del
- * payload compilado llegan como array (regla genérica del compilador); aquí se aplana al primer
- * elemento porque la API real de Wiro (según el uso documentado en Vulcano) espera un único valor.
+ * Construye la petición `Run` a partir del payload ya compilado. Sin red. `image`/`audio` llegan
+ * como array (regla genérica del compilador) y se traducen a `inputImage`/`inputAudio` (nombres
+ * reales de Wiro, confirmados en `/Tool/Detail`); `duration`/`ratio`/`generateAudio` quedan TOP-LEVEL
+ * (Wiro real no los envuelve en `extra_params`, eso es solo la abstracción de Vulcano).
  */
 export function buildWiroRequest(payload: JobPayload): WiroHttpRequest {
+  const fields: Record<string, string | string[]> = {};
+  if (payload.prompt) fields.prompt = String(payload.prompt);
+
+  const images = refUrls(payload["image"]);
+  if (images.length > 0) fields.inputImage = images.length === 1 ? images[0] : images;
+  const audios = refUrls(payload["audio"]);
+  if (audios.length > 0) fields.inputAudio = audios.length === 1 ? audios[0] : audios;
+
+  // `extra_params` (abstracción de Vulcano, puesta ahí por `compileShot` vía `model.defaults`) tiene
+  // prioridad sobre las claves comunes, igual que en el router de Vulcano.
   const existingExtra = (payload["extra_params"] as Record<string, unknown> | undefined) ?? {};
-  const body: Record<string, unknown> = {
-    prompt: payload.prompt,
-    extra_params: {
-      ...existingExtra,
-      duration: payload.duration_seconds,
-      ratio: payload.aspect_ratio,
-    },
-  };
-  const image = firstRef(payload["image"]);
-  if (image) body.image = image;
-  const audio = firstRef(payload["audio"]);
-  if (audio) body.audio = audio;
-  return { url: WIRO_RUN_ENDPOINT, method: "POST", headerNames: ["x-api-key", "Content-Type"], body };
+  const generateAudio = existingExtra["generateAudio"] ?? payload["generateAudio"];
+  if (generateAudio != null) fields.generateAudio = String(!!generateAudio);
+  const ratio = existingExtra["ratio"] ?? payload.aspect_ratio;
+  if (ratio) fields.ratio = String(ratio);
+  const duration = existingExtra["duration"] ?? payload.duration_seconds;
+  if (duration != null) fields.duration = String(duration);
+  if (payload.resolution) fields.resolution = String(payload.resolution);
+
+  return { url: WIRO_RUN_ENDPOINT, method: "POST", headerNames: ["x-api-key"], fields };
 }
 
-/** Forma de respuesta ASUMIDA (no confirmada contra la API real; ver cabecera del fichero). */
+/** Forma de respuesta CONFIRMADA en wiro.ai/docs (Run a Model). */
 interface WiroRunResponse {
-  taskId?: string;
-  id?: string;
+  taskid?: string;
 }
-interface WiroStatusResponse {
-  status?: string;
-  result?: { url?: string } | string;
-  error?: string;
+/** Forma de respuesta CONFIRMADA en wiro.ai/docs (Tasks → POST /Task/Detail). */
+interface WiroTaskDetailResponse {
+  tasklist?: {
+    status?: string;
+    pexit?: string;
+    totalcost?: string;
+    debugerror?: string;
+    outputs?: { url?: string }[];
+  }[];
 }
 
 export class WiroDirectVideoProvider implements VideoProvider {
@@ -77,9 +94,9 @@ export class WiroDirectVideoProvider implements VideoProvider {
         {
           model: "bytedance/seedance-2-5-reference",
           display_name: "Seedance 2.5 Reference-to-Video (Wiro directo)",
-          resolutions: ["720p"],
-          ratios: [],
-          durations: { min: 1, max: 30 },
+          resolutions: ["720p", "480p", "1080p"],
+          ratios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+          durations: { min: 4, max: 30 },
           generation_modes: ["r2v"],
         },
       ],
@@ -88,34 +105,39 @@ export class WiroDirectVideoProvider implements VideoProvider {
 
   async submit(job: JobPayload): Promise<SubmitResult> {
     if (!process.env.WIROAI_API_KEY) throw new Error("WIROAI_API_KEY no configurada");
-    const { url, method, body } = buildWiroRequest(job);
-    const res = await fetch(url, {
-      method,
-      headers: { "x-api-key": process.env.WIROAI_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const { url, fields } = buildWiroRequest(job);
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) {
+      if (Array.isArray(value)) for (const v of value) form.append(key, v);
+      else form.append(key, value);
+    }
+    const res = await fetch(url, { method: "POST", headers: { "x-api-key": process.env.WIROAI_API_KEY }, body: form });
     const text = await res.text();
     if (!res.ok) throw new Error(`Wiro (${res.status}) al crear el vídeo: ${text.slice(0, 300)}`);
     const data = JSON.parse(text) as WiroRunResponse;
-    const extId = data.taskId ?? data.id;
-    if (!extId) throw new Error("Wiro no devolvió id de tarea");
-    return { extId };
+    if (!data.taskid) throw new Error("Wiro no devolvió taskid");
+    return { extId: data.taskid };
   }
 
   async poll(extId: string): Promise<PollResult> {
     if (!process.env.WIROAI_API_KEY) throw new Error("WIROAI_API_KEY no configurada");
-    // Sondeo NO confirmado contra la API real (ver cabecera del fichero): se asume un endpoint de
-    // detalle de tarea por id, patrón habitual de Wiro para sus ejecuciones asíncronas.
-    const res = await fetch(`https://api.wiro.ai/v1/Task/Detail/${extId}`, {
-      headers: { "x-api-key": process.env.WIROAI_API_KEY },
+    const res = await fetch(WIRO_TASK_DETAIL_ENDPOINT, {
+      method: "POST",
+      headers: { "x-api-key": process.env.WIROAI_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ taskid: extId }),
     });
     const text = await res.text();
     if (!res.ok) throw new Error(`Wiro (${res.status}) al sondear la tarea: ${text.slice(0, 300)}`);
-    const data = JSON.parse(text) as WiroStatusResponse;
-    if (data.error) return { status: "failed", error: data.error };
-    const resultUrl = typeof data.result === "string" ? data.result : data.result?.url;
-    if (data.status === "completed" && resultUrl) return { status: "done", url: resultUrl };
-    if (data.status === "failed") return { status: "failed", error: "Error desconocido (Wiro)" };
-    return { status: "running" };
+    const data = JSON.parse(text) as WiroTaskDetailResponse;
+    const task = data.tasklist?.[0];
+    if (!task) return { status: "failed", error: "Wiro no devolvió la tarea" };
+    if (task.status !== "task_postprocess_end") return { status: "running" };
+    const cost = task.totalcost != null ? Number(task.totalcost) : undefined;
+    if (task.pexit === "0") {
+      const url = task.outputs?.[0]?.url;
+      if (url) return { status: "done", url, cost };
+      return { status: "failed", error: "Wiro: tarea completada sin outputs", cost };
+    }
+    return { status: "failed", error: task.debugerror || "Error desconocido (Wiro)", cost };
   }
 }

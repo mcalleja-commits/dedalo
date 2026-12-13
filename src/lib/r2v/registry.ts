@@ -95,40 +95,56 @@ const GROK_IMAGINE_15_XAI: R2VModelEntry = {
 // se llama nunca directamente: todo pasa por el router `imagerouter_dynamic` de Vulcano
 // (`payload.router_model`). El transporte "imagerouter" de este registro es ESE camino.
 //
-// Verificado contra la spec OpenAPI pública de ImageRouter (el esquema que Vulcano reenvía):
-//   - Catálogo: GET https://api.imagerouter.io/v3/models
-//   - Vídeo: POST https://api.imagerouter.io/v1/openai/videos/generations. Cuerpo JSON:
-//     {prompt?, model (obligatorio), response_format?, quality?, size?, seconds?}. Las imágenes de
-//     referencia van por `multipart/form-data` (`image` o `image[]`), no en el cuerpo JSON.
-//   - Sin campo de audio de referencia, y sin convenio de etiqueta documentado (`@Image1`,
-//     `<IMAGE_0>`…): `image[]` no dice cómo asociar cada imagen a una mención del prompt. Por eso
-//     estas dos entradas quedan `verified:false`: endpoint/campos sí están confirmados, el convenio
-//     de etiquetas (lo que `compiler.ts` necesita para escribir el prompt) no.
-//   - `size` es texto libre (formato no documentado); no existe `aspect_ratio`.
-//   - Auth no declarada para este endpoint; por analogía con `/v1/api-keys` se infiere
-//     `Authorization: Bearer <clave>` (sin confirmar).
-// Fuentes: https://api.imagerouter.io/.well-known/openapi.yaml, https://imagerouter.io/docs (SPA sin
-// contenido estático accesible), https://imagerouter.io/llms.txt.
+// VERIFICADO (13-12-2026) contra: la spec OpenAPI pública, el endpoint de catálogo real
+// `GET https://api.imagerouter.io/v1/models` (lectura libre, sin auth, llamada real hecha para esta
+// tarea), `https://imagerouter.io/SKILL.md` y `https://docs.imagerouter.io/api-reference/
+// video-generation/index.md` (markdown de la página real de la doc, no la SPA):
+//   - Endpoint: POST https://api.imagerouter.io/v1/openai/videos/generations.
+//   - Auth: cabecera `Authorization: Bearer <IMAGEROUTER_API_KEY>` (confirmado: varios ejemplos curl
+//     reales en SKILL.md, no una analogía).
+//   - Cuerpo JSON: {prompt?, model (obligatorio), response_format? ("url" por defecto), quality?,
+//     size? ("auto" o "ANCHOxALTO"), seconds? ("auto" o número)}. `image` (SINGULAR, string) admite
+//     una URL o un data URI directamente en JSON — confirmado en la doc oficial. Para MÁS de una
+//     imagen, solo multipart/form-data con campos `image[]` repetidos, hasta 16 ("Add your image
+//     files (up to 16)" en la propia página); esos campos pueden llevar una URL de texto, no hace
+//     falta descargar el archivo (mismo texto de la doc: "URL string — passed as JSON string or form
+//     field").
+//   - SIN campo de audio de referencia: confirmado ausente tanto en la spec OpenAPI pública como en
+//     la página de doc oficial (no existe en absoluto para vídeo, no es que falte documentar).
+//   - SIN convenio de etiqueta documentado (`@Image1`, `[Image 1]`…): las imágenes se asocian por
+//     ORDEN/semántica del prompt, no por una sintaxis de referencia publicada. Por eso estas dos
+//     entradas quedan `verified:false` pese a que endpoint/auth/campos/precio ya están confirmados:
+//     la pieza central de R2V (cómo el modelo sabe qué imagen es cuál) sigue sin confirmar.
+//   - La respuesta es SÍNCRONA: `{created, data:[{url}], latency, cost}` — sin id de job ni endpoint
+//     de sondeo (ninguno de los dos existe en la spec pública ni en la doc). `cost` es el coste REAL
+//     en USD de esa llamada, no una tarifa por segundo.
+//   - `seconds`/`size` válidos y precio de catálogo SÍ son específicos por modelo (ver cada entrada).
 const IMAGEROUTER_NOTES =
-  "Endpoint y campos confirmados contra la spec OpenAPI pública (POST /v1/openai/videos/generations, " +
-  "multipart `image`/`image[]`, `seconds`, `size`, `model`). NO confirmado: convenio de etiquetas para " +
-  "asociar cada imagen a un `@alias`, audio de referencia, formato de `size`, ni la auth exacta. Se " +
-  "asume (sin probar) un convenio `Image {n}` desde 1, como MiniMax H3/fal — NO USAR sin probarlo.";
+  "Endpoint, auth (`Authorization: Bearer`), campos (`model`, `prompt`, `size`, `seconds`, `image`/" +
+  "`image[]`) y la respuesta síncrona ({data:[{url}], cost}) están confirmados contra la doc real y " +
+  "el catálogo. NO confirmado: convenio para asociar cada imagen de `image[]` a una mención del " +
+  "prompt (no existe un `@alias`/`[Image n]` documentado) y el comportamiento real con 2+ referencias " +
+  "simultáneas — solo una llamada de pago real lo puede confirmar.";
 
 const MINIMAX_H3_IMAGEROUTER: R2VModelEntry = {
   id: "minimax_h3_imagerouter",
   label: "MiniMax H3 Reference-to-Video (vía ImageRouter/Vulcano)",
   transport: "imagerouter",
   endpoint: "https://api.imagerouter.io/v1/openai/videos/generations",
-  // TODO: unverified — convenio de etiquetas no documentado en la spec pública; max sin confirmar.
-  image: { field: "image[]", template: "Image {n}", start: 1 },
-  durations: { min: 1, max: 60 }, // `seconds`: "auto" o 1-60 según el esquema general (no específico de H3).
-  resolutions: [], // `size` es texto libre; formato no documentado.
-  aspectRatios: [],
+  // TODO: unverified — sin convenio de etiquetas documentado (ver IMAGEROUTER_NOTES). max:16 sí
+  // confirmado (doc oficial de vídeo: "up to 16").
+  image: { field: "image[]", template: "Image {n}", start: 1, max: 16 },
+  durations: { min: 5, max: 15 }, // `seconds` válidos reales de este modelo (GET /v1/models, 13-12-2026).
+  resolutions: ["2560x1440", "2944x1248", "1920x1440", "1440x1440", "1440x1920", "1440x2560"], // `size` real.
+  aspectRatios: [], // ImageRouter no tiene `aspect_ratio`: solo `size` ("ANCHOxALTO").
   defaults: { model: "minimax/h3" },
-  pricePerSecond: null, // Catálogo de Vulcano: output 0.65 USD, unidad no confirmada (¿por vídeo? ¿por segundo?).
+  pricePerSecond: null, // precio real = `cost` de la respuesta, no un $/s. Catálogo: 0.65-1.95 USD/vídeo (post_generation).
   verified: false,
-  verifiedSources: ["https://api.imagerouter.io/.well-known/openapi.yaml", "https://imagerouter.io/docs"],
+  verifiedSources: [
+    "GET https://api.imagerouter.io/v1/models — catálogo real, 13-12-2026",
+    "https://imagerouter.io/SKILL.md",
+    "https://docs.imagerouter.io/api-reference/video-generation/index.md",
+  ],
   notes: IMAGEROUTER_NOTES,
 };
 
@@ -137,50 +153,79 @@ const SEEDANCE_25_IMAGEROUTER: R2VModelEntry = {
   label: "Seedance 2.5 Reference-to-Video (vía ImageRouter/Vulcano)",
   transport: "imagerouter",
   endpoint: "https://api.imagerouter.io/v1/openai/videos/generations",
-  // TODO: unverified — igual que MiniMax H3 arriba.
-  image: { field: "image[]", template: "Image {n}", start: 1 },
-  durations: { min: 1, max: 60 },
-  resolutions: [],
+  // TODO: unverified — igual que MiniMax H3 arriba (sin convenio de etiquetas).
+  image: { field: "image[]", template: "Image {n}", start: 1, max: 16 },
+  durations: { min: 4, max: 30 }, // `seconds` válidos reales de este modelo (GET /v1/models, 13-12-2026).
+  resolutions: [
+    "854x480", "752x560", "640x640", "560x752", "480x854", "992x432", "1280x720", "1112x834",
+    "960x960", "834x1112", "720x1280", "1470x630", "1920x1080", "1664x1248", "1440x1440",
+    "1248x1664", "1080x1920", "2206x946",
+  ],
   aspectRatios: [],
   defaults: { model: "bytedance/seedance-2.5" },
-  pricePerSecond: null, // Catálogo de Vulcano: output 1.2 USD, unidad no confirmada.
+  pricePerSecond: null, // precio real = `cost` de la respuesta. Catálogo: 0.41-12 USD/vídeo, media 1.2 (post_generation).
   verified: false,
-  verifiedSources: ["https://api.imagerouter.io/.well-known/openapi.yaml", "https://imagerouter.io/docs"],
+  verifiedSources: [
+    "GET https://api.imagerouter.io/v1/models — catálogo real, 13-12-2026",
+    "https://imagerouter.io/SKILL.md",
+    "https://docs.imagerouter.io/api-reference/video-generation/index.md",
+  ],
   notes: IMAGEROUTER_NOTES,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4) Seedance 2.5 Reference-to-Video — Wiro directo (api.wiro.ai).
-// Confirmado en https://wiro.ai/docs (introducción + autenticación): base URL `https://api.wiro.ai/v1`;
-// auth con cabecera `x-api-key` (+ opcional `x-signature`/`x-nonce` con firma); ejecución con
-// `POST /Run/{owner}/{model}` (ejemplo documentado: `POST .../Run/google/nano-banana`; aquí el modelo
-// sería `bytedance/seedance-2-5-reference`, id confirmado `validated:true` en el catálogo de Vulcano).
-// Los parámetros concretos (si `image`/`audio` admiten array, nombres de duración/resolución) viven en
-// `/Tool/Detail`, que exige API key real: no consultado (prohibido por las reglas de esta tarea).
-// Lo que SÍ se sabe de este modelo concreto viene de la guía interna de Vulcano (`vulcano_get_guide`,
-// probado en dev el 12-12-2026): un ÚNICO `image` (no array) + un ÚNICO `audio` por petición — pensado
-// para UN personaje con su voz por clip, no para R2V multi-personaje. No es documentación pública de
-// Wiro en sí, así que la entrada queda `verified:false`.
+// VERIFICADO contra `POST /Tool/Detail` real (endpoint de solo lectura y gratuito permitido por esta
+// tarea; llamada hecha con WIROAI_API_KEY el 13-12-2026 sin registrar la clave en ningún sitio;
+// `slugowner`/`slugproject` limpios = "bytedance"/"seedance-2-5-reference", id de modelo 1916) +
+// wiro.ai/docs (autenticación, patrón Run, Model Parameters, Tasks):
+//   - `inputImage` (combinefileinput): 1-30 imágenes de referencia, etiqueta `[Image {n}]` desde 1,
+//     URL directa en el mismo campo repetido (sin sufijo `Url`, ver "Model Parameters" §Combined). No
+//     se cobran.
+//   - `inputAudio` (combinefileinput, avanzado): 1-10 audios (wav/mp3), 2-30s cada uno, 30s
+//     combinados, etiqueta `[Audio {n}]` desde 1. No se cobran.
+//   - `inputVideo` (combinefileinput, no modelado aquí): 1-10 vídeos, mismas reglas, etiqueta
+//     `[Video {n}]`; SÍ se cobran.
+//   - `resolution` (obligatorio): 480p/720p/1080p, por defecto 720p. (El README del modelo dice
+//     "480p o 720p" en "Limitaciones", pero el esquema real de `resolution` sí expone 1080p y el
+//     propio `dynamicprice` tiene tarifa para 1080p: se usa el esquema, no el texto descriptivo.)
+//   - `ratio` (opcional): adaptive(def.)/16:9/4:3/1:1/3:4/9:16/21:9. Con `inputVideo` se ignora.
+//   - `duration` (obligatorio): "auto" o "4".."30" — TEXTO, no número. `generateAudio` (obligatorio):
+//     "true"/"false" — también texto.
+//   - Todos son campos TOP-LEVEL del cuerpo `Run` (multipart/form-data, por tener campos de archivo):
+//     Wiro real no envuelve nada en `extra_params`, eso es solo la abstracción de Vulcano.
+// Precio REAL (`dynamicprice`, `priceMethod:"reported-price"`, no un $/s fijo): sin vídeo de
+// referencia, $0.0107/1000 tokens (480p/720p) o $0.0117/1000 (1080p); tokens = ancho × alto ×
+// (duración_entrada + duración_salida) × 24 / 1024. Imágenes/audios de referencia NO se cobran.
+// Ejemplo 8s/720p/9:16 sin vídeo: px=921600, out≈8.0417 → tokens≈173700 → ≈1.86 USD (coherente con los
+// ~0.23 USD/s observados vía Vulcano para esta duración/resolución).
+// Patrón Run/Task genérico también confirmado en wiro.ai/docs: `POST /Run/{owner}/{model}` →
+// `{result,errors,taskid,socketaccesstoken}`; sondeo con `POST /Task/Detail {taskid}` → `tasklist[0]`
+// con `status` ("task_postprocess_end" = terminado), `pexit` ("0" = éxito), `outputs[0].url`,
+// `totalcost` (string USD real).
 const SEEDANCE_25_WIRO_DIRECT: R2VModelEntry = {
   id: "seedance_25_wiro_direct",
   label: "Seedance 2.5 Reference-to-Video (Wiro directo)",
   transport: "wiro_direct",
   endpoint: "https://api.wiro.ai/v1/Run/bytedance/seedance-2-5-reference",
-  // TODO: unverified — Wiro no publica el esquema de parámetros de este modelo sin API key;
-  // max:1 viene de la guía interna de Vulcano (un personaje+voz por clip), no de wiro.ai/docs.
-  image: { field: "image", template: "[Image {n}]", start: 1, max: 1, format: "url" },
-  audio: { field: "audio", template: "[Audio {n}]", start: 1, max: 1, format: "url" },
-  durations: { min: 1, max: 30 },
-  resolutions: ["720p"], // único valor visto en el ejemplo; otros valores sin confirmar.
-  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"],
-  defaults: { extra_params: { generateAudio: true } }, // `duration`/`ratio` van dentro de extra_params.
-  pricePerSecond: 0.23, // Observado vía Vulcano (usage.total_cost), no un precio publicado por Wiro.
-  verified: false,
-  verifiedSources: ["https://wiro.ai/docs", "https://wiro.ai/docs/markdown/full-documentation.md"],
+  image: { field: "inputImage", template: "[Image {n}]", start: 1, max: 30, format: "url" },
+  audio: { field: "inputAudio", template: "[Audio {n}]", start: 1, max: 10, format: "url" },
+  durations: { min: 4, max: 30 },
+  resolutions: ["720p", "480p", "1080p"], // 720p primero: es el valor por defecto real del modelo.
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { generateAudio: true },
+  pricePerSecond: null, // precio real por tokens (ver nota arriba), no un $/s constante.
+  verified: true,
+  verifiedSources: [
+    "POST /Tool/Detail (bytedance/seedance-2-5-reference) — llamada real de solo lectura con WIROAI_API_KEY, 13-12-2026",
+    "https://wiro.ai/docs/markdown/full-documentation.md — Model Parameters, Run a Model, Tasks",
+  ],
   notes:
-    "Auth y patrón `POST /Run/{owner}/{model}` confirmados en wiro.ai/docs. El resto (array en " +
-    "`image`/`audio`, nombres de duración/resolución) sale de /Tool/Detail, no consultado (exige API " +
-    "key real). `max:1` es una inferencia del uso real documentado en Vulcano, no de wiro.ai/docs.",
+    "TODO (solo confirmable con una llamada de pago real): el coste efectivo (`totalcost`) frente a " +
+    "la estimación por fórmula de arriba, y si `inputImage`/`inputAudio` aceptan URL directa en " +
+    "multipart sin más campos (patrón documentado) o Wiro exige algo adicional no visible en " +
+    "Tool/Detail. `outputFormat` (mp4/mov), `promptEnhancement` y `watermark` existen como parámetros " +
+    "opcionales pero no están modelados en este registro.",
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -201,19 +246,22 @@ const SEEDANCE_25_VULCANO_WIRO: R2VModelEntry = {
   image: { field: "image", template: "[Image {n}]", start: 1, max: 1, format: "url" },
   audio: { field: "audio", template: "[Audio {n}]", start: 1, max: 1, format: "url" },
   durations: { min: 1, max: 30 }, // `max_video_seconds` general de Vulcano (vídeo siempre asíncrono, 1-30s).
-  resolutions: ["480p", "720p", "1080p"],
-  aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"],
+  resolutions: ["720p", "480p", "1080p"],
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"], // alineado con el esquema real (ver SEEDANCE_25_WIRO_DIRECT); "3:2"/"2:3" no existen en el modelo.
   defaults: { router_model: "bytedance/seedance-2-5-reference", extra_params: { generateAudio: true } },
   pricePerSecond: 0.23,
   verified: true,
   verifiedSources: [
     "vulcano_get_router_models(router=wiroai, search=seedance) — catálogo, consulta de solo lectura",
     "vulcano_get_guide — sección 'Voz fija y sincronía de labios (Wiro)', payload validado en dev",
+    "POST /Tool/Detail (bytedance/seedance-2-5-reference) — mismo modelo real que SEEDANCE_25_WIRO_DIRECT, 13-12-2026",
   ],
   notes:
     "Igual que el transporte Wiro directo, este modelo acepta UN `image` + UN `audio` por petición " +
     "(pensado para un personaje con voz fija por clip), no varias referencias de identidad distintas. " +
-    "`compiler.ts` debe avisar (warning), no fallar, si el plano tiene más de una referencia visual.",
+    "`compiler.ts` debe avisar (warning), no fallar, si el plano tiene más de una referencia visual. " +
+    "El modelo REAL admite hasta 30 imágenes y 10 audios (ver SEEDANCE_25_WIRO_DIRECT): el límite a 1+1 " +
+    "es una decisión de Dédalo/Vulcano, no del proveedor; se podría ampliar sin tocar Wiro.",
 };
 
 export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
