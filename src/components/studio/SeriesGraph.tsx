@@ -7,6 +7,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Plus } from "lucide-react";
 import { useStudio } from "@/lib/store";
+import { isActiveJobStatus } from "@/lib/types";
 import type { SeriesGraph as SeriesGraphType } from "@/lib/types";
 
 // Espaciado del layout automático (jerárquico por niveles).
@@ -97,7 +98,7 @@ export function SeriesGraph() {
       const running = jobs.some(
         (j) =>
           (j.node_id === n.id || (!!j.shot_id && shotIds.has(j.shot_id))) &&
-          (j.status === "running" || j.status === "pending"),
+          isActiveJobStatus(j.status),
       );
       const hasFinal = !!n.clip_video_url;
       const clipColor = running || hasFinal ? "text-emerald-400" : "text-amber-400";

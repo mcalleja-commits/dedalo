@@ -4,8 +4,9 @@ import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
   Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
+import { isActiveJobStatus } from "@/lib/types";
 import { currentActor } from "@/lib/auth/actor-context";
 
 /**
@@ -25,6 +26,7 @@ interface DB {
   lines: DialogueLine[];
   character_refs: CharacterRef[];
   jobs: Job[];
+  job_batches: JobBatch[];
   sessions: ChatSession[];
   messages: ChatMessage[];
   provider_auth: ProviderAuth[];
@@ -37,12 +39,32 @@ const DB_FILE = path.join(DATA_DIR, "db.json");
 const EMPTY: DB = {
   series: [], characters: [], locations: [], props: [], variables: [],
   nodes: [], choices: [], shots: [], lines: [], character_refs: [], jobs: [],
+  job_batches: [],
   sessions: [], messages: [], provider_auth: [], audit: [],
 };
 
+/** Migra en memoria los jobs con el estado antiguo ("pending"/"running" sin lease) al modelo nuevo. */
+function migrateLegacyJobStatus(db: DB): void {
+  for (const j of db.jobs) {
+    // "pending" (MVP anterior) → "queued" (aún no se ha intentado enviar al proveedor).
+    if ((j.status as string) === "pending") j.status = "queued";
+  }
+}
+
 let cache: DB | null = null;
 let cacheMtimeMs = 0; // mtime del fichero que corresponde a la caché actual
-let writeChain: Promise<void> = Promise.resolve();
+
+// Escrituras: la caché en memoria es la fuente de verdad (persist() la actualiza al instante y
+// devuelve enseguida); el volcado a disco se COALESCE con un debounce corto, para que una ráfaga de
+// escrituras (p. ej. varias tools del Director en el mismo turno) produzca UN solo fichero reescrito
+// en vez de uno por cada cambio. El fichero es grande (ya ~14 MB): además se escribe compacto (sin
+// indentar) y de forma atómica (fichero temporal + rename), para no corromperlo si el proceso muere
+// a mitad de escritura. Se fuerza un volcado final al salir del proceso (`beforeExit`).
+const WRITE_DEBOUNCE_MS = 150;
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+let dirty = false;
+let flushChain: Promise<void> = Promise.resolve();
+let tmpSeq = 0;
 
 async function load(): Promise<DB> {
   try {
@@ -51,7 +73,9 @@ async function load(): Promise<DB> {
     // Sin esto, el server arranca con un snapshot y nunca ve series creadas externamente → 404 fantasma.
     if (cache && stat.mtimeMs === cacheMtimeMs) return cache;
     const raw = await fs.readFile(DB_FILE, "utf8");
-    cache = { ...EMPTY, ...JSON.parse(raw) };
+    const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
+    migrateLegacyJobStatus(parsed);
+    cache = parsed;
     cacheMtimeMs = stat.mtimeMs;
   } catch {
     if (!cache) cache = structuredClone(EMPTY);
@@ -59,16 +83,61 @@ async function load(): Promise<DB> {
   return cache!;
 }
 
+/** Vuelca `cache` a disco: compacto, atómico (temp + rename). Serializado con `flushChain`. */
+async function writeToDisk(db: DB): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tmp = `${DB_FILE}.${process.pid}.${tmpSeq++}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(db), "utf8");
+  await fs.rename(tmp, DB_FILE);
+  // Sella el mtime de nuestra propia escritura para no recargar innecesariamente en el próximo load().
+  try {
+    cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs;
+  } catch {
+    /* noop */
+  }
+}
+
+/** Vuelca ya mismo si hay cambios pendientes (debounce o no). Usado por el timer y por el flush de salida. */
+async function flushNow(): Promise<void> {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  if (!dirty || !cache) return;
+  dirty = false;
+  const db = cache;
+  flushChain = flushChain.then(() => writeToDisk(db));
+  await flushChain;
+}
+
+function scheduleFlush(): void {
+  dirty = true;
+  if (writeTimer) return;
+  writeTimer = setTimeout(() => {
+    writeTimer = null;
+    void flushNow().catch((err) => console.error("[repo/json] error al escribir db.json:", err));
+  }, WRITE_DEBOUNCE_MS);
+  writeTimer.unref?.();
+}
+
+let exitHookInstalled = false;
+function installExitHook(): void {
+  if (exitHookInstalled || typeof process === "undefined") return;
+  exitHookInstalled = true;
+  // beforeExit permite trabajo async antes de que el proceso termine (a diferencia de "exit").
+  process.on("beforeExit", () => {
+    void flushNow().catch((err) => console.error("[repo/json] error al volcar db.json al salir:", err));
+  });
+}
+
+/**
+ * Actualiza la caché en memoria (fuente de verdad: los `load()` posteriores la ven al instante) y
+ * programa el volcado a disco (coalescido). No espera a que el fichero quede escrito.
+ */
 async function persist(db: DB): Promise<void> {
   cache = db;
-  // serializa las escrituras para no corromper el fichero
-  writeChain = writeChain.then(async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    await fs.writeFile(DB_FILE, JSON.stringify(db, null, 2), "utf8");
-    // Sella el mtime de nuestra propia escritura para no recargar innecesariamente en el próximo load().
-    try { cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs; } catch { /* noop */ }
-  });
-  return writeChain;
+  installExitHook();
+  scheduleFlush();
 }
 
 const now = () => new Date().toISOString();
@@ -131,6 +200,7 @@ export class JsonRepo implements Repo {
       synopsis: input.synopsis ?? null,
       genre: input.genre ?? null,
       tone: input.tone ?? null,
+      visual_style: input.visual_style ?? null,
       format: input.format ?? "interactive",
       type: input.type ?? "serie",
       age_rating: input.age_rating ?? null,
@@ -139,6 +209,19 @@ export class JsonRepo implements Repo {
       status: input.status ?? "draft",
       cover_url: input.cover_url ?? null,
       owner: input.owner ?? null,
+      skill: input.skill ?? null,
+      protagonist: input.protagonist ?? null,
+      protagonist_desire: input.protagonist_desire ?? null,
+      secret: input.secret ?? null,
+      clues: input.clues ?? null,
+      truth: input.truth ?? null,
+      era: input.era ?? null,
+      visual_style_spec: input.visual_style_spec ?? null,
+      episode_count: input.episode_count ?? null,
+      episode_duration_seconds: input.episode_duration_seconds ?? null,
+      production_settings: input.production_settings ?? null,
+      wizard: input.wizard ?? null,
+      storyboard_approved_at: input.storyboard_approved_at ?? null,
       created_at: now(),
       updated_at: now(),
     };
@@ -176,6 +259,17 @@ export class JsonRepo implements Repo {
       image_prompt: input.image_prompt ?? null,
       base_image_url: input.base_image_url ?? null,
       voice_id: input.voice_id ?? null,
+      personality: input.personality ?? null,
+      face: input.face ?? null,
+      hair: input.hair ?? null,
+      build: input.build ?? null,
+      wardrobe: input.wardrobe ?? null,
+      distinctive_trait: input.distinctive_trait ?? null,
+      voice_description: input.voice_description ?? null,
+      locked_prompt: input.locked_prompt ?? null,
+      portrait_url: input.portrait_url ?? null,
+      sheet_url: input.sheet_url ?? null,
+      wardrobe_variants: input.wardrobe_variants ?? null,
       created_at: now(),
     };
     sealAuditFields(row, true);
@@ -218,6 +312,13 @@ export class JsonRepo implements Repo {
       image_prompt: input.image_prompt ?? null,
       image_url: input.image_url ?? null,
       ref_image_urls: input.ref_image_urls ?? null,
+      kind: input.kind ?? null,
+      era_state: input.era_state ?? null,
+      default_light: input.default_light ?? null,
+      atmosphere: input.atmosphere ?? null,
+      fixed_elements: input.fixed_elements ?? null,
+      locked_prompt: input.locked_prompt ?? null,
+      sheet_url: input.sheet_url ?? null,
       created_at: now(),
     };
     sealAuditFields(row, true);
@@ -259,6 +360,13 @@ export class JsonRepo implements Repo {
       description: input.description ?? null,
       image_prompt: input.image_prompt ?? null,
       image_url: input.image_url ?? null,
+      plot_role: input.plot_role ?? null,
+      shape_size: input.shape_size ?? null,
+      materials: input.materials ?? null,
+      distinctive_trait: input.distinctive_trait ?? null,
+      state: input.state ?? null,
+      locked_prompt: input.locked_prompt ?? null,
+      sheet_url: input.sheet_url ?? null,
       created_at: now(),
     };
     sealAuditFields(row, true);
@@ -353,6 +461,7 @@ export class JsonRepo implements Repo {
       ending_label: input.ending_label ?? null,
       decision_prompt: input.decision_prompt ?? null,
       decision_cue: input.decision_cue ?? "end",
+      cliffhanger: input.cliffhanger ?? null,
       pos_x: input.pos_x ?? 0,
       pos_y: input.pos_y ?? 0,
       created_at: now(),
@@ -450,6 +559,7 @@ export class JsonRepo implements Repo {
       aspect_ratio: input.aspect_ratio ?? null,
       dialogue: input.dialogue ?? null,
       character_ids: input.character_ids ?? null,
+      wardrobe_looks: input.wardrobe_looks ?? null,
       camera_motion: input.camera_motion ?? null,
       requires_lip_sync: input.requires_lip_sync ?? false,
       frame_image_url: input.frame_image_url ?? null,
@@ -467,6 +577,8 @@ export class JsonRepo implements Repo {
       context: input.context ?? null,
       location_id: input.location_id ?? null,
       clip_stale: input.clip_stale ?? false,
+      prop_ids: input.prop_ids ?? null,
+      music_override: input.music_override ?? null,
       status: input.status ?? "planned",
       cost_usd: input.cost_usd ?? 0,
       created_at: now(),
@@ -548,6 +660,11 @@ export class JsonRepo implements Repo {
     db.lines = db.lines.filter((l) => l.id !== lid);
     await persist(db);
   }
+  async deleteLinesOfShot(shotId: string) {
+    const db = await load();
+    db.lines = db.lines.filter((l) => l.shot_id !== shotId);
+    await persist(db);
+  }
 
   async listCharacterRefs(characterId: string) {
     const db = await load();
@@ -598,14 +715,29 @@ export class JsonRepo implements Repo {
       provider: input.provider ?? null,
       model: input.model ?? null,
       payload: input.payload ?? null,
+      label: input.label ?? null,
+      target: input.target ?? null,
+      batch_id: input.batch_id ?? null,
+      order_index: input.order_index ?? null,
+      depends_on_job_ids: input.depends_on_job_ids ?? null,
       ext_job_id: input.ext_job_id ?? null,
-      status: input.status ?? "pending",
+      execution_id: input.execution_id ?? null,
+      status: input.status ?? "queued",
+      error_code: input.error_code ?? null,
       attempts: input.attempts ?? 0,
       cost_usd: input.cost_usd ?? 0,
+      cost_real_usd: input.cost_real_usd ?? null,
+      raw_result_url: input.raw_result_url ?? null,
       result_url: input.result_url ?? null,
       error: input.error ?? null,
       node_id: input.node_id ?? null,
       shot_id: input.shot_id ?? null,
+      locked_by: input.locked_by ?? null,
+      locked_until: input.locked_until ?? null,
+      submitted_at: input.submitted_at ?? null,
+      started_at: input.started_at ?? null,
+      finished_at: input.finished_at ?? null,
+      reported_at: input.reported_at ?? null,
       created_at: now(),
       updated_at: now(),
     };
@@ -625,6 +757,58 @@ export class JsonRepo implements Repo {
     // No se audita updateJob porque son actualizaciones del sistema (status, result_url, etc.)
     await persist(db);
     return row;
+  }
+  async listActiveJobs() {
+    const db = await load();
+    return db.jobs.filter((j) => isActiveJobStatus(j.status));
+  }
+  async listJobsByBatch(batchId: string) {
+    const db = await load();
+    return db.jobs.filter((j) => j.batch_id === batchId);
+  }
+  async listJobBatches(seriesId: string) {
+    const db = await load();
+    return db.job_batches.filter((b) => b.series_id === seriesId).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  }
+  async getJobBatch(bid: string) {
+    const db = await load();
+    return db.job_batches.find((b) => b.id === bid) ?? null;
+  }
+  async createJobBatch(input: Partial<JobBatch> & { series_id: string; label: string }) {
+    const db = await load();
+    const actor = currentActor();
+    const row: JobBatch = {
+      id: input.id ?? id(),
+      series_id: input.series_id,
+      label: input.label,
+      status: input.status ?? "active",
+      total_jobs: input.total_jobs ?? 0,
+      done_jobs: input.done_jobs ?? 0,
+      failed_jobs: input.failed_jobs ?? 0,
+      cost_estimated_usd: input.cost_estimated_usd ?? 0,
+      cost_real_usd: input.cost_real_usd ?? 0,
+      auto_reported_at: input.auto_reported_at ?? null,
+      created_by: actor.login,
+      created_at: now(),
+      updated_at: now(),
+      canceled_at: input.canceled_at ?? null,
+    };
+    db.job_batches.push(row);
+    await writeAudit(db, "create", "job_batch", row.id, row.series_id, { label: row.label });
+    await persist(db);
+    return row;
+  }
+  async updateJobBatch(bid: string, patch: Partial<JobBatch>) {
+    const db = await load();
+    const row = db.job_batches.find((b) => b.id === bid);
+    if (!row) throw new Error(`lote ${bid} no existe`);
+    Object.assign(row, patch, { updated_at: now() });
+    await persist(db);
+    return row;
+  }
+  async listActiveJobBatches() {
+    const db = await load();
+    return db.job_batches.filter((b) => b.status === "active");
   }
   async deleteJob(jid: string) {
     const db = await load();
@@ -684,6 +868,11 @@ export class JsonRepo implements Repo {
     const db = await load();
     const row = db.sessions.find((s) => s.id === sid);
     if (row) { row.cost_usd = Number((row.cost_usd + delta).toFixed(4)); await persist(db); }
+  }
+  async linkSessionToSeries(sid: string, seriesId: string) {
+    const db = await load();
+    const row = db.sessions.find((s) => s.id === sid);
+    if (row && !row.series_id) { row.series_id = seriesId; await persist(db); }
   }
   async appendMessage(sessionId: string, role: ChatMessage["role"], content: unknown) {
     const db = await load();

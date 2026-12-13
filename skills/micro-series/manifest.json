@@ -1,0 +1,178 @@
+{
+  "id": "micro-series",
+  "version": "1.0.0",
+  "label": "Micro-serie",
+  "description": "Microdramas por episodios, interactivos o lineales.",
+  "content_type": "serie",
+  "ui": {
+    "label": "Micro-serie",
+    "placeholder": "Cuéntame la idea de tu serie o pega un guion, aunque esté a medias…",
+    "suggestions": [
+      "Quiero un thriller romántico vertical con 2 finales",
+      "Crea una historia de terror en un hotel abandonado",
+      "Una comedia romántica con un giro inesperado",
+      "Un drama familiar con un secreto que lo cambia todo",
+      "Ciencia ficción: la última transmisión de una estación espacial",
+      "Terror rural en un pueblo que esconde algo bajo tierra",
+      "Un atraco que sale mal contado desde tres puntos de vista",
+      "Una historia de fantasmas en un faro aislado",
+      "Suspense: un mensaje de voz que no debería existir",
+      "Romance de verano con una decisión imposible al final",
+      "Un true crime ficticio sobre una desaparición en la montaña",
+      "Fantasía oscura: una niña que habla con las sombras"
+    ]
+  },
+  "wizard": [
+    {
+      "id": "idea",
+      "label": "Idea y guion",
+      "reference": "references/01-idea-y-guion.md"
+    },
+    {
+      "id": "visual_style",
+      "label": "Estilo visual",
+      "reference": "references/02-estilo-visual.md"
+    },
+    {
+      "id": "characters",
+      "label": "Personajes",
+      "reference": "references/03-personajes.md",
+      "repeatable": true
+    },
+    {
+      "id": "locations",
+      "label": "Localizaciones",
+      "reference": "references/04-localizaciones.md",
+      "repeatable": true
+    },
+    {
+      "id": "props",
+      "label": "Objetos clave",
+      "reference": "references/05-objetos.md",
+      "repeatable": true,
+      "optional": true
+    },
+    {
+      "id": "episodes",
+      "label": "Episodios",
+      "reference": "references/06-episodios.md"
+    },
+    {
+      "id": "production",
+      "label": "Producción",
+      "reference": "references/07-produccion.md"
+    },
+    {
+      "id": "cover",
+      "label": "Portada",
+      "reference": "references/08-portada.md"
+    }
+  ],
+  "production_phases": [
+    {
+      "id": "shot_planning",
+      "label": "Planificación de clips",
+      "reference": "references/09-planificacion-clips.md"
+    },
+    {
+      "id": "camera",
+      "label": "Dirección de cámara",
+      "reference": "references/10-direccion-camara.md"
+    },
+    {
+      "id": "storyboard_validation",
+      "label": "Validación del storyboard y producción",
+      "reference": "references/12-validacion-storyboard.md"
+    },
+    {
+      "id": "trailer",
+      "label": "Tráiler",
+      "reference": "references/11-trailer.md"
+    }
+  ],
+  "defaults": {
+    "format": "interactive",
+    "language": "es-ES",
+    "aspect_ratio": "9:16",
+    "resolution": "720p",
+    "episode_duration_seconds": 90,
+    "soundtrack": {
+      "enabled": true,
+      "description": null
+    }
+  },
+  "element_images": {
+    "model": {
+      "vulcano_provider": "wiroai",
+      "router_model": "google/nano-banana-3"
+    },
+    "resolution": "2K"
+  },
+  "shot_rules": {
+    "max_chain_length": 4,
+    "words_per_second_dialogue": 2.5,
+    "words_per_second_voiceover": 2.0,
+    "chain_hold_seconds": 1,
+    "episode_duration_tolerance": 0.15
+  },
+  "tools": [
+    "get_series_checklist",
+    "set_wizard_step",
+    "get_series_overview",
+    "present_options",
+    "read_skill_reference",
+    "create_series",
+    "import_script",
+    "save_series_script",
+    "update_series_script",
+    "update_series",
+    "set_age_rating",
+    "get_visual_styles",
+    "show_visual_style_picker",
+    "analyze_visual_style",
+    "set_visual_style",
+    "create_character",
+    "update_character",
+    "delete_character",
+    "generate_character_portrait",
+    "generate_character_sheet",
+    "create_location",
+    "update_location",
+    "delete_location",
+    "generate_location_image",
+    "generate_location_sheet",
+    "create_prop",
+    "update_prop",
+    "delete_prop",
+    "generate_prop_image",
+    "generate_prop_sheet",
+    "relight_image",
+    "set_episode_plan",
+    "create_episode",
+    "update_episode",
+    "delete_episode",
+    "add_choice",
+    "update_choice",
+    "delete_choice",
+    "link_scene",
+    "create_variable",
+    "write_scene",
+    "compose_scene_from_shots",
+    "list_video_models",
+    "set_production_settings",
+    "get_production_settings",
+    "check_video_setup",
+    "estimate_production_cost",
+    "generate_cover",
+    "set_cover",
+    "plan_shots",
+    "update_shot",
+    "approve_storyboard",
+    "generate_shot",
+    "generate_episode",
+    "generate_episodes",
+    "wait_for_jobs",
+    "get_jobs_status",
+    "export_share"
+  ]
+}

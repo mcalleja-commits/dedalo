@@ -1,36 +1,46 @@
 /**
  * Bucle del Director: historia → LLM (streaming) → ejecutar tools → repetir hasta end_turn.
- * Emite eventos SSE (DirectorEvent) al navegador y persiste la conversación en el Repo.
+ * Emite el protocolo SSE v2 (`./events`) al navegador y persiste la conversación en el Repo.
+ *
+ * System prompt = núcleo (`./core`) + SKILL.md de la skill activa (`@/lib/skills/loader`) + datos de
+ * la serie activa. Dedalo solo crea contenido con la skill `micro-series`: si no se puede cargar, es
+ * un error de configuración y se propaga al usuario (evento `error`), sin fallback a ningún prompt anterior.
  */
-import { getRepo } from "@/lib/repo";
+import { getRepo, type Repo } from "@/lib/repo";
 import { getLlm } from "./llm";
-import { TOOLS, TOOLS_BY_NAME, type ToolContext } from "./tools";
-import { DIRECTOR_SYSTEM } from "./prompt";
-import { buildSystemPrompt } from "./skills";
-import type { DirectorEvent } from "./events";
-import type { SeriesType } from "@/lib/types";
+import { TOOLS, TOOLS_BY_NAME, type ToolDef, type ToolContext } from "./tools";
+import { DIRECTOR_CORE } from "./core";
+import { loadSkill, skillIdForSeries } from "@/lib/skills/loader";
+import { provisionalLabel, runningLabel, doneLabel, stepDetail, isHiddenStep } from "./step-labels";
+import { trimHistory, type HistoryMsg } from "./history";
+import { toolResetsApproval } from "./approval";
+import { extractJobsMarker } from "./jobs-marker";
+import { buildJobsReportBlock } from "./jobs-report";
+import type { DirectorEvent, DirectorStatus } from "./events";
+import type { Series } from "@/lib/types";
 
 interface RunArgs {
+  /** Id del run (del hub): se emite en el evento `session` para que el cliente pueda cancelarlo. */
+  runId: string;
   sessionId?: string | null;
   seriesId?: string | null;
   userText: string;
-  initialType?: string | null;
   emit: (ev: DirectorEvent) => void;
   signal?: AbortSignal;
 }
 
 const MAX_ITERS = 8;
 
-type Msg = { role: "user" | "assistant"; content: unknown };
+type Msg = HistoryMsg;
 
 /**
  * Garantiza que cada bloque `tool_use` de un mensaje del asistente tenga su `tool_result`
  * en el mensaje inmediatamente siguiente. Si un turno quedó interrumpido (el usuario escribió
- * otra cosa en vez de elegir una opción, o se cortó el stream), el historial guardado tiene un
- * `tool_use` colgado → la API de Anthropic devuelve 400. Aquí inyectamos los `tool_result`
- * sintéticos que falten, para que el prompt del usuario se procese igualmente.
+ * otra cosa en vez de elegir una opción, el stream se cortó, o el usuario canceló a media tanda de
+ * tools), el historial guardado tiene un `tool_use` colgado → la API de Anthropic devuelve 400. Aquí
+ * inyectamos los `tool_result` sintéticos que falten, para que el prompt del usuario se procese igual.
  */
-function sanitizeHistory(msgs: Msg[]): Msg[] {
+export function sanitizeHistory(msgs: Msg[]): Msg[] {
   const out: Msg[] = [];
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
@@ -69,24 +79,120 @@ function sanitizeHistory(msgs: Msg[]): Msg[] {
   return out;
 }
 
-export async function runDirector({ sessionId, seriesId, userText, initialType, emit, signal }: RunArgs): Promise<void> {
+// Gate de aprobación del storyboard (qué tools resetean `storyboard_approved_at` a null al tener
+// éxito): ver `./approval.ts` — compartido con la ruta HTTP que ejecuta tools desde la UI.
+
+const loggedMissingTools = new Set<string>();
+
+/** Si la skill trae `tools`, expone solo esas (ignora nombres que aún no existan, lo avisa una vez). */
+function filterTools(manifestTools: string[] | undefined): ToolDef[] {
+  if (!manifestTools || manifestTools.length === 0) return TOOLS;
+  const allowed = new Set(manifestTools);
+  for (const name of manifestTools) {
+    if (!TOOLS_BY_NAME[name] && !loggedMissingTools.has(name)) {
+      loggedMissingTools.add(name);
+      console.warn(`[director] la skill pide la tool "${name}" pero todavía no existe en tools.ts (se ignora por ahora)`);
+    }
+  }
+  const filtered = TOOLS.filter((t) => allowed.has(t.name));
+  return filtered.length > 0 ? filtered : TOOLS;
+}
+
+/**
+ * Bloque con los datos de la serie activa para la skill `micro-series`: guion base, estilo visual,
+ * plan de episodios, ajustes de producción y estado del asistente (los campos nuevos de `Series` en
+ * `src/lib/types.ts`), además de los básicos (título, logline, género…).
+ */
+function seriesFactsBlockExtended(series: Series | null): string {
+  if (!series) return "";
+  const lines: string[] = [];
+  if (series.title) lines.push(`- Título: ${series.title}`);
+  if (series.logline) lines.push(`- Logline: ${series.logline}`);
+  if (series.synopsis) lines.push(`- Sinopsis: ${series.synopsis}`);
+  if (series.genre) lines.push(`- Género: ${series.genre}`);
+  if (series.tone) lines.push(`- Tono: ${series.tone}`);
+  lines.push(`- Formato: ${series.format === "linear" ? "lineal" : "interactivo (con decisiones)"}`);
+  if (series.language) lines.push(`- Idioma: ${series.language}`);
+  if (series.age_rating) lines.push(`- Clasificación por edad: ${series.age_rating}`);
+  if (series.era) lines.push(`- Época/ambientación: ${series.era}`);
+  if (series.protagonist) lines.push(`- Protagonista: ${series.protagonist}`);
+  if (series.protagonist_desire) lines.push(`- Qué quiere el/la protagonista: ${series.protagonist_desire}`);
+  if (series.secret) lines.push(`- Secreto: ${series.secret}`);
+  if (series.clues?.length) lines.push(`- Pistas: ${series.clues.join(" · ")}`);
+  if (series.truth) lines.push(`- Verdad final: ${series.truth}`);
+  if (series.visual_style) lines.push(`- Estilo visual (compilado): ${series.visual_style}`);
+  if (series.visual_style_spec) {
+    const vs = series.visual_style_spec;
+    lines.push(
+      `- Estilo visual estructurado: medium=${vs.medium}; palette=${vs.palette}; light=${vs.light}; ` +
+        `texture=${vs.texture}; identity=${vs.identity}` +
+        `${vs.era_world ? `; era_world=${vs.era_world}` : ""}${vs.avoid ? `; avoid=${vs.avoid}` : ""}`,
+    );
+  }
+  if (series.episode_count) lines.push(`- Episodios planificados: ${series.episode_count}`);
+  if (series.episode_duration_seconds) lines.push(`- Duración objetivo por episodio: ${series.episode_duration_seconds}s`);
+  if (series.production_settings) {
+    const ps = series.production_settings;
+    lines.push(
+      `- Producción: proveedor=${ps.provider}, modelo=${ps.model}, resolución=${ps.resolution}, ` +
+        `aspect_ratio=${ps.aspect_ratio}, banda sonora=${ps.soundtrack?.enabled ? "activada" : "desactivada"}` +
+        `${ps.soundtrack?.description ? ` (${ps.soundtrack.description})` : ""}`,
+    );
+  }
+  if (series.wizard?.steps) {
+    const steps = Object.entries(series.wizard.steps)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(", ");
+    if (steps) lines.push(`- Estado del asistente: ${steps}`);
+  }
+  lines.push(
+    series.storyboard_approved_at
+      ? `- Storyboard: APROBADO por el usuario el ${series.storyboard_approved_at} (generate_shot/generate_episode disponibles si además confirma el coste).`
+      : `- Storyboard: NO aprobado todavía. generate_shot/generate_episode los rechazará: no los llames hasta que el usuario valide guion+episodios+planos y llames a approve_storyboard.`,
+  );
+  if (lines.length === 0) return "";
+  return (
+    `\n\n## Serie activa\n${lines.join("\n")}\n` +
+    `Mantén TODO lo que escribas (guiones, diálogos, planos, imágenes) fiel a esto. Si el usuario cambia el ` +
+    `rumbo, actualiza la serie con update_series en vez de ignorarlo.`
+  );
+}
+
+/**
+ * Construye el system prompt y la lista de tools activas para la serie actual. La skill es siempre
+ * "micro-series" (o la que fije `series.skill`); si no se puede cargar, es un error de configuración
+ * del proyecto y se propaga (el runner lo convierte en un evento `error` para el usuario).
+ */
+async function buildSystem(repo: Repo, seriesId: string | null): Promise<{ systemPrompt: string; tools: ToolDef[] }> {
+  const series = seriesId ? await repo.getSeries(seriesId) : null;
+  const skillId = skillIdForSeries(series);
+  const { manifest, skillMd } = await loadSkill(skillId);
+  // "Trabajos lanzados por ti" (ver `./jobs-report.ts`): se calcula UNA vez por turno (aquí), igual
+  // que el resto del system prompt, para no re-marcar `reported_at` en cada una de las MAX_ITERS
+  // llamadas al LLM de este mismo turno.
+  const jobsReport = seriesId ? await buildJobsReportBlock(repo, seriesId) : "";
+  const systemPrompt = `${DIRECTOR_CORE}\n\n${skillMd}${seriesFactsBlockExtended(series)}${jobsReport}`;
+  return { systemPrompt, tools: filterTools(manifest.tools) };
+}
+
+export async function runDirector({ runId, sessionId, seriesId, userText, emit, signal }: RunArgs): Promise<void> {
   const repo = getRepo();
   const llm = getLlm();
 
   // Sesión
   let session = sessionId ? await repo.getSession(sessionId) : null;
   if (!session) session = await repo.createSession({ series_id: seriesId ?? null, title: "Sesión del estudio" });
-  emit({ type: "session", sessionId: session.id, seriesId: seriesId ?? session.series_id ?? null });
+  emit({ type: "session", sessionId: session.id, seriesId: seriesId ?? session.series_id ?? null, runId });
 
-  // Historial → formato Anthropic. Lo saneamos para que no haya `tool_use` sin su `tool_result`
-  // (turnos interrumpidos): así un mensaje del usuario que no responde a unas opciones no revienta.
+  // Historial → formato Anthropic. Saneado (sin `tool_use` colgado) y recortado (presupuesto de contexto).
   const prior = await repo.listMessages(session.id);
-  const messages: Msg[] = sanitizeHistory(
+  let messages: Msg[] = sanitizeHistory(
     prior.map((m) => ({
       role: m.role === "assistant" ? "assistant" : "user",
       content: m.content as unknown,
     })),
   );
+  messages = trimHistory(messages);
 
   // Nuevo mensaje del usuario
   messages.push({ role: "user", content: userText });
@@ -94,34 +200,52 @@ export async function runDirector({ sessionId, seriesId, userText, initialType, 
 
   const ctx: ToolContext = {
     repo,
-    state: { seriesId: seriesId ?? session.series_id ?? null, initialType: initialType ?? null },
+    state: { seriesId: seriesId ?? session.series_id ?? null },
     emit,
+    actor: "director",
+    signal,
   };
 
   let totalCost = 0;
-
-  // Construye el system prompt componible según el tipo del proyecto activo
-  let systemPrompt = DIRECTOR_SYSTEM;
-  if (ctx.state.seriesId) {
-    const graph = await repo.getGraph(ctx.state.seriesId);
-    if (graph) {
-      // Inyecta tipo (skill) + datos de la serie (género, tono, logline…) para que el Director
-      // quede anclado a la obra aunque retome la serie en una sesión nueva.
-      systemPrompt = buildSystemPrompt(DIRECTOR_SYSTEM, graph.series.type ?? (ctx.state.initialType as SeriesType), graph.series);
-    }
-  }
+  let aborted = false;
+  let lastStatus: DirectorStatus | null = null;
+  const setStatus = (s: DirectorStatus) => {
+    if (s === lastStatus) return;
+    lastStatus = s;
+    emit({ type: "status", status: s });
+  };
 
   try {
-    for (let iter = 0; iter < MAX_ITERS; iter++) {
-      if (signal?.aborted) break;
+    // System prompt + tools activas: se calculan UNA vez para todo el turno (hasta 8 llamadas), para
+    // que el texto del sistema y el orden de las tools se mantengan estables entre llamadas (cache hit).
+    // Si la skill no se puede cargar, lanza: lo captura el catch de abajo y se emite como `error`.
+    const { systemPrompt, tools: activeTools } = await buildSystem(repo, ctx.state.seriesId);
 
-      const result = await llm.streamTurn({
-        system: systemPrompt,
-        messages,
-        tools: TOOLS,
-        onText: (t) => emit({ type: "delta", text: t }),
-        signal,
-      });
+    for (let iter = 0; iter < MAX_ITERS; iter++) {
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
+
+      let result;
+      try {
+        result = await llm.streamTurn({
+          system: systemPrompt,
+          messages,
+          tools: activeTools,
+          onStatus: setStatus,
+          onText: (t) => emit({ type: "text", text: t }),
+          onToolStart: (call) => !isHiddenStep(call.name) && emit({ type: "step_start", id: call.id, label: provisionalLabel(call.name) }),
+          onToolReady: (call) => !isHiddenStep(call.name) && emit({ type: "step_update", id: call.id, label: runningLabel(call.name, call.input) }),
+          signal,
+        });
+      } catch (e) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        throw e;
+      }
 
       totalCost += result.costUsd;
 
@@ -130,12 +254,22 @@ export async function runDirector({ sessionId, seriesId, userText, initialType, 
       await repo.appendMessage(session.id, "assistant", result.content);
 
       if (result.toolCalls.length === 0) break;
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
 
-      // Ejecuta las tools y responde con tool_result
+      // Ejecuta las tools y responde con tool_result. Si cancelan a media tanda, para ENTRE tools:
+      // las que ya corrieron se guardan con su resultado; las que no llegaron a ejecutarse se quedan
+      // como tool_use sin respuesta (sanitizeHistory las resuelve en el siguiente turno).
+      setStatus("working");
       const toolResults: Array<Record<string, unknown>> = [];
       for (const call of result.toolCalls) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
         const tool = TOOLS_BY_NAME[call.name];
-        emit({ type: "thinking" });
         let summary = "";
         let ok = true;
         const t0 = Date.now();
@@ -148,7 +282,26 @@ export async function runDirector({ sessionId, seriesId, userText, initialType, 
         }
         const durationMs = Date.now() - t0;
         console.log(`[director] tool ${call.name} → ${ok ? "ok" : "ERROR"} en ${(durationMs / 1000).toFixed(1)}s`);
-        emit({ type: "tool", name: call.name, input: call.input, ok, summary, durationMs });
+        // Si esta tool creó la serie (la conversación empezó sin serie), vincula la sesión a ella para
+        // que el hilo se restaure al reabrir el proyecto.
+        if (ctx.state.seriesId && !session.series_id) {
+          await repo.linkSessionToSeries(session.id, ctx.state.seriesId);
+          session = { ...session, series_id: ctx.state.seriesId };
+        }
+        // Gate de aprobación del storyboard (sección 2 de la spec): si esta tool tocó guion/episodios/
+        // biblia/producción tras una aprobación ya dada, la resetea para que el usuario revalide.
+        if (ok && ctx.state.seriesId && toolResetsApproval(call.name, call.input)) {
+          const s = await repo.getSeries(ctx.state.seriesId);
+          if (s?.storyboard_approved_at) {
+            await repo.updateSeries(ctx.state.seriesId, { storyboard_approved_at: null });
+          }
+        }
+        // La marca oculta de jobs (si la tool encoló alguno) no debe verse en el detalle del paso:
+        // se retira para el `detail`, pero se mantiene en `summary` (lo que se guarda como tool_result)
+        // para que `api/series/[id]/chat` pueda reconstruir la misma tarjeta al recargar la página.
+        const { text: cleanSummary, jobs } = extractJobsMarker(summary);
+        if (!isHiddenStep(call.name)) emit({ type: "step_end", id: call.id, ok, label: doneLabel(call.name, call.input, ok), detail: stepDetail(call.name, cleanSummary, ok), durationMs });
+        if (jobs) emit({ type: "jobs", id: call.id, job_ids: jobs.job_ids, batch_id: jobs.batch_id });
         toolResults.push({
           type: "tool_result",
           tool_use_id: call.id,
@@ -157,15 +310,19 @@ export async function runDirector({ sessionId, seriesId, userText, initialType, 
         });
       }
 
-      const toolMsg = { role: "user" as const, content: toolResults };
-      messages.push(toolMsg);
-      await repo.appendMessage(session.id, "user", toolResults);
+      if (toolResults.length > 0) {
+        const toolMsg = { role: "user" as const, content: toolResults };
+        messages.push(toolMsg);
+        await repo.appendMessage(session.id, "user", toolResults);
+      }
+      if (aborted) break;
     }
 
     if (totalCost > 0) {
       await repo.addSessionCost(session.id, totalCost);
       emit({ type: "cost", usd: totalCost });
     }
+    if (aborted) emit({ type: "cancelled" });
     emit({ type: "done", seriesId: ctx.state.seriesId });
   } catch (e) {
     emit({ type: "error", message: (e as Error).message });

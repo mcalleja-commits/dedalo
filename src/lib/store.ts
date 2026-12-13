@@ -1,44 +1,65 @@
 "use client";
 import { create } from "zustand";
-import type { SeriesGraph, Job } from "@/lib/types";
-import type { DirectorEvent } from "@/lib/director/events";
+import type { SeriesGraph, Job, JobBatch } from "@/lib/types";
+import type { DirectorEvent, DirectorStatus, ChatTurn, OptionsVariant } from "@/lib/director/events";
+import { runToolWithConfirm, type ToolOptionsRequest, type ToolOutcome } from "@/lib/tools-client";
 
-export interface ToolCall {
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-  ok: boolean;
-  summary: string;
-  timestamp: number;
-  durationMs?: number; // cuánto tardó esta herramienta
+/** Parte de texto (markdown) de un turno del asistente en curso. */
+export interface TextPart {
+  kind: "text";
+  text: string;
 }
+
+/** Paso (herramienta) de un turno del asistente en curso. Nunca lleva nombre técnico ni JSON. */
+export interface StepPart {
+  kind: "step";
+  id: string;
+  label: string;
+  status: "running" | "ok" | "error";
+  detail?: string;
+  durationMs?: number;
+}
+
+/** Opciones para el usuario; terminan el turno. */
+export interface OptionsPart {
+  kind: "options";
+  question: string;
+  options: { label: string; description?: string; image_url?: string }[];
+  variant?: OptionsVariant;
+}
+
+/** Tarjeta de seguimiento de jobs/lote encolados en el paso anterior: el estado en vivo lo da el
+ * polling global (`jobs`/`batches` del store, ver `useJobsPolling`), no eventos nuevos de este turno. */
+export interface JobsPart {
+  kind: "jobs";
+  id: string;
+  job_ids: string[];
+  batch_id?: string | null;
+}
+
+export type ChatLivePart = TextPart | StepPart | OptionsPart | JobsPart;
 
 export interface ChatLine {
   id: string;
-  role: "user" | "assistant" | "tool" | "system";
-  text: string;
+  role: "user" | "assistant" | "system";
+  /** Usuario y sistema: un único texto. */
+  text?: string;
+  /** Asistente: partes en orden (texto/paso/opciones), igual que Claude. */
+  parts?: ChatLivePart[];
+  /** Asistente: estado actual del turno mientras sigue vivo (para "Pensando…" sin nada visible aún). */
+  status?: DirectorStatus;
+  /** Asistente: true mientras este turno sigue en curso (vivo o reenganchado). */
+  active?: boolean;
+  /** Asistente: el usuario lo detuvo (sigue "done" pero sin terminar su respuesta). */
+  cancelled?: boolean;
+  /** Sistema (error): marca visual. */
   ok?: boolean;
-  thinking?: boolean; // si está en modo razonamiento
-  tools?: ToolCall[]; // herramientas ejecutadas en este turno
-  toolsStartTime?: number; // cuando empezaron las tools
-  toolsEndTime?: number; // cuando terminó el turno (congela el cronómetro "Trabajó Xs")
+  /** Sistema (error): texto de usuario a reenviar con el botón "Reintentar". */
+  retryText?: string;
 }
 
-interface PendingOptions {
-  question: string;
-  options: { label: string; description?: string }[];
-}
+export type StudioView = "graph" | "script" | "characters" | "locations" | "props" | "player";
 
-export type StudioView = "graph" | "script" | "characters" | "locations" | "history" | "player";
-
-export interface HistoryTurn {
-  id: string;
-  role: string;
-  at: string;
-  text: string;
-  thinking: string;
-  tools: { name: string; input: unknown }[];
-}
 
 export type EditEntity = "series" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
 export type EditOp = "create" | "update" | "delete";
@@ -46,21 +67,23 @@ export type EditOp = "create" | "update" | "delete";
 interface StudioState {
   seriesId: string | null;
   sessionId: string | null;
+  /** Id del run en curso (para poder cancelarlo con POST /api/director/cancel). */
+  runId: string | null;
   graph: SeriesGraph | null;
   chat: ChatLine[];
-  options: PendingOptions | null;
   streaming: boolean;
   cost: number;
   selectedNodeId: string | null;
   view: StudioView;
-  history: HistoryTurn[];
   // El Lightbox puede abrir una sola imagen (src/caption) o un conjunto navegable (items + index)
   // para recorrerlo con flechas ‹ › dentro del modal.
   lightbox: { src: string; caption?: string; items?: { src: string; caption?: string }[]; index?: number } | null;
-  initialType: string | null;
   nodeModalOpen: boolean;
-  jobs: Job[]; // cola de producción del proyecto activo (se refresca con el polling)
+  jobs: Job[]; // cola de producción del proyecto activo (se refresca con el polling de /jobs/changes)
+  batches: JobBatch[]; // lotes de producción del proyecto activo (mismo polling)
   confirmState: { title?: string; message: string; confirmLabel?: string; resolve: (v: boolean) => void } | null;
+  // Diálogo de confirmación de una tool con coste/avisos/varias opciones (ver `runTool`/`ToolOutcome`).
+  toolConfirmState: (ToolOptionsRequest & { resolve: (optionId: string | null) => void }) | null;
   // Controlador para abortar el stream SSE del Director en curso (al navegar/reset). Abortar el
   // fetch del cliente NO mata el run: vive en el hub del servidor y se puede reenganchar.
   streamCtl: AbortController | null;
@@ -68,18 +91,25 @@ interface StudioState {
   setSeries: (id: string | null) => void;
   setNodeModal: (open: boolean) => void;
   setJobs: (jobs: Job[]) => void;
+  /** Aplica un delta de /jobs/changes: upsert por id (no reemplaza la lista entera). */
+  applyJobsDelta: (jobs: Job[], batches: JobBatch[]) => void;
   askConfirm: (opts: { title?: string; message: string; confirmLabel?: string }) => Promise<boolean>;
   resolveConfirm: (v: boolean) => void;
+  askToolOptions: (req: ToolOptionsRequest) => Promise<string | null>;
+  resolveToolOptions: (optionId: string | null) => void;
+  /** Ejecuta una tool del Director desde la UI (mismo `run`, mismo coste): comprueba, pide confirmación
+   * con diálogo (coste/avisos/opciones) si hace falta, ejecuta, y refresca el grafo. Ver `tools-client.ts`. */
+  runTool: (name: string, input: Record<string, unknown>) => Promise<ToolOutcome>;
   selectNode: (id: string | null) => void;
   setView: (v: StudioView) => void;
   setLightbox: (lb: { src: string; caption?: string; items?: { src: string; caption?: string }[]; index?: number } | null) => void;
-  setInitialType: (t: string | null) => void;
   resetStudio: () => void;
   loadGraph: (id: string) => Promise<void>;
   reloadGraph: () => Promise<void>;
-  loadHistory: () => Promise<void>;
   mutate: (entity: EditEntity, op: EditOp, args: { id?: string; data?: Record<string, unknown> }) => Promise<unknown>;
   send: (text: string) => Promise<void>;
+  /** Para el turno en curso: pide la cancelación al servidor y corta el stream del cliente. */
+  stop: () => Promise<void>;
   // Restaura el hilo del chat (burbujas + sessionId) de la sesión más reciente al abrir el proyecto.
   loadChat: (seriesId: string) => Promise<void>;
   // Al volver a un proyecto, reengancha el stream si el Director sigue trabajando (muestra "Trabajando").
@@ -89,32 +119,86 @@ interface StudioState {
 let uid = 0;
 const nid = () => `l${Date.now()}_${uid++}`;
 
+// ── Refresco del grafo tras un `patch`/`done` ───────────────────────────────────────────────
+// consumeDirectorStream NO debe bloquear la lectura del stream esperando a reloadGraph(): eso
+// congelaba el texto que seguía llegando. En su lugar, coalescemos: como mucho una recarga en
+// vuelo, con un pequeño debounce para no disparar una por cada patch si llegan varios seguidos.
+let graphRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let graphRefreshInFlight = false;
+let graphRefreshQueued = false;
+
+function scheduleGraphRefresh(get: () => StudioState): void {
+  if (graphRefreshTimer) return;
+  graphRefreshTimer = setTimeout(() => {
+    graphRefreshTimer = null;
+    void runGraphRefresh(get);
+  }, 300);
+}
+
+async function runGraphRefresh(get: () => StudioState): Promise<void> {
+  if (graphRefreshInFlight) {
+    graphRefreshQueued = true;
+    return;
+  }
+  graphRefreshInFlight = true;
+  try {
+    await get().reloadGraph();
+  } finally {
+    graphRefreshInFlight = false;
+    if (graphRefreshQueued) {
+      graphRefreshQueued = false;
+      scheduleGraphRefresh(get);
+    }
+  }
+}
+
 export const useStudio = create<StudioState>((set, get) => ({
   seriesId: null,
   sessionId: null,
+  runId: null,
   graph: null,
   chat: [],
-  options: null,
   streaming: false,
   cost: 0,
   selectedNodeId: null,
   view: "graph",
-  history: [],
   lightbox: null,
-  initialType: null,
   nodeModalOpen: false,
   jobs: [],
+  batches: [],
   confirmState: null,
+  toolConfirmState: null,
   streamCtl: null,
 
-  setSeries: (id) => set({ seriesId: id, selectedNodeId: null, history: [] }),
+  setSeries: (id) => set({ seriesId: id, selectedNodeId: null }),
   setNodeModal: (open) => set({ nodeModalOpen: open }),
   setJobs: (jobs) => set({ jobs }),
+  applyJobsDelta: (jobsDelta, batchesDelta) => {
+    if (jobsDelta.length === 0 && batchesDelta.length === 0) return;
+    const jobs = new Map(get().jobs.map((j) => [j.id, j]));
+    for (const j of jobsDelta) jobs.set(j.id, j);
+    const batches = new Map(get().batches.map((b) => [b.id, b]));
+    for (const b of batchesDelta) batches.set(b.id, b);
+    set({ jobs: [...jobs.values()], batches: [...batches.values()] });
+  },
   askConfirm: (opts) => new Promise<boolean>((resolve) => set({ confirmState: { ...opts, resolve } })),
   resolveConfirm: (v) => {
     const c = get().confirmState;
     if (c) c.resolve(v);
     set({ confirmState: null });
+  },
+  askToolOptions: (req) => new Promise<string | null>((resolve) => set({ toolConfirmState: { ...req, resolve } })),
+  resolveToolOptions: (optionId) => {
+    const c = get().toolConfirmState;
+    if (c) c.resolve(optionId);
+    set({ toolConfirmState: null });
+  },
+  async runTool(name, input) {
+    const seriesId = get().seriesId;
+    if (!seriesId) return { status: "error", message: "No hay proyecto activo." };
+    const outcome = await runToolWithConfirm(seriesId, name, input, get().askToolOptions);
+    await get().reloadGraph();
+    return outcome;
   },
   // Limpia TODO el estado del proyecto activo. Clave para no arrastrar datos (graph, chat,
   // sesión) de un proyecto a otro ni al abrir uno nuevo (el store es un singleton de módulo).
@@ -122,30 +206,32 @@ export const useStudio = create<StudioState>((set, get) => ({
     // Corta el stream del cliente anterior (si lo había) para no duplicar el consumo al reenganchar.
     // El run NO muere: sigue en el hub del servidor hasta que termine.
     get().streamCtl?.abort();
+    if (graphRefreshTimer) {
+      clearTimeout(graphRefreshTimer);
+      graphRefreshTimer = null;
+    }
     set({
       seriesId: null,
       sessionId: null,
+      runId: null,
       graph: null,
       chat: [],
-      options: null,
       cost: 0,
       selectedNodeId: null,
-      history: [],
-      initialType: null,
       view: "graph",
       nodeModalOpen: false,
       jobs: [],
+      batches: [],
       confirmState: null,
+      toolConfirmState: null,
       streaming: false,
       streamCtl: null,
     });
   },
   selectNode: (id) => set({ selectedNodeId: id }),
   setLightbox: (lb) => set({ lightbox: lb }),
-  setInitialType: (t) => set({ initialType: t }),
   setView: (v) => {
     set({ view: v });
-    if (v === "history") void get().loadHistory();
   },
 
   async loadGraph(id) {
@@ -156,13 +242,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   async reloadGraph() {
     const id = get().seriesId;
     if (id) await get().loadGraph(id);
-  },
-
-  async loadHistory() {
-    const id = get().seriesId;
-    if (!id) return;
-    const res = await fetch(`/api/series/${id}/history`, { cache: "no-store" });
-    if (res.ok) set({ history: ((await res.json()) as { turns: HistoryTurn[] }).turns });
   },
 
   async mutate(entity, op, { id, data }) {
@@ -185,13 +264,12 @@ export const useStudio = create<StudioState>((set, get) => ({
     set((s) => ({
       chat: [...s.chat, { id: nid(), role: "user", text: t }],
       streaming: true,
-      options: null,
     }));
 
-    // línea del asistente que irá creciendo con los deltas.
-    // Nace "trabajando" (thinking + toolsStartTime) para que el indicador salga YA, sin esperar al 1er evento.
+    // línea del asistente que irá creciendo con las partes (texto/pasos/opciones).
+    // Nace "thinking" para que el indicador "Pensando…" salga YA, sin esperar al 1er evento.
     const assistantId = nid();
-    set((s) => ({ chat: [...s.chat, { id: assistantId, role: "assistant", text: "", tools: [], thinking: true, toolsStartTime: Date.now() }] }));
+    set((s) => ({ chat: [...s.chat, { id: assistantId, role: "assistant", parts: [], status: "thinking", active: true }] }));
 
     const ctl = new AbortController();
     set({ streamCtl: ctl });
@@ -199,35 +277,51 @@ export const useStudio = create<StudioState>((set, get) => ({
       const res = await fetch("/api/director", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: get().sessionId, seriesId: get().seriesId, text: t, initialType: get().initialType }),
+        body: JSON.stringify({ sessionId: get().sessionId, seriesId: get().seriesId, text: t }),
         signal: ctl.signal,
       });
       if (!res.body) throw new Error("sin stream");
-      await consumeDirectorStream(res, assistantId, set, get);
+      await consumeDirectorStream(res, assistantId, t, set, get);
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
-        set((s) => ({ chat: [...s.chat, { id: nid(), role: "system", ok: false, text: `⚠️ ${(e as Error).message}` }] }));
+        set((s) => ({ chat: [...s.chat, { id: nid(), role: "system", ok: false, text: `⚠️ ${(e as Error).message}`, retryText: t }] }));
       }
     } finally {
-      // Congela el cronómetro del bloque de herramientas de este turno.
       set((s) => ({
-        chat: s.chat.map((l) => (l.id === assistantId ? { ...l, toolsEndTime: Date.now(), thinking: false } : l)),
+        chat: s.chat.map((l) => (l.id === assistantId ? { ...l, active: false, status: undefined } : l)),
         streaming: false,
         streamCtl: null,
+        runId: null,
       }));
     }
+  },
+
+  async stop() {
+    const runId = get().runId;
+    if (runId) {
+      try {
+        await fetch("/api/director/cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ runId }),
+        });
+      } catch {
+        /* si falla la cancelación en servidor, igual cortamos el stream del cliente */
+      }
+    }
+    get().streamCtl?.abort();
   },
 
   async loadChat(seriesId) {
     try {
       const res = await fetch(`/api/series/${seriesId}/chat`, { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as { sessionId: string | null; lines: ChatLine[] };
+      const data = (await res.json()) as { sessionId: string | null; turns: ChatTurn[] };
       // Solo restaura si seguimos en el mismo proyecto y no hay ya un hilo en marcha.
       if (get().seriesId !== seriesId) return;
       set((s) => ({
         sessionId: data.sessionId ?? s.sessionId,
-        chat: s.chat.length === 0 ? data.lines : s.chat,
+        chat: s.chat.length === 0 ? data.turns.map(turnToLine) : s.chat,
       }));
     } catch {
       /* sin conexión: dejamos el chat vacío */
@@ -236,7 +330,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   async resumeIfActive() {
     // Al volver a un proyecto: ¿sigue el Director trabajando? Reengancha el stream para ver
-    // "Trabajando" y recuperar los deltas/tools en vivo del run que quedó corriendo en el servidor.
+    // el estado en vivo y recuperar las partes del turno que quedó corriendo en el servidor.
     const seriesId = get().seriesId;
     if (!seriesId || get().streaming) return;
 
@@ -256,26 +350,29 @@ export const useStudio = create<StudioState>((set, get) => ({
     // recorta cualquier cola de asistente de ESTE turno que loadChat ya hubiera restaurado del
     // historial, para no duplicarla (quedamos hasta el último mensaje del usuario, inclusive).
     const assistantId = nid();
+    let lastUserText = "";
     set((s) => {
       const fromEnd = [...s.chat].reverse().findIndex((l) => l.role === "user");
       const trimmed = fromEnd === -1 ? s.chat : s.chat.slice(0, s.chat.length - fromEnd);
+      lastUserText = [...trimmed].reverse().find((l) => l.role === "user")?.text ?? "";
       return {
-        chat: [...trimmed, { id: assistantId, role: "assistant", text: "", tools: [], thinking: true, toolsStartTime: Date.now() }],
+        chat: [...trimmed, { id: assistantId, role: "assistant", parts: [], status: "thinking", active: true }],
         streaming: true,
         streamCtl: ctl,
       };
     });
     try {
-      await consumeDirectorStream(res, assistantId, set, get);
+      await consumeDirectorStream(res, assistantId, lastUserText, set, get);
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
         set((s) => ({ chat: [...s.chat, { id: nid(), role: "system", ok: false, text: `⚠️ ${(e as Error).message}` }] }));
       }
     } finally {
       set((s) => ({
-        chat: s.chat.map((l) => (l.id === assistantId ? { ...l, toolsEndTime: Date.now(), thinking: false } : l)),
+        chat: s.chat.map((l) => (l.id === assistantId ? { ...l, active: false, status: undefined } : l)),
         streaming: false,
         streamCtl: null,
+        runId: null,
       }));
     }
   },
@@ -286,72 +383,130 @@ type Setter = {
 };
 type Getter = () => StudioState;
 
+/** Convierte un turno restaurado del historial (contrato ChatTurn/ChatPart) al modelo en vivo del store. */
+function turnToLine(t: ChatTurn): ChatLine {
+  if (t.role === "assistant") {
+    const parts: ChatLivePart[] = (t.parts ?? []).map((p) => {
+      if (p.kind === "step") {
+        return { kind: "step", id: p.id, label: p.label, status: p.ok ? "ok" : "error", detail: p.detail, durationMs: p.durationMs };
+      }
+      if (p.kind === "options") {
+        return { kind: "options", question: p.question, options: p.options, variant: p.variant };
+      }
+      if (p.kind === "jobs") {
+        return { kind: "jobs", id: p.id, job_ids: p.job_ids, batch_id: p.batch_id };
+      }
+      return { kind: "text", text: p.text };
+    });
+    return { id: t.id, role: "assistant", parts };
+  }
+  if (t.role === "system") return { id: t.id, role: "system", text: t.text ?? "", ok: t.ok };
+  return { id: t.id, role: "user", text: t.text ?? "" };
+}
+
 /**
  * Consume un stream SSE del Director (sirve tanto para un turno nuevo como para un reattach:
  * el reattach reproduce primero el buffer de eventos ya emitidos y luego sigue en vivo).
- * Vuelca deltas/tools/opciones/coste sobre la línea `assistantId` y refresca el grafo con `patch`.
+ *
+ * Pinta la línea `assistantId` como una secuencia ORDENADA de partes (texto/paso/opciones), igual
+ * que Claude. Los deltas de texto (`text`) se baten con requestAnimationFrame para no re-renderizar
+ * en cada fragmento; los eventos de paso/estado se aplican de inmediato (son poco frecuentes y el
+ * usuario espera verlos salir al instante). El refresco del grafo (`patch`/`done`) nunca bloquea
+ * la lectura del stream: se coalesca en `scheduleGraphRefresh`.
  */
-async function consumeDirectorStream(res: Response, assistantId: string, set: Setter, get: Getter): Promise<void> {
-  const append = (patch: Partial<ChatLine>) =>
-    set((s) => ({ chat: s.chat.map((l) => (l.id === assistantId ? { ...l, ...patch } : l)) }));
+async function consumeDirectorStream(res: Response, assistantId: string, userText: string, set: Setter, get: Getter): Promise<void> {
+  const parts: ChatLivePart[] = [];
+  let status: DirectorStatus = "thinking";
+  let cancelled = false;
+  let flushScheduled = false;
 
-  const addLine = (line: Omit<ChatLine, "id">) =>
-    set((s) => ({ chat: [...s.chat, { id: nid(), ...line }] }));
+  const commit = () =>
+    set((s) => ({ chat: s.chat.map((l) => (l.id === assistantId ? { ...l, parts: [...parts], status, cancelled } : l)) }));
 
-  const addTool = (tool: Omit<ToolCall, "id">) => {
-    const toolWithId = { ...tool, id: nid() };
-    set((s) => ({
-      chat: s.chat.map((l) => {
-        if (l.id !== assistantId) return l;
-        const tools = l.tools ?? [];
-        return { ...l, tools: [...tools, toolWithId], toolsStartTime: l.toolsStartTime ?? Date.now() };
-      }),
-    }));
+  const scheduleFlush = () => {
+    if (flushScheduled) return;
+    flushScheduled = true;
+    requestAnimationFrame(() => {
+      flushScheduled = false;
+      commit();
+    });
   };
+
+  const addLine = (line: Omit<ChatLine, "id">) => set((s) => ({ chat: [...s.chat, { id: nid(), ...line }] }));
+
+  const findStep = (id: string): StepPart | undefined => parts.find((p): p is StepPart => p.kind === "step" && p.id === id);
 
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  let acc = "";
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
-    const parts = buf.split("\n\n");
-    buf = parts.pop() ?? "";
-    for (const part of parts) {
-      const line = part.trim();
+    const chunks = buf.split("\n\n");
+    buf = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const line = chunk.trim();
       if (!line.startsWith("data:")) continue;
       const ev = JSON.parse(line.slice(5).trim()) as DirectorEvent;
 
       if (ev.type === "session") {
-        set({ sessionId: ev.sessionId });
+        set({ sessionId: ev.sessionId, runId: ev.runId });
         if (ev.seriesId) set({ seriesId: ev.seriesId });
-      } else if (ev.type === "delta") {
-        acc += ev.text;
-        append({ text: acc, thinking: false });
-      } else if (ev.type === "thinking") {
-        append({ thinking: true });
-      } else if (ev.type === "tool") {
-        addTool({ name: ev.name, input: ev.input, ok: ev.ok, summary: ev.summary, timestamp: Date.now(), durationMs: ev.durationMs });
+      } else if (ev.type === "status") {
+        status = ev.status;
+        commit();
+      } else if (ev.type === "text") {
+        const last = parts[parts.length - 1];
+        if (last && last.kind === "text") last.text += ev.text;
+        else parts.push({ kind: "text", text: ev.text });
+        status = "writing";
+        scheduleFlush();
+      } else if (ev.type === "step_start") {
+        parts.push({ kind: "step", id: ev.id, label: ev.label, status: "running" });
+        status = "working";
+        commit();
+      } else if (ev.type === "step_update") {
+        const step = findStep(ev.id);
+        if (step) step.label = ev.label;
+        commit();
+      } else if (ev.type === "step_end") {
+        const step = findStep(ev.id);
+        if (step) {
+          step.status = ev.ok ? "ok" : "error";
+          step.label = ev.label;
+          step.detail = ev.detail;
+          step.durationMs = ev.durationMs;
+        }
+        commit();
       } else if (ev.type === "patch") {
         set({ seriesId: ev.seriesId });
-        await get().loadGraph(ev.seriesId);
+        scheduleGraphRefresh(get);
+      } else if (ev.type === "jobs") {
+        parts.push({ kind: "jobs", id: ev.id, job_ids: ev.job_ids, batch_id: ev.batch_id });
+        commit();
       } else if (ev.type === "options") {
-        set({ options: { question: ev.question, options: ev.options } });
+        parts.push({ kind: "options", question: ev.question, options: ev.options, variant: ev.variant });
+        commit();
       } else if (ev.type === "cost") {
         set((s) => ({ cost: s.cost + ev.usd }));
+      } else if (ev.type === "cancelled") {
+        cancelled = true;
+        commit();
       } else if (ev.type === "error") {
-        addLine({ role: "system", ok: false, text: `⚠️ ${ev.message}` });
+        addLine({ role: "system", ok: false, text: `⚠️ ${ev.message}`, retryText: userText });
       } else if (ev.type === "done") {
-        append({ thinking: false });
         if (ev.seriesId) {
           set({ seriesId: ev.seriesId });
-          await get().loadGraph(ev.seriesId);
+          scheduleGraphRefresh(get);
         }
+        commit();
       }
     }
   }
-  if (!acc) append({ text: "(hecho)" });
+  if (parts.length === 0 && !cancelled) {
+    parts.push({ kind: "text", text: "(hecho)" });
+    commit();
+  }
 }

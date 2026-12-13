@@ -1,0 +1,926 @@
+/**
+ * Fase B · Planificación y generación de clips. Ver `references/09-planificacion-clips.md` y
+ * `references/10-direccion-camara.md`.
+ */
+import { z } from "zod";
+import {
+  buildShotJobData, resolveEffectiveProduction, resolveEffectiveModelLimits,
+  isDefaultLook, findWardrobeVariant, characterLookSheet, shotsMissingLookSheets, estimateShotCost,
+} from "@/lib/production";
+import type { Character, Shot, SeriesGraph } from "@/lib/types";
+import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
+import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, outcomeToText, type ToolContext, type ToolDef, type ToolOutcome } from "./shared";
+
+const LINE_SCHEMA = z.object({
+  kind: z.enum(["narration", "dialogue"]),
+  character: z.string().optional().describe("nombre exacto del personaje que habla (vacío en narración)"),
+  text: z.string(),
+});
+
+const WARDROBE_SCHEMA = z
+  .array(
+    z.object({
+      character: z.string().describe("nombre exacto del personaje"),
+      looks: z
+        .array(z.string())
+        .min(1)
+        .max(2)
+        .describe(
+          "vestuario que lleva en el plano: nombre de un vestuario alternativo de su ficha o 'default'. " +
+            "Dos valores = se transforma DURANTE el plano, en orden [antes, después]: se adjuntan las dos hojas.",
+        ),
+    }),
+  )
+  .optional()
+  .describe(
+    "Vestuario de cada personaje del plano, según lo que cuenta la descripción. Solo hace falta para " +
+      "personajes con vestuarios alternativos; si no indicas nada, va con el vestuario por defecto.",
+  );
+
+/**
+ * Convierte el vestuario por nombre del planificador en `wardrobe_looks` por id, y avisa de lo que no
+ * cuadra: personaje o vestuario inexistente, vestuario sin hoja, o una descripción que nombra un
+ * vestuario que no se ha indicado.
+ */
+function resolveWardrobe(
+  label: string,
+  input: { character: string; looks: string[] }[] | undefined,
+  chars: Character[],
+  shotCharIds: string[],
+  description: string | undefined,
+  warnings: string[],
+): Shot["wardrobe_looks"] {
+  const out: NonNullable<Shot["wardrobe_looks"]> = [];
+  for (const w of input ?? []) {
+    const c = chars.find((x) => x.name === w.character);
+    if (!c) { warnings.push(`${label}: vestuario de "${w.character}", que no está en el inventario.`); continue; }
+    const looks: string[] = [];
+    for (const look of w.looks) {
+      if (isDefaultLook(look)) { looks.push("default"); continue; }
+      const v = findWardrobeVariant(c, look);
+      if (!v) {
+        const known = (c.wardrobe_variants ?? []).map((x) => x.name).join(", ") || "ninguno";
+        warnings.push(`${label}: ${c.name} no tiene el vestuario "${look}" (tiene: default, ${known}). Se usará el por defecto.`);
+        looks.push("default");
+        continue;
+      }
+      looks.push(v.name);
+      if (!characterLookSheet(c, v.name)) {
+        warnings.push(`${label}: el vestuario "${v.name}" de ${c.name} aún no tiene hoja; genérala con generate_character_sheet antes de producir.`);
+      }
+    }
+    if (!shotCharIds.includes(c.id)) shotCharIds.push(c.id);
+    if (looks.some((l) => l !== "default")) out.push({ character_id: c.id, looks });
+  }
+  // La descripción nombra un vestuario alternativo de un personaje del plano y no se ha indicado.
+  const text = (description ?? "").toLowerCase();
+  for (const id of shotCharIds) {
+    const c = chars.find((x) => x.id === id);
+    if (!c || out.some((o) => o.character_id === id)) continue;
+    const named = (c.wardrobe_variants ?? []).filter((v) => v.name.trim() && text.includes(v.name.trim().toLowerCase()));
+    if (named.length) {
+      warnings.push(`${label}: la descripción menciona "${named.map((v) => v.name).join('", "')}" de ${c.name}, pero no has indicado su vestuario (irá con el por defecto). Revísalo.`);
+    }
+  }
+  return out.length ? out : null;
+}
+
+const SHOT_SCHEMA = z.object({
+  shot_type: z.string().optional().describe("close_up, wide, two_shot... (opcional; mejor descríbelo en el guión)"),
+  duration_seconds: z.number().optional(),
+  description: z.string().describe("EL GUIÓN del clip: descripción de la escena en español con el diálogo anotado inline"),
+  characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
+  props: z.array(z.string()).optional().describe("nombres (exactos) de los objetos del inventario que aparecen en el plano (máx. 1-2)"),
+  wardrobe: WARDROBE_SCHEMA,
+  camera_motion: z.string().optional().describe("el movimiento de cámara, con su verbo (ver references/10-direccion-camara.md)"),
+  requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
+  transition: z
+    .enum(["continue", "cut"])
+    .optional()
+    .describe("Transición desde el plano anterior: 'continue' = encadenado (empieza en su último fotograma); 'cut' = corte de cámara. Por defecto 'cut'."),
+  context: z.string().optional().describe("Ancla de continuidad de la ESCENA; solo si el plano está en un contexto distinto al dominante del nodo (ver references/09-planificacion-clips.md)"),
+  location: z.string().optional().describe("Nombre (exacto) de la localización del plano, si no es la dominante del nodo"),
+  music_override: z
+    .string()
+    .optional()
+    .describe('Música de este clip: omite para usar el ajuste de la serie; "none" para silenciarlo; cualquier otro texto para personalizarla.'),
+  lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas del clip (narración o diálogo), en orden"),
+});
+
+/**
+ * Esquema compartido por `generate_shot`/`generate_episode`: cuesta dinero real y la ejecutan tanto el
+ * Director (texto) como la UI (botones, vía `POST /api/series/[id]/tools/[name]`, mismo `run`). Los
+ * campos de confirmación/opciones (`dry_run`, `generate_chain`, `break_chain`, `approve_and_generate`)
+ * los rellena la UI al reintentar con el `input_patch` de la opción elegida (ver `ToolOutcome`); el
+ * Director normalmente solo usa `user_confirmed_cost`/`estimated_cost_usd`.
+ */
+const GENERATE_BASE_SCHEMA = {
+  user_confirmed_cost: z.boolean().optional().describe("true solo si el usuario ya vio el coste estimado (estimate_production_cost) y pidió generar"),
+  estimated_cost_usd: z.number().optional().describe("el importe en USD que le enseñaste al usuario antes de que confirmara"),
+  dry_run: z
+    .boolean()
+    .optional()
+    .describe("true para COMPROBAR sin gastar ni encolar nada: valida, calcula el coste y devuelve avisos/opciones (lo usa la UI antes de pedir confirmación)."),
+  generate_chain: z
+    .boolean()
+    .optional()
+    .describe('Cuando un plano "continue" suelto tiene el anterior pendiente: generar también esos anteriores pendientes de la cadena, en orden.'),
+  break_chain: z
+    .boolean()
+    .optional()
+    .describe('Cuando un plano "continue" suelto tiene el anterior pendiente: generar solo este plano componiendo un fotograma nuevo (rompe la cadena solo en esta generación, no cambia el plano guardado).'),
+  approve_and_generate: z
+    .boolean()
+    .optional()
+    .describe("Solo UI (actor usuario): valida el storyboard (como approve_storyboard) y continúa generando en la misma llamada."),
+};
+
+const GENERATE_SHOT_SCHEMA = z.object({
+  node_code: z.string(),
+  shot_order: z.number().describe("Índice del plano (0-based) a generar"),
+  regenerate: z.boolean().optional().describe("true para regenerar explícitamente un plano que YA tiene clip (si no, se ignora y no hace nada)"),
+  ...GENERATE_BASE_SCHEMA,
+});
+
+const GENERATE_EPISODE_SCHEMA = z.object({
+  node_code: z.string(),
+  ...GENERATE_BASE_SCHEMA,
+});
+
+interface GenerateInput {
+  node_code: string;
+  shot_order?: number;
+  regenerate?: boolean;
+  user_confirmed_cost?: boolean;
+  estimated_cost_usd?: number;
+  dry_run?: boolean;
+  generate_chain?: boolean;
+  break_chain?: boolean;
+  approve_and_generate?: boolean;
+}
+
+export const SHOT_TOOLS: ToolDef[] = [
+  def({
+    name: "plan_shots",
+    description:
+      "Descompone un episodio (nodo) en planos (clips): descripción, duración, personajes, vestuario de " +
+      "cada personaje, localización, objetos, movimiento de cámara, transición, contexto, lip-sync y líneas " +
+      "de diálogo. El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos " +
+      "los planos del nodo (pásale siempre la lista completa). Valida duración/cadenas y devuelve avisos " +
+      "(no errores). Lee `references/09-planificacion-clips.md` antes de llamarla.",
+    schema: z.object({
+      node_code: z.string(),
+      replace: z
+        .boolean()
+        .optional()
+        .describe(
+          "Si el nodo ya tiene planos con imagen/vídeo generado, por seguridad no se borran y la llamada " +
+            "no cambia nada salvo que pongas replace:true (se perderán esos clips generados).",
+        ),
+      shots: z.array(SHOT_SCHEMA),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const node = await ctx.repo.getNodeByCode(sid, i.node_code);
+      if (!node) return `No existe el nodo ${i.node_code}.`;
+      const series = await ctx.repo.getSeries(sid);
+      const chars = await ctx.repo.listCharacters(sid);
+      const locs = await ctx.repo.listLocations(sid);
+      const props = await ctx.repo.listProps(sid);
+
+      // REEMPLAZO (no acumulación): si el nodo ya tiene planos, volver a planificar los sustituye.
+      const existing = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id);
+      const generated = existing.filter((s) => s.clip_video_url || s.frame_image_url);
+      if (existing.length && generated.length && !i.replace) {
+        return (
+          `El nodo ${i.node_code} ya tiene ${existing.length} plano(s), ${generated.length} con imagen/vídeo YA generado. ` +
+          `No he cambiado nada para no destruir ese trabajo. Si quieres rehacer el episodio entero desde cero, vuelve a ` +
+          `llamar con replace:true (se borrarán también los clips generados); si solo quieres retocar, edita los planos existentes.`
+        );
+      }
+      for (const s of existing) {
+        await ctx.repo.deleteLinesOfShot(s.id);
+        await ctx.repo.deleteShot(s.id);
+      }
+
+      const warnings: string[] = [];
+      const missingLocs = new Set<string>();
+      const missingProps = new Set<string>();
+      // Límites de duración del modelo de la SERIE (es el que `plan_shots` estampa en cada plano nuevo:
+      // el plano es el único dueño de su producción desde que se crea), consultados en vivo.
+      const caps = await listAllProviderCapabilities().catch(() => null);
+      const effProduction = series ? resolveEffectiveProduction(undefined, series) : null;
+      const limits = effProduction
+        ? resolveEffectiveModelLimits(caps, effProduction, series?.production_settings?.model_limits ?? null)
+        : (series?.production_settings?.model_limits ?? null);
+      const ps = series?.production_settings ?? null;
+      const maxChain = 4;
+      let chainRun = 0;
+      let totalDuration = 0;
+
+      let order = 0;
+      let prevTransformed = false;
+      for (const sh of i.shots) {
+        const shotCharIds = (sh.characters ?? [])
+          .map((name) => chars.find((c) => c.name === name)?.id)
+          .filter((x): x is string => !!x);
+        const shotPropIds = (sh.props ?? [])
+          .map((name) => {
+            const p = props.find((x) => x.name === name);
+            if (!p) missingProps.add(name);
+            return p?.id;
+          })
+          .filter((x): x is string => !!x);
+        const wardrobeLooks = resolveWardrobe(`Clip ${order + 1}`, sh.wardrobe, chars, shotCharIds, sh.description, warnings);
+        // Tras una transformación, el siguiente plano se corta (fotograma nuevo con la hoja del vestuario final).
+        if (order > 0 && (sh.transition ?? "cut") === "continue" && prevTransformed) {
+          warnings.push(`Clip ${order + 1}: viene de una transformación; mejor "cut" para componer el fotograma con la hoja del vestuario nuevo.`);
+        }
+        prevTransformed = (wardrobeLooks ?? []).some((w) => w.looks.length > 1);
+        let shotLocId: string | null = null;
+        if (sh.location) {
+          shotLocId = locs.find((l) => l.name === sh.location)?.id ?? null;
+          if (!shotLocId) missingLocs.add(sh.location);
+        }
+
+        const duration = sh.duration_seconds ?? 5;
+        totalDuration += duration;
+        if (limits) {
+          if (duration < limits.min_duration_seconds || duration > limits.max_duration_seconds) {
+            warnings.push(
+              `Clip ${order + 1}: duración ${duration}s fuera de los límites del modelo (${limits.min_duration_seconds}-${limits.max_duration_seconds}s).`,
+            );
+          }
+        }
+
+        const transition = sh.transition ?? "cut";
+        if (transition === "continue") {
+          if (order === 0) warnings.push(`Clip 1: no puede ser "continue" (es el primero del episodio); se trata como "cut".`);
+          chainRun++;
+          if (chainRun > maxChain) warnings.push(`Clip ${order + 1}: cadena de "continue" de más de ${maxChain} clips seguidos; mete un corte para reanclar la identidad.`);
+        } else {
+          chainRun = 0;
+        }
+
+        const shot = await ctx.repo.createShot({
+          series_id: sid, node_id: node.id, order_index: order, shot_type: sh.shot_type,
+          duration_seconds: duration, description: sh.description,
+          camera_motion: sh.camera_motion,
+          character_ids: shotCharIds.length ? shotCharIds : null,
+          wardrobe_looks: wardrobeLooks,
+          prop_ids: shotPropIds.length ? shotPropIds : null,
+          transition: order === 0 && transition === "continue" ? "cut" : transition,
+          context: sh.context ?? null,
+          location_id: shotLocId,
+          requires_lip_sync: sh.requires_lip_sync ?? false,
+          music_override: sh.music_override ?? null,
+          status: "planned",
+          // El plano es el ÚNICO dueño de su producción desde que se crea: se estampan aquí los
+          // ajustes de la serie (paso 7) como valores de partida; cambiarlos luego en el plano no
+          // vuelve a mirar la serie (resolución: plano > ajustes de la serie, ver `production.ts`).
+          provider: ps?.provider ?? null,
+          model: ps?.model ?? null,
+          resolution: ps?.resolution ?? null,
+          aspect_ratio: ps?.aspect_ratio ?? series?.aspect_ratio ?? null,
+        });
+
+        let lineOrder = 0;
+        for (const line of sh.lines ?? []) {
+          const characterId = line.character ? chars.find((c) => c.name === line.character)?.id ?? null : null;
+          await ctx.repo.createLine({
+            series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
+            kind: line.kind, character_id: characterId, speaker: line.character ?? (line.kind === "narration" ? "Narrador" : null),
+            text: line.text,
+          });
+        }
+        order++;
+      }
+
+      if (series?.episode_duration_seconds) {
+        const tolerance = series.episode_duration_seconds * 0.15;
+        if (Math.abs(totalDuration - series.episode_duration_seconds) > tolerance) {
+          warnings.push(
+            `Duración total del episodio (${totalDuration}s) se aleja más de un 15% de la acordada (${series.episode_duration_seconds}s).`,
+          );
+        }
+      }
+      if (missingLocs.size) warnings.push(`Localizaciones no encontradas en el inventario (créalas y reasigna): ${[...missingLocs].join(", ")}.`);
+      if (missingProps.size) warnings.push(`Objetos no encontrados en el inventario (créalos y reasigna): ${[...missingProps].join(", ")}.`);
+
+      ctx.emit({ type: "patch", seriesId: sid });
+      const replaced = existing.length ? ` (reemplazados ${existing.length} plano(s) previos del nodo)` : "";
+      const warnBlock = warnings.length ? `\n\n⚠️ Avisos:\n- ${warnings.join("\n- ")}` : "";
+      return `Planificados ${i.shots.length} planos para ${i.node_code}${replaced}.${warnBlock}`;
+    },
+  }),
+
+  def({
+    name: "update_shot",
+    description:
+      "Modifica campos de un solo plano sin replanificar el episodio entero. Si cambia algo que afecta " +
+      "a la imagen inicial (descripción, personajes, vestuario, localización, objetos, transición, contexto), marca " +
+      "el clip como desfasado (`clip_stale`) y también el siguiente si está encadenado con él.",
+    schema: z.object({
+      shot_id: z.string(),
+      shot_type: z.string().optional(),
+      duration_seconds: z.number().optional(),
+      description: z.string().optional(),
+      characters: z.array(z.string()).optional(),
+      wardrobe: WARDROBE_SCHEMA.describe(
+        "Vestuario de cada personaje del plano (sustituye al anterior; [] = todos con el por defecto). " +
+          "Si cambias la descripción y cambia lo que lleva alguien, actualízalo también.",
+      ),
+      props: z.array(z.string()).optional(),
+      camera_motion: z.string().optional(),
+      requires_lip_sync: z.boolean().optional(),
+      transition: z.enum(["continue", "cut"]).optional(),
+      context: z.string().optional(),
+      location: z.string().optional(),
+      music_override: z.string().optional(),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const { shot_id, characters, props, location, wardrobe, ...rest } = i;
+      const patch: Record<string, unknown> = { ...rest };
+      const warnings: string[] = [];
+      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "context", "location"].some(
+        (k) => (i as Record<string, unknown>)[k] !== undefined,
+      );
+
+      if (characters !== undefined) {
+        const chars = await ctx.repo.listCharacters(sid);
+        patch.character_ids = characters.map((n) => chars.find((c) => c.name === n)?.id).filter((x): x is string => !!x) || null;
+      }
+      if (wardrobe !== undefined || i.description !== undefined || characters !== undefined) {
+        const chars = await ctx.repo.listCharacters(sid);
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        const charIds = [...((patch.character_ids as string[] | null | undefined) ?? current?.character_ids ?? [])];
+        const description = i.description ?? current?.description ?? undefined;
+        if (wardrobe !== undefined) {
+          patch.wardrobe_looks = resolveWardrobe("Plano", wardrobe, chars, charIds, description, warnings);
+          patch.character_ids = charIds.length ? charIds : null;
+        } else {
+          // Sin vestuario nuevo: solo comprueba que la descripción no pida uno que no está indicado.
+          const kept = (current?.wardrobe_looks ?? []).filter((w) => charIds.includes(w.character_id));
+          const asInput = kept.map((w) => ({ character: chars.find((c) => c.id === w.character_id)?.name ?? "", looks: w.looks }));
+          patch.wardrobe_looks = resolveWardrobe("Plano", asInput, chars, charIds, description, warnings);
+        }
+      }
+      if (props !== undefined) {
+        const propsList = await ctx.repo.listProps(sid);
+        patch.prop_ids = props.map((n) => propsList.find((p) => p.name === n)?.id).filter((x): x is string => !!x) || null;
+      }
+      if (location !== undefined) {
+        const locs = await ctx.repo.listLocations(sid);
+        patch.location_id = locs.find((l) => l.name === location)?.id ?? null;
+      }
+      if (affectsImage) patch.clip_stale = true;
+
+      const shot = await ctx.repo.updateShot(shot_id, patch);
+
+      // Si el siguiente plano del nodo está encadenado (continue) con este, también queda desfasado:
+      // su fotograma inicial depende del fotograma final de este.
+      if (affectsImage) {
+        const siblings = (await ctx.repo.listShots(sid))
+          .filter((s) => s.node_id === shot.node_id)
+          .sort((a, b) => a.order_index - b.order_index);
+        const idx = siblings.findIndex((s) => s.id === shot.id);
+        const next = idx >= 0 ? siblings[idx + 1] : undefined;
+        if (next && (next.transition ?? "continue") === "continue" && next.clip_video_url) {
+          await ctx.repo.updateShot(next.id, { clip_stale: true });
+        }
+      }
+
+      ctx.emit({ type: "patch", seriesId: sid });
+      const warnBlock = warnings.length ? `\n\n⚠️ Avisos:\n- ${warnings.join("\n- ")}` : "";
+      return `Plano actualizado (orden ${shot.order_index}).${warnBlock}`;
+    },
+  }),
+
+  def({
+    name: "approve_storyboard",
+    description:
+      "Marca el storyboard de la serie activa (guion, episodios, planificación de planos) como " +
+      "VALIDADO por el usuario. SOLO se puede llamar justo después de que el usuario haya confirmado, " +
+      "con sus propias palabras y en un mensaje suyo, que el storyboard completo le vale tal cual está. " +
+      "Nunca la llames por iniciativa propia ni des por válida una aprobación implícita o ambigua. " +
+      "Desbloquea generate_shot/generate_episode. Cualquier cambio posterior en guion, episodios o " +
+      "planificación vuelve a pedir esta aprobación.",
+    schema: z.object({
+      user_confirmation: z.string().describe("Las palabras exactas (o un resumen fiel) con las que el usuario confirmó el storyboard"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const s = await ctx.repo.updateSeries(sid, { storyboard_approved_at: new Date().toISOString() });
+      ctx.emit({ type: "patch", seriesId: sid });
+      const g = await ctx.repo.getGraph(sid);
+      const missing = g ? shotsMissingLookSheets(g) : [];
+      const missingNote = missing.length
+        ? `\n\n⚠️ Antes de producir: ${missing.length} plano(s) piden un vestuario sin hoja ` +
+          `(${[...new Set(missing.map((m) => `${m.character} · ${m.look}`))].join(", ")}). Sin ella, el fotograma usa la hoja ` +
+          `por defecto y la ropa solo va descrita en el texto. Propón generar esas hojas (generate_character_sheet con wardrobe_variant_name).`
+        : "";
+      return `✅ Storyboard de "${s.title}" validado (confirmación del usuario: "${i.user_confirmation}"). Ya puedes generar con generate_shot/generate_episode tras enseñarle el coste con estimate_production_cost.${missingNote}`;
+    },
+  }),
+
+  def({
+    name: "generate_shot",
+    description:
+      "💰 Genera fotograma + clip de UN plano (indica shot_order). Por defecto, si el plano YA tiene " +
+      "clip, no hace nada (usa regenerate:true para rehacerlo explícitamente). Si su transición es " +
+      "\"continue\" y el plano anterior todavía no está generado, no inventa nada: te pide elegir entre " +
+      "generar también los anteriores pendientes de la cadena o generar este con fotograma nuevo. Usa " +
+      "SIEMPRE el proveedor/modelo/resolución ya resueltos del PLANO (si el plano no fija alguno, cae a " +
+      "los ajustes de producción de la serie): nunca pases un proveedor distinto aquí. NO la llames por " +
+      "iniciativa propia ni \"para probar\": solo cuando el usuario haya pedido explícitamente producir y, " +
+      "antes de llamarla, hayas enseñado el coste con estimate_production_cost y el usuario lo haya " +
+      "aceptado. Requiere el storyboard aprobado (approve_storyboard). Para generar el episodio entero " +
+      "en orden, usa mejor generate_episode.",
+    schema: GENERATE_SHOT_SCHEMA,
+    async run(i, ctx) {
+      const outcome = await runGenerateStructured(ctx, i);
+      return outcomeToText(outcome, "generate_shot");
+    },
+    async runStructured(i, ctx) {
+      return runGenerateStructured(ctx, i);
+    },
+  }),
+
+  def({
+    name: "generate_episode",
+    description:
+      "💰 Genera los planos PENDIENTES (sin clip, o desfasados con `clip_stale`) de un episodio, " +
+      "respetando el orden de las cadenas de \"continue\" (cada eslabón espera al anterior) y monta el " +
+      "vídeo final del episodio cuando todos los planos tengan clip. No regenera planos ya hechos: para " +
+      "eso usa generate_shot con regenerate:true sobre ese plano. Usa SIEMPRE el proveedor/modelo/" +
+      "resolución ya resueltos de CADA plano (si un plano no fija alguno, cae a los ajustes de " +
+      "producción de la serie): nunca pases un proveedor distinto aquí. NO la llames por iniciativa " +
+      "propia: solo cuando el usuario haya pedido explícitamente producir (la serie entera, varios " +
+      "episodios o una escena) y, antes, le hayas enseñado el coste con estimate_production_cost y lo " +
+      "haya aceptado. Requiere el storyboard aprobado (approve_storyboard). Pasa antes la checklist " +
+      "`checklists/antes-de-generar-episodio.md`.",
+    schema: GENERATE_EPISODE_SCHEMA,
+    async run(i, ctx) {
+      const outcome = await runGenerateStructured(ctx, i);
+      return outcomeToText(outcome, "generate_episode");
+    },
+    async runStructured(i, ctx) {
+      return runGenerateStructured(ctx, i);
+    },
+  }),
+
+  def({
+    name: "generate_episodes",
+    description:
+      "💰 Genera varios episodios (o la serie entera) en UN solo encargo: un lote POR episodio, pero " +
+      "los episodios se procesan en orden (el siguiente no empieza hasta que el anterior esté montado) " +
+      "y el motor sigue topando a 2 clips a la vez EN TOTAL entre todos los lotes del encargo. Solo " +
+      "planos pendientes (sin clip, o `clip_stale`); no regenera lo ya hecho. Requiere el storyboard " +
+      "aprobado y el coste confirmado, igual que generate_episode (primero sin confirmar para ver el " +
+      "coste TOTAL de todos los episodios; confirmado, encola todo de una vez).",
+    schema: z.object({
+      node_codes: z.array(z.string()).optional().describe("códigos de los episodios a generar (p. ej. ['E1','E2']); omite si usas all:true"),
+      all: z.boolean().optional().describe("true para generar TODOS los episodios de la serie con planos pendientes"),
+      ...GENERATE_BASE_SCHEMA,
+    }),
+    async run(i, ctx) {
+      const outcome = await runGenerateEpisodesBatch(ctx, i);
+      return outcomeToText(outcome, "generate_episodes");
+    },
+    async runStructured(i, ctx) {
+      return runGenerateEpisodesBatch(ctx, i);
+    },
+  }),
+];
+
+interface GenerateEpisodesInput {
+  node_codes?: string[];
+  all?: boolean;
+  user_confirmed_cost?: boolean;
+  estimated_cost_usd?: number;
+  dry_run?: boolean;
+  approve_and_generate?: boolean;
+}
+
+/** Códigos de episodio en orden natural ("E2" antes que "E10"), no alfabético puro. */
+function naturalEpisodeSort(codes: string[]): string[] {
+  const parts = (c: string) => {
+    const m = c.match(/^(\D*)(\d+)?/);
+    return { prefix: m?.[1] ?? c, num: m?.[2] ? parseInt(m[2], 10) : Number.POSITIVE_INFINITY };
+  };
+  return [...codes].sort((a, b) => {
+    const pa = parts(a);
+    const pb = parts(b);
+    return pa.prefix === pb.prefix ? pa.num - pb.num : pa.prefix.localeCompare(pb.prefix);
+  });
+}
+
+async function runGenerateEpisodesBatch(ctx: ToolContext, input: GenerateEpisodesInput): Promise<ToolOutcome> {
+  const sid = needSeries(ctx);
+  let codes: string[];
+  if (input.all) {
+    codes = naturalEpisodeSort((await ctx.repo.listNodes(sid)).map((n) => n.code));
+  } else if (input.node_codes?.length) {
+    codes = naturalEpisodeSort(input.node_codes);
+  } else {
+    return { status: "error", message: "Indica node_codes o all:true." };
+  }
+  if (codes.length === 0) return { status: "ok", message: "No hay episodios que generar." };
+
+  const hasConfirmedCost = input.user_confirmed_cost === true && typeof input.estimated_cost_usd === "number";
+
+  if (!hasConfirmedCost) {
+    // Fase de sondeo: dry_run por episodio (no toca nada), solo para sumar el coste TOTAL del encargo.
+    let total = 0;
+    const warnings: string[] = [];
+    for (const node_code of codes) {
+      const probe = await runGenerateStructured(ctx, { node_code, dry_run: true, approve_and_generate: input.approve_and_generate });
+      if (probe.status === "error" || probe.status === "blocked") return probe;
+      total += probe.cost_usd ?? 0;
+      if (probe.warnings?.length) warnings.push(...probe.warnings);
+    }
+    return {
+      status: "needs_confirmation",
+      code: "ready",
+      message: `Listo para generar ${codes.length} episodio(s) (${codes.join(", ")}), de 2 en 2 clips.`,
+      cost_usd: total,
+      warnings,
+      options: [{ id: "confirm", label: "Generar todos", input_patch: { user_confirmed_cost: true, estimated_cost_usd: total, dry_run: false } }],
+    };
+  }
+
+  // Confirmado: encola episodio a episodio, EN ORDEN, encadenando cada uno al anterior (merge o,
+  // si no lo hubo, sus vídeos) para que "en orden" sea garantía y no casualidad del reparto de huecos.
+  let totalCost = 0;
+  const allJobIds: string[] = [];
+  const batchIds: string[] = [];
+  const warnings: string[] = [];
+  let priorDeps: string[] | undefined;
+
+  for (const node_code of codes) {
+    const outcome = await runGenerateStructured(
+      ctx,
+      { node_code, user_confirmed_cost: true, estimated_cost_usd: input.estimated_cost_usd, approve_and_generate: input.approve_and_generate },
+      priorDeps,
+    );
+    if (outcome.status === "error" || outcome.status === "blocked") return outcome;
+    totalCost += outcome.cost_usd ?? 0;
+    if (outcome.warnings?.length) warnings.push(...outcome.warnings);
+    const data = outcome.data as { job_ids?: string[]; batch_id?: string | null; merge_job_id?: string | null; video_job_ids?: string[] } | undefined;
+    if (data?.job_ids?.length) allJobIds.push(...data.job_ids);
+    if (data?.batch_id) batchIds.push(data.batch_id);
+    priorDeps = data?.merge_job_id ? [data.merge_job_id] : data?.video_job_ids?.length ? data.video_job_ids : priorDeps;
+  }
+
+  return {
+    status: "ok",
+    message: `Encolados ${codes.length} episodio(s) (${codes.join(", ")}) en ${batchIds.length} lote(s), ${allJobIds.length} job(s) en total. Coste estimado: ~$${totalCost.toFixed(3)}. Máx. 2 clips a la vez entre todos.`,
+    cost_usd: totalCost,
+    warnings,
+    data: { job_ids: allJobIds, batch_ids: batchIds },
+  };
+}
+
+/** Coste + avisos de generar un conjunto de planos, con el proveedor/modelo EFECTIVO de cada uno. Si
+ * `breakChainShotId` coincide con un plano, se calcula como si fuera "cut" (compone fotograma nuevo). */
+function estimateTargetCost(
+  targetShots: Shot[],
+  graph: SeriesGraph,
+  caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null,
+  breakChainShotId: string | null,
+): { total: number; warnings: string[] } {
+  let total = 0;
+  const unknown = new Map<string, number>();
+  for (const shot of targetShots) {
+    const forCost = breakChainShotId === shot.id ? ({ ...shot, transition: "cut" as const }) : shot;
+    const est = estimateShotCost(forCost, graph, caps);
+    if (est.unknown_price) {
+      const key = `${est.effective.provider}/${est.effective.model || "(modelo por defecto)"}`;
+      unknown.set(key, (unknown.get(key) ?? 0) + 1);
+    } else {
+      total += est.cost_usd ?? 0;
+    }
+  }
+  const warnings: string[] = [];
+  if (unknown.size) {
+    warnings.push(
+      `Sin precio conocido en el catálogo (no sumado al total): ${[...unknown.entries()].map(([m, n]) => `${m} (${n} plano(s))`).join("; ")}.`,
+    );
+  }
+  return { total, warnings };
+}
+
+/**
+ * `priorDependsOnJobIds`: uso interno de `generate_episodes` (varios episodios en un solo encargo):
+ * el primer job de ESTE nodo depende también del merge (o, si no hubo, los vídeos) del episodio
+ * anterior del mismo encargo, para que "episodios en orden" sea una garantía y no una casualidad del
+ * reparto de huecos del motor (que por sí solo solo garantiza el tope de 2 clips a la vez).
+ */
+async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, priorDependsOnJobIds?: string[]): Promise<ToolOutcome> {
+  const sid = needSeries(ctx);
+  let series = await ctx.repo.getSeries(sid);
+  if (!series) return { status: "error", message: "No hay serie activa." };
+
+  // Solo la UI (actor usuario) puede validar el storyboard de paso, como parte de "Validar storyboard
+  // y generar". El Director sigue teniendo que pasar por `approve_storyboard` explícitamente.
+  if (input.approve_and_generate && ctx.actor === "user" && !series.storyboard_approved_at) {
+    series = await ctx.repo.updateSeries(sid, { storyboard_approved_at: new Date().toISOString() });
+    ctx.emit({ type: "patch", seriesId: sid });
+  }
+
+  const node = await ctx.repo.getNodeByCode(sid, input.node_code);
+  if (!node) return { status: "error", message: `No existe el nodo ${input.node_code}.` };
+
+  const isSingleShot = input.shot_order !== undefined;
+  const allShots = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+  let targetShots = isSingleShot ? allShots.filter((s) => s.order_index === input.shot_order) : allShots;
+  if (targetShots.length === 0) {
+    return { status: "error", message: `No hay plano${isSingleShot ? ` con orden ${input.shot_order}` : "s"} en ${input.node_code}.` };
+  }
+
+  // Regla 2: generar un episodio (o un plano sin `regenerate`) solo encola lo PENDIENTE (sin clip, o
+  // `clip_stale`). Regenerar algo ya hecho es siempre explícito.
+  const forceSingle = isSingleShot && input.regenerate === true;
+  if (!forceSingle) {
+    targetShots = targetShots.filter((s) => !s.clip_video_url || s.clip_stale);
+  }
+  if (targetShots.length === 0) {
+    return {
+      status: "ok",
+      message: isSingleShot
+        ? `El plano #${(input.shot_order ?? 0) + 1} de ${input.node_code} ya tiene clip. Usa regenerate:true para rehacerlo.`
+        : `Todos los planos de ${input.node_code} ya tienen clip. Usa generate_shot con regenerate:true sobre el que quieras rehacer.`,
+    };
+  }
+
+  const graph = await ctx.repo.getGraph(sid);
+  if (!graph) return { status: "error", message: `No se pudo cargar la serie ${sid} para generar los planos.` };
+  const caps = await listAllProviderCapabilities().catch(() => null);
+
+  // Regla 3: un plano "continue" suelto cuyo anterior todavía no está generado no se puede empezar
+  // (necesita su último fotograma): pide elegir entre encadenar los anteriores pendientes o romper la
+  // cadena solo en esta generación.
+  let breakChainShotId: string | null = null;
+  if (isSingleShot) {
+    const shot = targetShots[0];
+    const idx = allShots.findIndex((s) => s.id === shot.id);
+    const prev = idx > 0 ? allShots[idx - 1] : null;
+    const isContinue = (shot.transition ?? "continue") === "continue";
+    const prevPending = !!prev && !prev.clip_video_url;
+    if (isContinue && prevPending) {
+      if (input.break_chain) {
+        breakChainShotId = shot.id;
+      } else if (input.generate_chain) {
+        targetShots = allShots.filter((s) => s.order_index <= shot.order_index && (!s.clip_video_url || s.clip_stale));
+      } else {
+        const { total } = estimateTargetCost([shot], graph, caps, null);
+        return {
+          status: "needs_confirmation",
+          code: "chain_incomplete",
+          message:
+            `El plano #${shot.order_index + 1} de ${input.node_code} está encadenado ("continue") al anterior ` +
+            `(#${prev!.order_index + 1}), que todavía no está generado: necesita su último fotograma para empezar.`,
+          cost_usd: total,
+          options: [
+            {
+              id: "generate_chain",
+              label: "Generar también los anteriores pendientes de la cadena",
+              input_patch: { generate_chain: true },
+            },
+            {
+              id: "break_chain",
+              label: "Generar este con fotograma nuevo (rompe la cadena solo en esta generación)",
+              input_patch: { break_chain: true },
+            },
+          ],
+        };
+      }
+    }
+  }
+
+  // Buzzy requiere login; se comprueba por cada proveedor efectivo distinto entre los planos a generar.
+  const providers = new Set(targetShots.map((s) => resolveEffectiveProduction(s, graph.series).provider));
+  if (providers.has("buzzy") && !(await hasBuzzyAuth())) {
+    return {
+      status: "blocked",
+      code: "buzzy_auth",
+      message:
+        `Para generar con Buzzy hay que conectar la cuenta primero (OAuth). Ofrece este enlace: ${BUZZY_AUTH_LINK} ` +
+        `(o cambia el proveedor de producción a Vulcano, que no requiere login).`,
+    };
+  }
+
+  const { total: cost, warnings: costWarnings } = estimateTargetCost(targetShots, graph, caps, breakChainShotId);
+  const missingLooks = shotsMissingLookSheets(graph).filter((m) => targetShots.some((s) => s.node_id === node.id && s.order_index === m.shot_order));
+  const warnings = [...costWarnings];
+  if (missingLooks.length) {
+    warnings.push(
+      `${missingLooks.length} plano(s) piden un vestuario sin hoja (${[...new Set(missingLooks.map((m) => `${m.character} · ${m.look}`))].join(", ")}): se compondrán con la hoja por defecto.`,
+    );
+  }
+
+  const hasConfirmedCost = input.user_confirmed_cost === true && typeof input.estimated_cost_usd === "number";
+  const scopeLabel = isSingleShot ? `el plano #${targetShots[0].order_index + 1} de ${input.node_code}` : `${targetShots.length} plano(s) de ${input.node_code}`;
+
+  if (!series.storyboard_approved_at) {
+    if (ctx.actor === "director") {
+      return {
+        status: "blocked",
+        code: "storyboard_not_approved",
+        message:
+          "No puedo generar todavía: el storyboard de esta serie no está aprobado por el usuario. Repasa con " +
+          "él guion, episodios y planificación de planos y, SOLO cuando confirme explícitamente y con sus " +
+          "palabras que lo valida tal cual está, llama a approve_storyboard. Después podrás generar.",
+      };
+    }
+    if (!hasConfirmedCost) {
+      return {
+        status: "needs_confirmation",
+        code: "storyboard_not_approved",
+        message: `El storyboard de esta serie todavía no está validado. Vas a generar ${scopeLabel}.`,
+        cost_usd: cost,
+        warnings,
+        options: [
+          {
+            id: "approve_and_generate",
+            label: "Validar storyboard y generar",
+            input_patch: { approve_and_generate: true, dry_run: false, user_confirmed_cost: true, estimated_cost_usd: cost },
+          },
+          {
+            id: "only_this",
+            label: "Generar solo esta prueba",
+            description: "Genera sin validar el storyboard completo todavía.",
+            input_patch: { dry_run: false, user_confirmed_cost: true, estimated_cost_usd: cost },
+          },
+        ],
+      };
+    }
+    // "Generar solo esta prueba": el usuario ya confirmó el coste sin validar el storyboard. Se
+    // permite esta vez (sigue sin quedar aprobado para el resto de la serie).
+  } else if (!hasConfirmedCost) {
+    if (ctx.actor === "director") {
+      return {
+        status: "blocked",
+        code: "cost_not_confirmed",
+        message:
+          "No puedo generar sin que el usuario haya visto y aceptado el coste. Llama antes a " +
+          "estimate_production_cost, enséñaselo y, si confirma que quiere producir, vuelve a llamar a esta " +
+          "tool con user_confirmed_cost:true y estimated_cost_usd igual al importe que le mostraste.",
+      };
+    }
+    return {
+      status: "needs_confirmation",
+      code: "cost_confirmation",
+      message: `Se va a generar ${scopeLabel}.`,
+      cost_usd: cost,
+      warnings,
+      options: [
+        {
+          id: "confirm",
+          label: isSingleShot ? "Generar" : "Generar episodio",
+          input_patch: { dry_run: false, user_confirmed_cost: true, estimated_cost_usd: cost },
+        },
+      ],
+    };
+  }
+
+  if (input.dry_run) {
+    return {
+      status: "needs_confirmation",
+      code: "ready",
+      message: `Listo para generar ${scopeLabel}.`,
+      cost_usd: cost,
+      warnings,
+      options: [
+        { id: "confirm", label: isSingleShot ? "Generar" : "Generar episodio", input_patch: { dry_run: false } },
+      ],
+    };
+  }
+
+  // ── Ejecuta: encola los jobs ──────────────────────────────────────────────────────────────────
+  const cap = budgetCap();
+  if (cost > cap) {
+    return {
+      status: "blocked",
+      code: "budget_cap",
+      message: `Coste estimado ($${cost.toFixed(2)}) supera el cap de presupuesto ($${cap}). Ajusta DEDALO_BUDGET_CAP_USD o pide aprobación.`,
+      cost_usd: cost,
+    };
+  }
+
+  // Lote SOLO para generación en masa (episodio/varios planos); un plano suelto (generate_shot) es
+  // una acción directa (decisión 6 de la spec del motor de jobs): sin lote, el motor la procesa ya.
+  const isBatch = !isSingleShot && targetShots.length > 1;
+  const batch = isBatch
+    ? await ctx.repo.createJobBatch({ series_id: sid, label: `Producción · ${input.node_code}`, cost_estimated_usd: cost })
+    : null;
+
+  const jobsCreated: string[] = [];
+  let totalCost = 0;
+  let orderIndex = 0;
+  const videoJobIdByShotId = new Map<string, string>();
+  let isFirstShot = true;
+
+  for (const shot of targetShots) {
+    const shotForJob = breakChainShotId === shot.id ? ({ ...shot, transition: "cut" as const }) : shot;
+    const generationMode = shotForJob.generation_mode ?? "i2v";
+    const needsFrame = generationMode === "i2v" || generationMode === "first_last";
+    const isContinue = (shotForJob.transition ?? "continue") === "continue";
+    // Los clips "continue" encadenados NO llevan job de fotograma propio: su fotograma inicial es el
+    // último fotograma del anterior, que el motor inyecta en el job de vídeo al arrancarlo
+    // (payload.depends_on_shot_id, ver production.ts/buildShotJobData y jobs/submit.ts).
+    const skipFrameJob = isContinue && needsFrame && !shotForJob.frame_image_url;
+    // "regenerate" solo fuerza un fotograma NUEVO en planos no encadenados: uno "continue" siempre
+    // parte del último fotograma del anterior, nunca se compone uno propio.
+    const createFrame = needsFrame && !skipFrameJob && (!shotForJob.frame_image_url || (forceSingle && !isContinue));
+
+    const est = estimateShotCost(shotForJob, graph, caps);
+    totalCost += est.cost_usd ?? 0;
+    const shotLabel = `${input.node_code} · plano ${shot.order_index + 1}`;
+
+    const extraDeps = isFirstShot && priorDependsOnJobIds?.length ? priorDependsOnJobIds : [];
+    isFirstShot = false;
+
+    let frameJobId: string | null = null;
+    if (createFrame) {
+      const d = buildShotJobData("image", { shot: shotForJob, graph, caps });
+      const frameJob = await ctx.repo.createJob({
+        series_id: sid, kind: "image", provider: d.provider, model: d.model, payload: d.payload, shot_id: shot.id,
+        label: `Fotograma · ${shotLabel}`, target: { entity: "shot_frame", id: shot.id },
+        batch_id: batch?.id ?? null, order_index: batch ? orderIndex++ : null,
+        depends_on_job_ids: extraDeps.length ? extraDeps : null,
+      });
+      jobsCreated.push(frameJob.id);
+      frameJobId = frameJob.id;
+    }
+
+    // Dependencias del vídeo: su propio fotograma (si se crea en esta tanda) o, en una cadena
+    // "continue", el vídeo del plano anterior (del que necesita el último fotograma). Si ninguno de
+    // los dos se está generando AHORA (ya estaban hechos), no hace falta esperar a nadie. Si este es
+    // el primer plano de un episodio dentro de `generate_episodes`, además espera al episodio anterior.
+    const dependsOn: string[] = [...(frameJobId ? [] : extraDeps)];
+    if (frameJobId) dependsOn.push(frameJobId);
+    else if (skipFrameJob) {
+      const dependsOnShotId = chainDependsOnShotId(shotForJob, graph, caps);
+      const prevVideoId = dependsOnShotId ? videoJobIdByShotId.get(dependsOnShotId) : undefined;
+      if (prevVideoId) dependsOn.push(prevVideoId);
+    }
+
+    const dv = buildShotJobData("video", { shot: shotForJob, graph, caps });
+    const videoJob = await ctx.repo.createJob({
+      series_id: sid, kind: "video", provider: dv.provider, model: dv.model, payload: dv.payload, shot_id: shot.id,
+      label: `Clip · ${shotLabel}`, target: { entity: "shot_clip", id: shot.id },
+      batch_id: batch?.id ?? null, order_index: batch ? orderIndex++ : null,
+      depends_on_job_ids: dependsOn.length ? dependsOn : null,
+    });
+    jobsCreated.push(videoJob.id);
+    videoJobIdByShotId.set(shot.id, videoJob.id);
+  }
+
+  // El merge se encola una vez por episodio cuando se genera en lote (no para un plano suelto): el
+  // motor lo deja esperando hasta que TODOS los vídeos de los que depende estén `done`.
+  let mergeNote = "";
+  let mergeJobId: string | null = null;
+  if (isBatch && batch) {
+    const mergeJob = await ctx.repo.createJob({
+      series_id: sid, kind: "merge", node_id: node.id, payload: {},
+      label: `Montaje · ${input.node_code}`, target: { entity: "episode_merge", id: node.id },
+      batch_id: batch.id, order_index: orderIndex++,
+      depends_on_job_ids: [...videoJobIdByShotId.values()],
+    });
+    jobsCreated.push(mergeJob.id);
+    mergeJobId = mergeJob.id;
+    mergeNote = " Al terminar todos los clips del episodio, se montará el vídeo final.";
+    await ctx.repo.updateJobBatch(batch.id, { total_jobs: jobsCreated.length });
+  }
+
+  const { getEngine } = await import("@/lib/jobs/engine");
+  getEngine().kick();
+
+  ctx.emit({ type: "patch", seriesId: sid });
+  const batchNote = batch ? ` Lote ${batch.id} (máx. 2 clips a la vez).` : "";
+  return {
+    status: "ok",
+    message: `Encolados ${jobsCreated.length} job(s) para ${targetShots.length} plano(s) de ${input.node_code}. Coste estimado: ~$${totalCost.toFixed(3)}.${batchNote}${mergeNote}`,
+    cost_usd: totalCost,
+    warnings,
+    // `target_shot_ids` (compatibilidad UI) + `job_ids`/`batch_id` para que el Director pueda seguir
+    // el encargo con `wait_for_jobs`/`get_jobs_status` (spec de seguimiento de trabajos).
+    data: {
+      target_shot_ids: targetShots.map((s) => s.id),
+      job_ids: jobsCreated,
+      batch_id: batch?.id ?? null,
+      // Uso interno de `generate_episodes`: a qué job encadenar el siguiente episodio del encargo.
+      merge_job_id: mergeJobId,
+      video_job_ids: [...videoJobIdByShotId.values()],
+    },
+  };
+}
+
+/** De qué plano anterior depende la cadena "continue" de este plano (si la hay), según
+ * `buildShotJobData("video", …)`: para enlazar el job de vídeo nuevo al job de vídeo del anterior. */
+function chainDependsOnShotId(shot: Shot, graph: SeriesGraph, caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null): string | null {
+  const d = buildShotJobData("video", { shot, graph, caps });
+  return (d.payload.depends_on_shot_id as string | null) ?? null;
+}

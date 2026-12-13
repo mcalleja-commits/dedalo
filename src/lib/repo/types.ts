@@ -1,6 +1,6 @@
 import type {
   Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 
 /** Contrato de persistencia. Lo implementan el backend JSON (demo) y MySQL (argo). */
@@ -60,6 +60,8 @@ export interface Repo {
   createLine(input: Partial<DialogueLine> & { series_id: string; node_id: string; text: string }): Promise<DialogueLine>;
   updateLine(id: string, patch: Partial<DialogueLine>): Promise<DialogueLine>;
   deleteLine(id: string): Promise<void>;
+  /** Borra todas las líneas (narración/diálogo) de un plano, p. ej. antes de replanificarlas con `plan_shots`. */
+  deleteLinesOfShot(shotId: string): Promise<void>;
 
   // Character refs (referencias visuales)
   listCharacterRefs(characterId: string): Promise<CharacterRef[]>;
@@ -67,12 +69,24 @@ export interface Repo {
   updateCharacterRef(id: string, patch: Partial<CharacterRef>): Promise<CharacterRef>;
   deleteCharacterRef(id: string): Promise<void>;
 
-  // Jobs (cola de producción)
+  // Jobs (cola de producción; motor en src/lib/jobs/engine.ts)
   listJobs(seriesId: string): Promise<Job[]>;
   getJob(id: string): Promise<Job | null>;
   createJob(input: Partial<Job> & { series_id: string; kind: Job["kind"] }): Promise<Job>;
   updateJob(id: string, patch: Partial<Job>): Promise<Job>;
   deleteJob(id: string): Promise<void>;
+  /** Todos los jobs en estado NO terminal, de cualquier serie (recuperación/bucle del motor). */
+  listActiveJobs(): Promise<Job[]>;
+  /** Todos los jobs de un lote (terminales incluidos; para recalcular sus totales). */
+  listJobsByBatch(batchId: string): Promise<Job[]>;
+
+  // Lotes de producción (JobBatch)
+  listJobBatches(seriesId: string): Promise<JobBatch[]>;
+  getJobBatch(id: string): Promise<JobBatch | null>;
+  createJobBatch(input: Partial<JobBatch> & { series_id: string; label: string }): Promise<JobBatch>;
+  updateJobBatch(id: string, patch: Partial<JobBatch>): Promise<JobBatch>;
+  /** Lotes con status "active", de cualquier serie (bucle del motor). */
+  listActiveJobBatches(): Promise<JobBatch[]>;
 
   // Graph
   getGraph(seriesId: string): Promise<SeriesGraph | null>;
@@ -82,6 +96,8 @@ export interface Repo {
   getSession(id: string): Promise<ChatSession | null>;
   listSessions(seriesId: string): Promise<ChatSession[]>;
   addSessionCost(id: string, deltaUsd: number): Promise<void>;
+  /** Vincula una sesión a la serie que se creó durante la conversación (solo si aún no tenía serie). */
+  linkSessionToSeries(id: string, seriesId: string): Promise<void>;
   appendMessage(sessionId: string, role: ChatMessage["role"], content: unknown): Promise<ChatMessage>;
   listMessages(sessionId: string): Promise<ChatMessage[]>;
 

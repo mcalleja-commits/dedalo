@@ -1,11 +1,15 @@
 "use client";
 import { useState, useMemo, useEffect } from "react";
 import { useStudio } from "@/lib/store";
+import { isActiveJobStatus } from "@/lib/types";
 import { EditableArea } from "./fields";
 import { Trash2, Sparkles, RotateCcw, Plus, ChevronDown, ChevronRight, Loader2, AlertTriangle } from "lucide-react";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 import { jobDurationSecs } from "@/lib/jobTime";
-import { collectShotReferences, buildShotJobData, MODE_LABELS, type SceneRef } from "@/lib/production";
+import {
+  collectShotReferences, estimateShotCost, MODE_LABELS, type SceneRef,
+  DEFAULT_LOOK, isDefaultLook, shotLooksFor, characterLookSheet,
+} from "@/lib/production";
 import type { Shot, GenerationMode } from "@/lib/types";
 import type { ModelCapabilities, ProviderCapabilities } from "@/lib/providers/types";
 
@@ -27,7 +31,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
 
   // Job de imagen/vídeo en cola o en curso para este plano (si lo hay): su created_at cronometra la espera.
   const activeJob = jobs.find(
-    (j) => (j.status === "pending" || j.status === "running") && j.shot_id === shot.id,
+    (j) => isActiveJobStatus(j.status) && j.shot_id === shot.id,
   );
   const busy = !!activeJob;
   const since = activeJob ? new Date(activeJob.created_at).getTime() : undefined;
@@ -51,15 +55,17 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     .replace(/Vulcano no pudo:\s*/, "")
     .slice(0, 160);
 
-  // Estado local para los selects (inicializado desde el shot)
-  const [provider, setProvider] = useState(shot.provider ?? "grok");
-  const [model, setModel] = useState(shot.model ?? "");
-  const [resolution, setResolution] = useState(shot.resolution ?? "720p");
+  // Estado local para los selects. El plano es el ÚNICO dueño de su producción: si no fija algo
+  // (planos antiguos), cae a los ajustes de producción de la serie, NUNCA a un valor a fuego.
+  const seriesPs = graph.series.production_settings ?? null;
+  const [provider, setProvider] = useState(shot.provider ?? seriesPs?.provider ?? "grok");
+  const [model, setModel] = useState(shot.model ?? seriesPs?.model ?? "");
+  const [resolution, setResolution] = useState(shot.resolution ?? seriesPs?.resolution ?? "720p");
   const [generationMode, setGenerationMode] = useState<GenerationMode>(shot.generation_mode ?? "i2v");
   const [durationSeconds, setDurationSeconds] = useState(shot.duration_seconds || 5);
   const [playbackSpeed, setPlaybackSpeed] = useState(shot.playback_speed || 1);
   const [transition, setTransition] = useState<"continue" | "cut">(shot.transition ?? "continue");
-  const [aspectRatio, setAspectRatio] = useState(shot.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16");
+  const [aspectRatio, setAspectRatio] = useState(shot.aspect_ratio ?? seriesPs?.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16");
   const [allCapabilities, setAllCapabilities] = useState<AllCapabilities | null>(null);
   const [open, setOpen] = useState(false); // plano colapsado por defecto (hay muchos)
   const [uploads, setUploads] = useState<SceneRef[]>([]); // referencias de identidad añadidas a mano
@@ -107,16 +113,37 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     [graph, node, shot, uploads],
   );
 
-  // Coste estimado: routers con precio de catálogo lo usan; el resto, coste/segundo (0.08 por defecto).
+  // Personajes del plano con vestuarios alternativos: el planificador elige cuál lleva cada uno (y si se
+  // transforma, el de antes y el de después); aquí se puede corregir.
+  const wardrobeChars = useMemo(
+    () => graph.characters.filter((c) => (shot.character_ids ?? []).includes(c.id) && (c.wardrobe_variants?.length ?? 0) > 0),
+    [graph.characters, shot.character_ids],
+  );
+  const setLooks = async (characterId: string, looks: string[]) => {
+    const others = (shot.wardrobe_looks ?? []).filter((w) => w.character_id !== characterId);
+    const next = looks.some((l) => !isDefaultLook(l)) ? [...others, { character_id: characterId, looks }] : others;
+    await mutate("shot", "update", {
+      id: shot.id,
+      data: { wardrobe_looks: next.length ? next : null, ...(shot.clip_video_url ? { clip_stale: true } : {}) },
+    });
+  };
+
+  // Coste estimado: el mismo estimador que usa el servidor (`estimateShotCost`), con los ajustes
+  // locales del editor como si ya estuvieran guardados en el plano (para que el número no salte al
+  // guardar). Es solo una vista previa: la confirmación real (con el coste exacto) la hace el diálogo
+  // de `runTool` al generar.
   const estimatedCost = useMemo(() => {
-    if (!selectedModelCaps) return 0;
-    const needsFrame = generationMode === "i2v" || generationMode === "first_last";
-    const frameCost = shot.frame_image_url || !needsFrame ? 0 : 0.034; // nano-banana i2i; 0 si ya lo tiene o no hace falta
-    const catalogCost = selectedModelCaps.catalog_cost ?? null;
-    const videoCost =
-      catalogCost != null ? catalogCost : (selectedModelCaps.cost_per_second ?? 0.08) * durationSeconds;
-    return frameCost + videoCost;
-  }, [selectedModelCaps, durationSeconds, generationMode, shot.frame_image_url]);
+    const previewShot: Shot = {
+      ...shot,
+      provider: provider === "auto" ? null : provider,
+      model: model || null,
+      resolution,
+      generation_mode: generationMode,
+      duration_seconds: durationSeconds,
+      aspect_ratio: aspectRatio,
+    };
+    return estimateShotCost(previewShot, graph, allCapabilities).cost_usd ?? 0;
+  }, [shot, graph, allCapabilities, provider, model, resolution, generationMode, durationSeconds, aspectRatio]);
 
   // Guarda cambios en el shot
   const saveChanges = async () => {
@@ -135,43 +162,21 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     });
   };
 
-  // Construye el payload de un job de generación para este plano usando el helper compartido
-  // (mismo mapeo que la generación en lote del episodio), con el estado local del editor como ajustes.
-  const buildJobData = (kind: "image" | "video") =>
-    buildShotJobData(kind, {
-      shot,
-      graph,
-      caps: allCapabilities,
-      uploads,
-      settings: {
-        provider,
-        model,
-        resolution,
-        generation_mode: generationMode,
-        duration_seconds: durationSeconds,
-        aspect_ratio: aspectRatio,
-      },
-    });
-
-  // Encola la generación del plano: fotograma (si el modo lo requiere) + clip de vídeo.
-  // El coste visible actúa como aprobación explícita antes de gastar.
-  const enqueue = async (regenerateFrame: boolean) => {
+  // Genera este plano con la MISMA tool que usa el Director (generate_shot): guarda primero los
+  // ajustes locales del editor (para que el servidor los lea del plano) y deja que `runTool` muestre
+  // el diálogo de confirmación (coste, avisos, u opciones si hace falta elegir, p. ej. una cadena
+  // "continue" con el plano anterior sin generar).
+  const runGenerate = useStudio((s) => s.runTool);
+  const handleGenerate = async () => {
     await saveChanges();
-    const ok = await askConfirm({
-      title: "Generar plano",
-      message: `Se encolará la generación de este plano. Coste estimado: $${estimatedCost.toFixed(3)}.`,
-      confirmLabel: "Generar",
-    });
-    if (!ok) return;
-    const needsFrame = generationMode === "i2v" || generationMode === "first_last";
-    if (needsFrame && (regenerateFrame || !shot.frame_image_url)) {
-      await mutate("job", "create", { data: buildJobData("image") });
-    }
-    await mutate("job", "create", { data: buildJobData("video") });
+    if (!node) return;
+    await runGenerate("generate_shot", { node_code: node.code, shot_order: shot.order_index });
   };
-
-  const handleGenerate = () => enqueue(false);
-  const handleRegenerate = () => enqueue(true);
+  const handleRegenerate = async () => {
+    await saveChanges();
+    if (!node) return;
+    await runGenerate("generate_shot", { node_code: node.code, shot_order: shot.order_index, regenerate: true });
+  };
 
   const handleDelete = async () => {
     const ok = await askConfirm({ title: "Borrar plano", message: "¿Borrar este plano?", confirmLabel: "Borrar" });
@@ -271,6 +276,42 @@ export function ShotEditor({ shot }: ShotEditorProps) {
                 </div>
                 <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={`${r.label} · ${r.kind}`}>{r.label}</div>
               </div>
+              );
+            })}
+          </div>
+        )}
+        {wardrobeChars.length > 0 && (
+          <div className="space-y-1 border-t border-border/40 pt-1.5">
+            <div className="text-[10px] text-muted-foreground">Vestuario</div>
+            {wardrobeChars.map((c) => {
+              const looks = shotLooksFor(shot, c.id);
+              const start = isDefaultLook(looks[0]) ? DEFAULT_LOOK : looks[0];
+              const end = looks[1] ? (isDefaultLook(looks[1]) ? DEFAULT_LOOK : looks[1]) : "";
+              const options = [DEFAULT_LOOK, ...(c.wardrobe_variants ?? []).map((v) => v.name)];
+              const label = (o: string) => (o === DEFAULT_LOOK ? "Por defecto" : o) + (characterLookSheet(c, o) ? "" : " (sin hoja)");
+              const selectCls = "rounded border border-border bg-background px-1 py-0.5 text-[10px]";
+              return (
+                <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
+                  <span className="w-20 truncate text-foreground/80" title={c.name}>{c.name}</span>
+                  <select
+                    value={start}
+                    onChange={(e) => setLooks(c.id, end && end !== e.target.value ? [e.target.value, end] : [e.target.value])}
+                    className={selectCls}
+                    title="Vestuario que lleva en el plano"
+                  >
+                    {options.map((o) => <option key={o} value={o}>{label(o)}</option>)}
+                  </select>
+                  <span className="text-muted-foreground">→</span>
+                  <select
+                    value={end}
+                    onChange={(e) => setLooks(c.id, e.target.value ? [start, e.target.value] : [start])}
+                    className={selectCls}
+                    title="Si se transforma durante el plano: vestuario con el que termina (se adjuntan las dos hojas)"
+                  >
+                    <option value="">sin cambio</option>
+                    {options.filter((o) => o !== start).map((o) => <option key={o} value={o}>{label(o)}</option>)}
+                  </select>
+                </div>
               );
             })}
           </div>
@@ -610,6 +651,31 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           <div className="absolute bottom-1 right-1 rounded bg-background/80 px-1.5 py-0.5 text-[9px] text-muted-foreground">⚡ {genSecs}s</div>
         )}
       </div>
+
+      {/* Fotograma inicial/final + indicador de encadenado con el plano anterior */}
+      {(shot.frame_image_url || shot.last_frame_url || transition === "continue") && (
+        <div className="mt-2 flex items-center gap-2 text-[9px] text-muted-foreground">
+          {shot.frame_image_url && (
+            <div className="flex items-center gap-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={shot.frame_image_url} alt="fotograma inicial" className="h-10 w-7 rounded border border-border object-cover" />
+              <span>inicial</span>
+            </div>
+          )}
+          {transition === "continue" && (
+            <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-sky-300" title="Empieza en el último fotograma del plano anterior">
+              ⛓ encadenado
+            </span>
+          )}
+          {shot.last_frame_url && (
+            <div className="ml-auto flex items-center gap-1">
+              <span>final</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={shot.last_frame_url} alt="fotograma final" className="h-10 w-7 rounded border border-border object-cover" />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Aviso de FALLO de generación — para que no pase en silencio (p. ej. salió el fotograma pero el vídeo falló). */}
       {failedJob && (

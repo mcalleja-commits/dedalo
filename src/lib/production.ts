@@ -1,13 +1,18 @@
 /**
- * Compilación del "guion técnico" de una escena para la generación de vídeo.
+ * Compilación del "guion técnico" de un PLANO (clip) para la generación de imagen/vídeo.
  *
- * La fuente de verdad sigue siendo la estructura (serie, nodo, planos, personajes,
- * localizaciones). De ahí ensamblamos el prompt que se manda al provider — leyenda de
- * referencias ("Image N = …") + beats con timecodes + reglas de idioma — igual que el
- * guion técnico de Buzzy, pero generado automáticamente.
+ * La fuente de verdad sigue siendo la estructura (serie, nodo, plano, personajes, localizaciones,
+ * objetos). De ahí ensamblamos el prompt que se manda al proveedor: descripción del plano + leyenda
+ * de referencias ("Image N = …") + continuidad + estilo visual + banda sonora. La unidad de
+ * producción es el plano (`buildShotJobData`), no la escena entera: un modelo con tope de 5-10s no
+ * puede generar la escena de una vez.
  */
-import type { SeriesGraph, StoryNode, Shot, GenerationMode, DialogueLine } from "@/lib/types";
+import type {
+  SeriesGraph, StoryNode, Shot, GenerationMode, Character, SeriesLocation,
+  Series, ModelLimits, VisualStyleSpec,
+} from "@/lib/types";
 import type { ProviderCapabilities, ModelCapabilities } from "@/lib/providers/types";
+import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
 
 export interface SceneRef {
   label: string;
@@ -16,75 +21,90 @@ export interface SceneRef {
   note?: string;
 }
 
-const CHAR_NOTE = "Use the face, hair and clothes. Do not use the white background or the multi-view sheet.";
 const LOC_NOTE = "Use the place and its light. Do not use the nine-grid or the angle labels.";
 const OBJ_NOTE = "Use the object. Do not use the white background or the four-view sheet.";
 
-/** Imágenes de referencia que aparecen en la escena: personajes, localización, objetos y subidas. */
-export function collectSceneReferences(graph: SeriesGraph, node: StoryNode, uploads: SceneRef[] = []): SceneRef[] {
-  const refs: SceneRef[] = [];
-  const seen = new Set<string>();
-  const add = (r: SceneRef) => { if (r.url && !seen.has(r.url)) { seen.add(r.url); refs.push(r); } };
-
-  // Personajes que aparecen en la escena (por diálogos o por planos). Fallback: todos los que tienen imagen.
-  const shotsOfNode = graph.shots.filter((s) => s.node_id === node.id);
-  const charIds = new Set<string>([
-    ...graph.lines.filter((l) => l.node_id === node.id && l.character_id).map((l) => l.character_id as string),
-    ...shotsOfNode.flatMap((s) => s.character_ids ?? []),
-  ]);
-  let chars = graph.characters.filter((c) => charIds.has(c.id) && c.base_image_url);
-  if (chars.length === 0) chars = graph.characters.filter((c) => c.base_image_url);
-  for (const c of chars) add({ label: c.name, url: c.base_image_url as string, kind: "character", note: CHAR_NOTE });
-
-  // Localización de la escena (imagen base + ángulos/assets adicionales de la misma localización).
-  const loc = node.location_id ? graph.locations.find((l) => l.id === node.location_id) : null;
-  if (loc?.image_url) add({ label: loc.name, url: loc.image_url, kind: "location", note: LOC_NOTE });
-  for (const u of loc?.ref_image_urls ?? []) add({ label: `${loc!.name} (ángulo)`, url: u, kind: "location", note: LOC_NOTE });
-
-  // Objetos / referencias sueltas que ya traen los planos.
-  for (const s of shotsOfNode) for (const u of s.reference_image_urls ?? []) add({ label: "objeto/referencia", url: u, kind: "object", note: OBJ_NOTE });
-
-  // Subidas manuales de esta sesión.
-  for (const u of uploads) add(u);
-
-  return refs;
+/** Imagen de referencia de un personaje: prefiere la hoja (`sheet_url`) sobre la imagen base/maestra. */
+function characterRefImage(c: Character): string | null {
+  return c.sheet_url || c.base_image_url || null;
 }
 
-/** Duración total de la escena (suma de planos; 10s si no hay planos). */
-export function sceneDurationSecs(shots: Shot[]): number {
-  const total = shots.reduce((acc, s) => acc + (s.duration_seconds || 0), 0);
-  return total > 0 ? total : 10;
+// ─────────────────────────────── Vestuarios ───────────────────────────────
+
+/** Nombre reservado del vestuario por defecto en `Shot.wardrobe_looks`. */
+export const DEFAULT_LOOK = "default";
+
+const normLook = (s: string) => s.trim().toLowerCase();
+
+/** ¿Es el vestuario por defecto? ("default", vacío o "por defecto"). */
+export function isDefaultLook(look: string | null | undefined): boolean {
+  const n = normLook(look ?? "");
+  return n === "" || n === DEFAULT_LOOK || n === "por defecto";
+}
+
+/** Variante de vestuario de un personaje por nombre (sin distinguir mayúsculas). */
+export function findWardrobeVariant(c: Character, look: string) {
+  const n = normLook(look);
+  return (c.wardrobe_variants ?? []).find((v) => normLook(v.name) === n) ?? null;
+}
+
+/** Vestuarios de un personaje en un plano, en orden (antes → después). Sin indicación: el por defecto. */
+export function shotLooksFor(shot: Shot, characterId: string): string[] {
+  const entry = (shot.wardrobe_looks ?? []).find((w) => w.character_id === characterId);
+  const looks = (entry?.looks ?? []).filter((l) => typeof l === "string" && l.trim());
+  return looks.length ? looks : [DEFAULT_LOOK];
+}
+
+/** Hoja de referencia de un vestuario concreto, o null si ese vestuario aún no tiene hoja. */
+export function characterLookSheet(c: Character, look: string): string | null {
+  if (isDefaultLook(look)) return characterRefImage(c);
+  return findWardrobeVariant(c, look)?.sheet_url || null;
 }
 
 /**
- * Modo sugerido (solo valor por defecto; el usuario SIEMPRE puede cambiarlo en el selector).
- * Tener N referencias no implica un modo: 2 imágenes pueden ser Omni o Start&end según decida el usuario.
- * - ≥2 → Omni Reference (r2v); 1 → imagen inicial (i2v); 0 → solo texto (t2v).
+ * Planos que piden un vestuario alternativo que aún no tiene hoja (se compondrían con la hoja por
+ * defecto y la ropa solo descrita en texto). Para la checklist y la validación del storyboard.
  */
-export function suggestedMode(refCount: number): GenerationMode {
-  if (refCount >= 2) return "r2v";
-  if (refCount === 1) return "i2v";
-  return "t2v";
-}
-
-/** Línea del prompt que explica al provider qué hace el modo elegido con las referencias. */
-export function modeClause(mode: GenerationMode, refCount: number): string {
-  switch (mode) {
-    case "r2v":
-      return refCount > 0
-        ? `All ${refCount} reference images (Image 1..${refCount}) are sent as visual references; keep faces, wardrobe, objects and places consistent with them.`
-        : "Omni Reference mode: attach reference images to anchor identity (none attached yet).";
-    case "first_last":
-      return "Start & end frame mode: the clip STARTS on Image 1 (first frame) and ENDS on Image 2 (last frame), interpolating the motion between them.";
-    case "i2v":
-      return "The clip starts from Image 1 as the initial frame.";
-    case "t2v":
-    default:
-      return "";
+export function shotsMissingLookSheets(graph: SeriesGraph): { node_code: string; shot_order: number; character: string; look: string }[] {
+  const out: { node_code: string; shot_order: number; character: string; look: string }[] = [];
+  for (const sh of graph.shots) {
+    for (const w of sh.wardrobe_looks ?? []) {
+      const c = graph.characters.find((x) => x.id === w.character_id);
+      if (!c) continue;
+      for (const look of w.looks) {
+        if (isDefaultLook(look) || characterLookSheet(c, look)) continue;
+        const node = graph.nodes.find((n) => n.id === sh.node_id);
+        out.push({ node_code: node?.code ?? "?", shot_order: sh.order_index, character: c.name, look });
+      }
+    }
   }
+  return out;
 }
 
-/** Etiqueta legible de cada modo. */
+/** Frase para el prompt del fotograma: quién es, qué lleva y su rasgo distintivo. */
+function characterRefNote(c: Character, look: string, position: "only" | "before" | "after", hasOwnSheet: boolean): string {
+  const variant = isDefaultLook(look) ? null : findWardrobeVariant(c, look);
+  const outfit = variant ? variant.wardrobe : c.wardrobe;
+  const parts: string[] = [];
+  if (hasOwnSheet) {
+    parts.push("Use the face, hair and clothes. Do not use the white background or the multi-view sheet.");
+  } else {
+    // El vestuario pedido aún no tiene hoja: la imagen solo sirve para la identidad.
+    parts.push("Use only the face and hair from this image; IGNORE its clothes. Do not use the white background or the multi-view sheet.");
+  }
+  if (outfit) parts.push(`Outfit${variant ? ` "${variant.name}"` : ""}: ${outfit.replace(/\.$/, "")}.`);
+  if (position === "before") parts.push("This is the outfit at the START of the shot, before the transformation.");
+  if (position === "after") parts.push("This is the outfit at the END of the shot, after the transformation.");
+  if (c.distinctive_trait) parts.push(`Keep the distinctive trait: ${c.distinctive_trait.replace(/\.$/, "")}.`);
+  return parts.join(" ");
+}
+
+/** Imagen de referencia de una localización: prefiere la hoja (`sheet_url`) sobre la imagen maestra. */
+function locationRefImage(l: SeriesLocation): string | null {
+  return l.sheet_url || l.image_url || null;
+}
+
+/** Etiqueta legible de cada modo (se usa en el selector del editor de plano, `ShotEditor.tsx`). */
 export const MODE_LABELS: Record<GenerationMode, string> = {
   r2v: "Omni Reference",
   first_last: "Start & end frame",
@@ -92,77 +112,14 @@ export const MODE_LABELS: Record<GenerationMode, string> = {
   t2v: "Solo texto",
 };
 
-/** Ensambla el guion técnico (lo que se manda al provider), incluyendo la cláusula del modo elegido. */
-export function buildTechnicalPrompt(graph: SeriesGraph, node: StoryNode, refs: SceneRef[], mode: GenerationMode): string {
-  const s = graph.series;
-  const shots = graph.shots.filter((sh) => sh.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
-  const out: string[] = [];
-
-  // Preámbulo de estilo (anclado a género/tono).
-  const genre = s.genre ? ` ${s.genre}.` : "";
-  const tone = s.tone ? ` Tone: ${s.tone}.` : "";
-  out.push(
-    `Soft photoreal drama still, live-action photography, cinematic soft light, shallow depth of field, ` +
-      `natural matte skin, fine film grain, eye-level 35mm framing.${genre}${tone} ${s.aspect_ratio || "9:16"}.`,
-  );
-
-  // Leyenda de referencias.
-  refs.forEach((r, i) => out.push(`Image ${i + 1} = ${r.label}. ${r.note ?? "Use it as reference."}`));
-
-  // Cláusula del modo elegido (cómo se usan esas referencias).
-  const clause = modeClause(mode, refs.length);
-  if (clause) out.push(clause);
-
-  // Render de una línea de habla: narración = voz en off (sin lip-sync); diálogo = en pantalla con {} para lip-sync.
-  const lineText = (l: DialogueLine): string =>
-    l.kind === "narration"
-      ? `Voice-over (off-screen narrator, Spanish): "${l.text}"`
-      : `${l.speaker || "Character"} (on-screen, speaking Spanish): {${l.text}}`;
-
-  // Beats con timecodes acumulados desde la duración de cada plano; el habla de cada plano va dentro de su beat.
-  if (shots.length > 0) {
-    let t = 0;
-    shots.forEach((sh, i) => {
-      const end = t + (sh.duration_seconds || 5);
-      const body = sh.motion_prompt || sh.description || sh.frame_prompt || "(sin descripción)";
-      out.push(`${i + 1}. [${t}-${end}s] ${sh.shot_type ?? "shot"}: ${body}`);
-      const shotLines = graph.lines.filter((l) => l.shot_id === sh.id).sort((a, b) => a.order_index - b.order_index);
-      if (shotLines.length) {
-        shotLines.forEach((l) => out.push(`   - ${lineText(l)}`));
-      } else if (sh.dialogue) {
-        out.push(`   - Speaking in Spanish: {${sh.dialogue}}`); // legacy
-      }
-      t = end;
-    });
-  } else if (node.script) {
-    out.push(node.script);
-  }
-
-  // Fallback legacy: líneas del nodo sin asignar a ningún plano (datos anteriores al habla por clip).
-  const nodeLines = graph.lines.filter((l) => l.node_id === node.id);
-  if (nodeLines.length && !nodeLines.some((l) => l.shot_id)) {
-    out.push("Dialogue / narration (scene):");
-    [...nodeLines].sort((a, b) => a.order_index - b.order_index).forEach((l) => out.push(`   - ${lineText(l)}`));
-  }
-
-  // Reglas de idioma (si la serie es en español) y restricciones de salida.
-  if ((s.language || "es-ES").toLowerCase().startsWith("es")) {
-    out.push(
-      "All actors must speak in Spanish; mouth shapes must match the Spanish syllables inside {} word by word. " +
-        "Do not translate, paraphrase or speak English.",
-    );
-  }
-  out.push("Do not add subtitles, written words, or graphic symbols.");
-  out.push("No BGM.");
-
-  return out.join("\n");
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Producción POR PLANO (modo montaje): cada clip tiene su propio guion técnico.
 // Un modelo con tope de 5-10s no puede generar la escena entera de una vez, así
 // que la unidad de producción es el plano y cada uno compila su propio prompt.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Máximo de objetos (`Prop`) cuya hoja de referencia se adjunta a un plano. */
+export const MAX_PROP_REFS_PER_SHOT = 2;
 
 /** Referencias de identidad que usa un PLANO: sus personajes + localización + objetos del plano + subidas. */
 export function collectShotReferences(graph: SeriesGraph, node: StoryNode, shot: Shot, uploads: SceneRef[] = []): SceneRef[] {
@@ -174,26 +131,51 @@ export function collectShotReferences(graph: SeriesGraph, node: StoryNode, shot:
   // plano → como último recurso, los que aparecen en la escena (para que el modelo SIEMPRE tenga
   // las referencias de identidad del inventario, aunque el director no las haya fijado en el plano).
   const charIds = new Set<string>(shot.character_ids ?? []);
-  let chars = graph.characters.filter((c) => charIds.has(c.id) && c.base_image_url);
+  let chars = graph.characters.filter((c) => charIds.has(c.id) && characterRefImage(c));
   if (chars.length === 0) {
     const speakIds = new Set(graph.lines.filter((l) => l.shot_id === shot.id && l.character_id).map((l) => l.character_id as string));
-    chars = graph.characters.filter((c) => speakIds.has(c.id) && c.base_image_url);
+    chars = graph.characters.filter((c) => speakIds.has(c.id) && characterRefImage(c));
   }
   if (chars.length === 0) {
     const sceneCharIds = new Set<string>([
       ...graph.lines.filter((l) => l.node_id === node.id && l.character_id).map((l) => l.character_id as string),
       ...graph.shots.filter((sh) => sh.node_id === node.id).flatMap((sh) => sh.character_ids ?? []),
     ]);
-    chars = graph.characters.filter((c) => sceneCharIds.has(c.id) && c.base_image_url);
+    chars = graph.characters.filter((c) => sceneCharIds.has(c.id) && characterRefImage(c));
   }
-  for (const c of chars) add({ label: c.name, url: c.base_image_url as string, kind: "character", note: CHAR_NOTE });
+  // Una hoja por vestuario del plano (`wardrobe_looks`, lo fija el planificador): sin indicación, la hoja
+  // por defecto; con dos vestuarios (transformación), las dos, en orden antes → después. Si un vestuario
+  // aún no tiene hoja, se adjunta la por defecto solo para la identidad y el texto describe la ropa.
+  for (const c of chars) {
+    const looks = shotLooksFor(shot, c.id);
+    looks.forEach((look, idx) => {
+      const position = looks.length < 2 ? "only" : idx === 0 ? "before" : "after";
+      const own = characterLookSheet(c, look);
+      const url = own ?? characterRefImage(c);
+      if (!url) return;
+      const variant = isDefaultLook(look) ? null : findWardrobeVariant(c, look);
+      const lookName = variant?.name ?? (isDefaultLook(look) ? null : look);
+      const label = lookName ? `${c.name} · ${lookName}${own ? "" : " (sin hoja)"}` : c.name;
+      add({ label, url, kind: "character", note: characterRefNote(c, look, position, !!own) });
+    });
+  }
 
   // Localización del PLANO: la propia del shot si la fija (p. ej. salón/cocina/sótano dentro de una casa),
   // o la del nodo como fallback. Adjunta su imagen base (+ ángulos) como referencia del LUGAR.
   const locId = shot.location_id ?? node.location_id ?? null;
   const loc = locId ? graph.locations.find((l) => l.id === locId) : null;
-  if (loc?.image_url) add({ label: loc.name, url: loc.image_url, kind: "location", note: LOC_NOTE });
+  const locImage = loc ? locationRefImage(loc) : null;
+  if (locImage) add({ label: loc!.name, url: locImage, kind: "location", note: LOC_NOTE });
   for (const u of loc?.ref_image_urls ?? []) add({ label: `${loc!.name} (ángulo)`, url: u, kind: "location", note: LOC_NOTE });
+
+  // Objetos (Prop) del plano: hasta MAX_PROP_REFS_PER_SHOT, por su hoja de referencia (o la imagen
+  // maestra si aún no tiene hoja).
+  const propIds = (shot.prop_ids ?? []).slice(0, MAX_PROP_REFS_PER_SHOT);
+  for (const propId of propIds) {
+    const prop = graph.props.find((p) => p.id === propId);
+    const propImage = prop ? prop.sheet_url || prop.image_url : null;
+    if (prop && propImage) add({ label: prop.name, url: propImage, kind: "object", note: OBJ_NOTE });
+  }
 
   // Objetos / referencias sueltas del plano + subidas manuales de esta sesión.
   for (const u of shot.reference_image_urls ?? []) add({ label: "objeto/referencia", url: u, kind: "object", note: OBJ_NOTE });
@@ -215,6 +197,77 @@ export function buildShotPrompt(shot: Shot): string {
   return (shot.description || shot.motion_prompt || shot.frame_prompt || "").trim();
 }
 
+/**
+ * Antepone el movimiento de cámara a la acción cuando la descripción no empieza ya por él: si va al
+ * final del párrafo, el modelo de vídeo lo ignora (ver `09-planificacion-clips.md`, punto 6).
+ */
+export function withCameraMotionFirst(action: string, cameraMotion?: string | null): string {
+  const desc = (action ?? "").trim();
+  const motion = (cameraMotion ?? "").trim();
+  if (!motion) return desc;
+  if (!desc) return motion;
+  if (desc.toLowerCase().startsWith(motion.toLowerCase())) return desc;
+  return `${motion}. ${desc}`;
+}
+
+/** Frase que el backend antepone a los clips "continue" para que empalmen con el fotograma inicial. */
+export const HOLD_POSE_SENTENCE =
+  "Start by holding the exact pose and framing of the input frame for one second, with a static camera, then continue the action.";
+
+/**
+ * Guion de ACCIÓN de un plano: movimiento de cámara antepuesto (si procede) y, si el plano es
+ * "continue", la frase de pose mantenida al principio (para que el clip empalme con el fotograma final
+ * del anterior).
+ */
+export function buildShotActionText(shot: Shot): string {
+  const base = withCameraMotionFirst(buildShotPrompt(shot), shot.camera_motion);
+  const isContinue = (shot.transition ?? "continue") === "continue";
+  if (!isContinue) return base;
+  return base ? `${HOLD_POSE_SENTENCE} ${base}` : HOLD_POSE_SENTENCE;
+}
+
+/**
+ * Cláusula de banda sonora de un clip: música personalizada del plano (`music_override`), el ajuste
+ * de la serie (`production_settings.soundtrack`), o ninguna. `music_override === "none"` silencia el
+ * plano explícitamente aunque la serie tenga música activada.
+ */
+export function buildSoundtrackClause(shot: Pick<Shot, "music_override">, series: Pick<Series, "production_settings" | "tone">): string {
+  const override = shot.music_override ?? null;
+  if (override === "none") return "No background music.";
+  if (override) {
+    return `Background music: soft instrumental score (${override}), mixed low under the dialogue, never covering speech.`;
+  }
+  const soundtrack = series.production_settings?.soundtrack;
+  if (!soundtrack?.enabled) return "No background music.";
+  const desc = soundtrack.description || series.tone || "a soft score matching the scene's tone";
+  return `Background music: soft instrumental score (${desc}), mixed low under the dialogue, never covering speech.`;
+}
+
+/** Recorta una duración (segundos) a los límites del modelo de vídeo elegido, si se conocen. */
+export function clampDuration(seconds: number, limits?: ModelLimits | null): number {
+  if (!limits) return seconds;
+  return Math.min(Math.max(seconds, limits.min_duration_seconds), limits.max_duration_seconds);
+}
+
+/**
+ * Compila el texto de estilo visual a partir de la ficha estructurada (`VisualStyleSpec`). Se usa
+ * como alternativa a `Series.visual_style` (el texto ya compilado por `set_visual_style`) cuando hay
+ * ficha estructurada: se prefiere la ficha, por si queda más al día que el texto compilado.
+ */
+export function compileVisualStyleSpec(spec: VisualStyleSpec): string {
+  const parts = [
+    spec.medium,
+    spec.palette,
+    spec.light,
+    spec.texture,
+    spec.references,
+    spec.identity,
+    spec.era_world ? `Era/world: ${spec.era_world}` : null,
+    spec.avoid ? `Avoid: ${spec.avoid}` : null,
+  ].filter((p): p is string => !!p && p.trim().length > 0);
+  return parts.join(". ");
+}
+
 export interface AllProviderCaps {
   video: (ProviderCapabilities | null)[];
   image: (ProviderCapabilities | null)[];
@@ -233,6 +286,102 @@ export function resolveVideoModelCaps(
   if (!prov) return null;
   if (!model) return prov.models[0] ?? null;
   return prov.models.find((m) => m.model === model) ?? prov.models[0] ?? null;
+}
+
+/** Ajustes de producción de vídeo resueltos para un plano: proveedor, modelo, resolución, ratio. */
+export interface EffectiveProduction {
+  provider: string;
+  model: string;
+  resolution: string;
+  aspect_ratio: string;
+}
+
+/**
+ * Resuelve los ajustes de producción de VÍDEO efectivos para un plano, con la jerarquía acordada:
+ * el propio plano (si fija algo) > los ajustes de la serie (`Series.production_settings`). El plano
+ * es el ÚNICO dueño de su proveedor/modelo/resolución/ratio: `plan_shots` los estampa desde los
+ * ajustes de la serie al crear cada plano, y solo se cae a la serie si el plano los tiene vacíos
+ * (planos antiguos). Se usa tanto para construir el job de generación (`buildShotJobData`) como para
+ * validar duraciones (`plan_shots`) y estimar coste (`estimate_production_cost`/`estimateShotCost`):
+ * así los tres sitios coinciden siempre en qué modelo manda.
+ */
+export function resolveEffectiveProduction(
+  shot: Pick<Shot, "provider" | "model" | "resolution" | "aspect_ratio"> | null | undefined,
+  series: Pick<Series, "production_settings" | "aspect_ratio">,
+): EffectiveProduction {
+  const ps = series.production_settings ?? null;
+  return {
+    provider: shot?.provider ?? ps?.provider ?? "grok",
+    model: shot?.model ?? ps?.model ?? "",
+    resolution: shot?.resolution ?? ps?.resolution ?? "720p",
+    aspect_ratio: shot?.aspect_ratio ?? ps?.aspect_ratio ?? series.aspect_ratio ?? "9:16",
+  };
+}
+
+/**
+ * Límites (duración, resoluciones, ratios, precio) del modelo EFECTIVO, consultados en vivo contra
+ * las capacidades de los proveedores (no el snapshot `production_settings.model_limits`, que puede
+ * quedarse desfasado si un episodio o un plano elige otro modelo). Si el modelo efectivo no se
+ * encuentra en el catálogo, cae al snapshot de la serie como aproximación (o null si tampoco hay).
+ */
+export function resolveEffectiveModelLimits(
+  caps: AllProviderCaps | null,
+  eff: Pick<EffectiveProduction, "provider" | "model">,
+  fallback?: ModelLimits | null,
+): ModelLimits | null {
+  const modelCaps = resolveVideoModelCaps(caps, eff.provider, eff.model || null);
+  if (!modelCaps) return fallback ?? null;
+  return {
+    min_duration_seconds: modelCaps.durations.min,
+    max_duration_seconds: modelCaps.durations.max,
+    resolutions: modelCaps.resolutions,
+    aspect_ratios: modelCaps.ratios,
+    native_audio: !!modelCaps.supports_audio,
+    cost_per_second: modelCaps.cost_per_second ?? null,
+  };
+}
+
+/** Coste estimado de UN plano: desglosado en vídeo + fotograma, o `null` si el modelo no tiene precio conocido. */
+export interface ShotCostEstimate {
+  /** Coste total (vídeo + fotograma), o null si el modelo efectivo no tiene precio conocido en el catálogo. */
+  cost_usd: number | null;
+  video_cost_usd: number | null;
+  frame_cost_usd: number;
+  /** true si el coste de vídeo no se pudo calcular (modelo sin precio conocido): no lo inventes. */
+  unknown_price: boolean;
+  effective: EffectiveProduction;
+}
+
+/**
+ * Estimador de coste ÚNICO y compartido (cliente+servidor) de un plano: usa el proveedor/modelo
+ * EFECTIVO del plano (`resolveEffectiveProduction`), el precio por segundo o de catálogo del modelo
+ * (consultado en vivo contra `caps`), y suma el fotograma (0,0336 $, Nano Banana 3 vía Wiro) SOLO si
+ * hace falta componerlo: el modo lo requiere, el plano no tiene ya uno fijado, y no está encadenado
+ * ("continue", que reutiliza el último fotograma del clip anterior sin componer uno nuevo).
+ */
+export function estimateShotCost(shot: Shot, graph: Pick<SeriesGraph, "series">, caps: AllProviderCaps | null): ShotCostEstimate {
+  const effective = resolveEffectiveProduction(shot, graph.series);
+  const modelCaps = resolveVideoModelCaps(caps, effective.provider, effective.model || null);
+  const duration = shot.duration_seconds || 5;
+  const videoCost =
+    modelCaps?.catalog_cost != null
+      ? modelCaps.catalog_cost
+      : modelCaps?.cost_per_second != null
+        ? modelCaps.cost_per_second * duration
+        : null;
+
+  const needsFrame = (shot.generation_mode ?? "i2v") === "i2v" || (shot.generation_mode ?? "i2v") === "first_last";
+  const isContinue = (shot.transition ?? "continue") === "continue";
+  const needsFrameCost = needsFrame && !shot.frame_image_url && !isContinue;
+  const frameCost = needsFrameCost ? FRAME_IMAGE_COST_USD : 0;
+
+  return {
+    cost_usd: videoCost != null ? videoCost + frameCost : null,
+    video_cost_usd: videoCost,
+    frame_cost_usd: frameCost,
+    unknown_price: videoCost == null,
+    effective,
+  };
 }
 
 export type ShotJobData = {
@@ -288,7 +437,7 @@ const FRAME_IMAGE_MODEL = {
   model: "wiroai_dynamic", // alias del router (va en config.model)
   router_model: "google/nano-banana-3", // modelo real (owner/slug) que Wiro espera en `model`
   resolution: "2K", // Wiro exige resolution ∈ {1K,2K,4K,8K} para imagen
-  catalog_cost: 0.0336,
+  catalog_cost: FRAME_IMAGE_COST_USD,
 } as const;
 
 /**
@@ -304,15 +453,27 @@ export function buildShotJobData(
   const { shot, graph, caps, uploads = [], settings = {} } = opts;
   const node = graph.nodes.find((n) => n.id === shot.node_id) ?? null;
 
-  const provider = settings.provider ?? shot.provider ?? "grok";
-  const model = settings.model ?? shot.model ?? "";
-  const resolution = settings.resolution ?? shot.resolution ?? "720p";
+  // Ajustes de producción de VÍDEO: plano (único dueño) > serie (`production_settings`, solo como
+  // fallback de planos antiguos sin esos campos). Solo se usan como fallback del plano para el kind
+  // "video": para "image" seguirían siendo el modelo de vídeo (no tiene sentido ahí) y rompería el
+  // fotograma compuesto (que por defecto usa Nano Banana vía Wiro, no el proveedor de vídeo del plano).
+  const ps = graph.series.production_settings ?? null;
+  const psForVideo = kind === "video" ? ps : null;
+
+  const provider = settings.provider ?? shot.provider ?? psForVideo?.provider ?? "grok";
+  const model = settings.model ?? shot.model ?? psForVideo?.model ?? "";
+  const resolution = settings.resolution ?? shot.resolution ?? psForVideo?.resolution ?? "720p";
   const generationMode = settings.generation_mode ?? shot.generation_mode ?? "i2v";
-  const durationSeconds = settings.duration_seconds ?? shot.duration_seconds ?? 5;
-  const aspectRatio = settings.aspect_ratio ?? shot.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16";
+  const rawDurationSeconds = settings.duration_seconds ?? shot.duration_seconds ?? 5;
 
   const modelCaps = resolveVideoModelCaps(caps, provider, model || null);
   const vulcanoModel = modelCaps?.vulcano_model ?? (model || null);
+  // Recorta la duración a los límites del modelo EFECTIVO (consultados en vivo, no el snapshot de la
+  // serie): si el plano eligió otro modelo, sus propios límites mandan. Solo aplica a vídeo: la
+  // duración de un fotograma no tiene límites de modelo.
+  const effectiveLimits = kind === "video" ? resolveEffectiveModelLimits(caps, { provider, model }, ps?.model_limits) : null;
+  const durationSeconds = kind === "video" ? clampDuration(rawDurationSeconds, effectiveLimits) : rawDurationSeconds;
+  const aspectRatio = settings.aspect_ratio ?? shot.aspect_ratio ?? ps?.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16";
 
   const refsList = node ? collectShotReferences(graph, node, shot, uploads) : [];
   const httpsRefs = Array.from(
@@ -323,6 +484,16 @@ export function buildShotJobData(
     ),
   );
 
+  // Leyenda de las referencias para el fotograma: Nano Banana recibe las imágenes sin nombre, así que
+  // se le dice cuál es cuál, qué vestuario lleva cada personaje (y en qué orden si se transforma) y
+  // su rasgo distintivo. Va en el mismo orden que `httpsRefs`.
+  const refByUrl = new Map(refsList.map((r) => [r.url, r]));
+  const legendLines = httpsRefs.map((u, idx) => {
+    const r = refByUrl.get(u);
+    return `Image ${idx + 1}${r ? ` — ${r.label}` : ""}${r?.note ? `: ${r.note}` : ""}`;
+  });
+  const refsLegend = kind === "image" && legendLines.length ? `\n\nReference images, in order:\n${legendLines.join("\n")}` : "";
+
   // Fotograma multi-referencia: cuando es imagen y hay al menos una referencia https, usa el modelo
   // por defecto del fotograma (nano-banana vía Wiro); si no, se mantiene Grok (y TextToImage si no hay refs).
   const frame = kind === "image" && httpsRefs.length > 0 ? FRAME_IMAGE_MODEL : null;
@@ -332,8 +503,13 @@ export function buildShotJobData(
 
   // Anclaje de época/vestuario/estética de TODA la serie: se añade a cada prompt para que la IA no
   // "modernice" ropa, atrezo ni escenario (p. ej. una boda romana saliendo como boda actual). Las
-  // referencias de imagen fijan las CARAS; este texto fija el MUNDO.
-  const styleSuffix = graph.series.visual_style ? `\n\nEstilo visual (obligatorio): ${graph.series.visual_style}` : "";
+  // referencias de imagen fijan las CARAS; este texto fija el MUNDO. Si hay ficha estructurada
+  // (`visual_style_spec`), se prefiere sobre el texto ya compilado (`visual_style`): puede estar más
+  // al día. Si no hay ficha, `visual_style` (el texto que compila `set_visual_style`) sigue igual.
+  const visualStyleText = graph.series.visual_style_spec
+    ? compileVisualStyleSpec(graph.series.visual_style_spec)
+    : graph.series.visual_style;
+  const styleSuffix = visualStyleText ? `\n\nEstilo visual (obligatorio): ${visualStyleText}` : "";
   // Continuidad POR CONTEXTO. El "contexto efectivo" de un plano es `shot.context` si lo fija (cambia de
   // lugar/hora/luz a propósito) o, si no, la continuidad del nodo (el contexto dominante de la escena).
   // Dos planos consecutivos con el MISMO contexto efectivo pertenecen a la misma escena: aunque cambie el
@@ -358,6 +534,18 @@ export function buildShotJobData(
         : "")
     : "";
 
+  // Banda sonora del clip (solo vídeo): música personalizada del plano, ajuste de la serie, o ninguna.
+  const soundtrackSuffix = kind === "video" ? `\n\n${buildSoundtrackClause(shot, graph.series)}` : "";
+
+  // Encadenado ("clips encadenados", contrato fijado en la sección 5): un clip "continue" cuyo plano
+  // anterior aún no tiene fotograma final (`frame_image_url` todavía sin fijar por `applyContinuity`)
+  // se encola SIN fotograma propio; el tick (`/api/jobs/tick`) espera a que el anterior tenga
+  // `last_frame_url` y entonces inyecta ese fotograma como inicial. Si el plano ya tiene
+  // `frame_image_url` (p. ej. la cadena ya avanzó o se regenera un clip suelto), se manda tal cual.
+  const effectiveTransition = shot.transition ?? "continue";
+  const dependsOnShotId =
+    kind === "video" && effectiveTransition === "continue" && prevShot && !shot.frame_image_url ? prevShot.id : null;
+
   return {
     kind,
     shot_id: shot.id,
@@ -367,11 +555,12 @@ export function buildShotJobData(
     payload: {
       prompt:
         kind === "image"
-          ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${continuitySuffix}${styleSuffix}${NO_TEXT_SUFFIX}`
-          : `${buildShotPrompt(shot)}${continuitySuffix}${styleSuffix}`,
+          ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${refsLegend}${continuitySuffix}${styleSuffix}${NO_TEXT_SUFFIX}`
+          : `${buildShotActionText(shot)}${continuitySuffix}${styleSuffix}${soundtrackSuffix}`,
       generation_mode: generationMode,
       frame_image_url: shot.frame_image_url,
       last_frame_url: shot.last_frame_url,
+      depends_on_shot_id: dependsOnShotId,
       reference_image_urls: httpsRefs,
       reference_audio_urls: shot.reference_audio_urls,
       duration_seconds: durationSeconds,

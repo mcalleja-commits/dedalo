@@ -1,23 +1,77 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStudio } from "@/lib/store";
 import { EditableText, FieldLabel, Section } from "./fields";
 import { ShotEditor } from "./ShotEditor";
-import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, FileText, Sparkles, Loader2 } from "lucide-react";
+import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, FileText, Sparkles, Loader2, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { buildShotJobData, type AllProviderCaps } from "@/lib/production";
-import type { StoryNode, SeriesGraph } from "@/lib/types";
+import { estimateShotCost, type AllProviderCaps } from "@/lib/production";
+import type { StoryNode } from "@/lib/types";
+
+/**
+ * Estimación de coste de ESTE episodio (decisión 6): pendiente de generar frente a ya gastado, con
+ * desglose por plano. Usa el mismo estimador que el servidor (`estimateShotCost`), así que el número
+ * coincide siempre con el que valida `generate_episode`/`generate_shot`.
+ */
+function EpisodeCostSection({ node }: { node: StoryNode }) {
+  const graph = useStudio((s) => s.graph)!;
+  const [caps, setCaps] = useState<AllProviderCaps | null>(null);
+
+  useEffect(() => {
+    fetch("/api/providers/capabilities")
+      .then((res) => res.json())
+      .then(setCaps)
+      .catch((err) => console.error("Error loading provider capabilities:", err));
+  }, []);
+
+  const shots = graph.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+  if (shots.length === 0) return null;
+
+  let pending = 0;
+  let spent = 0;
+  let unknown = 0;
+  const rows = shots.map((s, idx) => {
+    const est = estimateShotCost(s, graph, caps);
+    const done = !!s.clip_video_url && !s.clip_stale;
+    if (done) spent += est.cost_usd ?? 0;
+    else if (est.cost_usd != null) pending += est.cost_usd;
+    else unknown++;
+    return { idx, done, est };
+  });
+
+  return (
+    <Section icon={Coins} title="Coste del episodio" accent="border-l-amber-500" iconClass="text-amber-400" collapsible defaultCollapsed>
+      <div className="flex items-center gap-3 text-[11px]">
+        <span className="font-semibold text-amber-300">Pendiente: ${pending.toFixed(3)}</span>
+        <span className="text-muted-foreground">Ya gastado: ${spent.toFixed(3)}</span>
+        {unknown > 0 && <span className="text-red-300/80">{unknown} plano(s) con modelo sin precio conocido</span>}
+      </div>
+      <div className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
+        {rows.map(({ idx, done, est }) => (
+          <div key={idx} className="flex items-center gap-2">
+            <span className="w-14 shrink-0">Clip {idx + 1}</span>
+            <span className={cn("shrink-0", done ? "text-emerald-400/80" : "text-foreground/70")}>{done ? "generado" : "pendiente"}</span>
+            <span className="truncate">{est.effective.provider}/{est.effective.model || "(por defecto)"}</span>
+            <span className="ml-auto shrink-0">{est.cost_usd != null ? `$${est.cost_usd.toFixed(3)}` : "precio desconocido"}</span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
 
 export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boolean }) {
   const graph = useStudio((s) => s.graph)!;
   const mutate = useStudio((s) => s.mutate);
-  const reloadGraph = useStudio((s) => s.reloadGraph);
+  const jobs = useStudio((s) => s.jobs);
+  const runTool = useStudio((s) => s.runTool);
   const selectNode = useStudio((s) => s.selectNode);
   const setNodeModal = useStudio((s) => s.setNodeModal);
   const askConfirm = useStudio((s) => s.askConfirm);
 
-  // Progreso de "Generar episodio" (todos los clips de la escena, uno a uno).
-  const [episodeGen, setEpisodeGen] = useState<{ done: number; total: number } | null>(null);
+  // Progreso de "Generar episodio": ids de los planos que encoló la última llamada a generate_episode
+  // (null = no hay generación en curso desde este panel).
+  const [episodeTargetIds, setEpisodeTargetIds] = useState<string[] | null>(null);
 
   const outgoing = graph.choices.filter((c) => c.from_node_id === node.id);
   const isBranch = outgoing.length >= 2; // 2+ salidas = decisión (ramificación); 0-1 = flujo lineal
@@ -94,102 +148,32 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
     }
   };
 
-  // Espera (sondeando la cola) a que el clip de un plano quede listo o falle. El tick global
-  // (useJobsPolling) es quien procesa los jobs; aquí solo observamos para encadenar el siguiente.
-  // Espera a que el clip termine; devuelve su desenlace para no tragarse los fallos ("timeout"
-  // = se agotó el tope de seguridad sin terminar; se trata como fallo a efectos de aviso).
-  const waitForClip = (shotId: string) =>
-    new Promise<"done" | "failed" | "timeout">((resolve) => {
-      let tries = 0;
-      const timer = setInterval(async () => {
-        tries += 1;
-        try {
-          const res = await fetch(`/api/jobs?seriesId=${graph.series.id}`, { cache: "no-store" });
-          const { jobs } = (await res.json()) as {
-            jobs: { shot_id?: string; kind: string; status: string; updated_at: string }[];
-          };
-          const vj = jobs
-            .filter((j) => j.shot_id === shotId && j.kind === "video")
-            .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
-          if (vj && (vj.status === "done" || vj.status === "failed")) {
-            clearInterval(timer);
-            resolve(vj.status as "done" | "failed");
-            return;
-          }
-        } catch {
-          /* reintenta en el siguiente sondeo */
-        }
-        if (tries > 200) {
-          clearInterval(timer);
-          resolve("timeout");
-        } // ~10 min de tope de seguridad
-      }, 3000);
-    });
+  // Progreso de "Generar episodio": el servidor encola TODOS los jobs de golpe (generate_episode, la
+  // misma tool que usa el Director); aquí solo miramos la cola (`useJobsPolling` la refresca cada
+  // ~4s) para calcular "X de N" a partir de los jobs de vídeo de los planos encolados.
+  const episodeProgress = useMemo(() => {
+    if (!episodeTargetIds) return null;
+    const videoJobs = jobs.filter((j) => j.kind === "video" && j.shot_id && episodeTargetIds.includes(j.shot_id));
+    const done = videoJobs.filter((j) => j.status === "done" || j.status === "failed").length;
+    return { done, total: episodeTargetIds.length };
+  }, [jobs, episodeTargetIds]);
 
-  // Genera TODOS los clips de la escena uno a uno (los que falten o estén desfasados), mostrando
-  // "Procesando X de N". Espera a que cada clip termine antes del siguiente (respeta la continuidad
-  // frame→frame y controla el gasto). El fotograma de cada clip se compone con sus referencias S3.
+  useEffect(() => {
+    if (episodeProgress && episodeProgress.done >= episodeProgress.total) {
+      setEpisodeTargetIds(null);
+    }
+  }, [episodeProgress]);
+
+  // Genera los planos PENDIENTES de la escena (generate_episode): el servidor encola todo respetando
+  // las cadenas "continue" y monta el vídeo final cuando todos los planos tengan clip. `runTool`
+  // muestra el diálogo de confirmación (coste, avisos) antes de encolar nada.
   const generateEpisode = async () => {
-    const targets = shots.filter((s) => !s.clip_video_url || s.clip_stale);
-    if (targets.length === 0) {
-      alert("Todos los clips de la escena ya están generados.");
-      return;
-    }
-    const est = targets.reduce((sum, s) => {
-      const gm = s.generation_mode ?? "i2v";
-      const frame = (gm === "i2v" || gm === "first_last") && !s.frame_image_url ? 0.034 : 0;
-      return sum + frame + 0.08 * (s.duration_seconds || 5);
-    }, 0);
-    const ok = await askConfirm({
-      title: "Generar episodio",
-      message: `Se generarán ${targets.length} clip(s) de la escena ${node.code}, uno a uno. Coste estimado: ~$${est.toFixed(2)}.`,
-      confirmLabel: "Generar todos",
-    });
-    if (!ok) return;
-
-    setEpisodeGen({ done: 0, total: targets.length });
-    const failures: string[] = [];
-    try {
-      const caps = (await fetch("/api/providers/capabilities")
-        .then((r) => r.json())
-        .catch(() => null)) as AllProviderCaps | null;
-      for (const target of targets) {
-        // Relee el grafo fresco: al terminar un clip, la continuidad puede haber fijado el fotograma
-        // inicial del siguiente, y queremos usar ese valor actualizado.
-        const fresh = (await fetch(`/api/series/${graph.series.id}`, { cache: "no-store" })
-          .then((r) => r.json())
-          .catch(() => null)) as SeriesGraph | null;
-        const g = fresh ?? graph;
-        const shot = g.shots.find((s) => s.id === target.id) ?? target;
-        const gm = shot.generation_mode ?? "i2v";
-        const needsFrame = gm === "i2v" || gm === "first_last";
-        if (needsFrame && !shot.frame_image_url) {
-          await mutate("job", "create", { data: buildShotJobData("image", { shot, graph: g, caps }) });
-        }
-        await mutate("job", "create", { data: buildShotJobData("video", { shot, graph: g, caps }) });
-        const outcome = await waitForClip(shot.id);
-        if (outcome !== "done") {
-          failures.push(`clip ${shot.order_index + 1}${outcome === "timeout" ? " (sin terminar a tiempo)" : ""}`);
-        }
-        setEpisodeGen((prev) => (prev ? { ...prev, done: prev.done + 1 } : prev));
-      }
-      // Episodio completo sin fallos: monta el vídeo final de la escena automáticamente.
-      // El tick espera a que todos los clips estén listos antes de concatenar.
-      if (failures.length === 0 && shots.length > 1) {
-        await mutate("job", "create", { data: { kind: "merge", node_id: node.id, payload: {} } });
-      }
-      await reloadGraph();
-    } finally {
-      setEpisodeGen(null);
-    }
-    if (failures.length) {
-      alert(
-        `Episodio ${node.code}: ${targets.length - failures.length} de ${targets.length} OK. ` +
-          `Fallaron: ${failures.join(", ")}. Revisa los clips marcados en rojo y vuelve a generarlos. ` +
-          `No se ha montado el vídeo final: corrige los clips y usa "Montar escena".`,
-      );
-    } else if (shots.length > 1) {
-      alert(`Episodio ${node.code}: ${targets.length} clip(s) generados. Montando el vídeo final de la escena…`);
+    const outcome = await runTool("generate_episode", { node_code: node.code });
+    if (outcome.status === "ok") {
+      const ids = (outcome.data as { target_shot_ids?: string[] } | undefined)?.target_shot_ids ?? [];
+      if (ids.length > 0) setEpisodeTargetIds(ids);
+    } else if (outcome.status !== "error" || outcome.code !== "cancelled") {
+      alert(outcome.message);
     }
   };
 
@@ -249,6 +233,9 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
           </div>
         </div>
       </Section>
+
+      {/* ── Coste del episodio: pendiente / ya gastado, con desglose por plano ── */}
+      <EpisodeCostSection node={node} />
 
       {/* ── Guion de la escena (solo lectura: lo compone el Director desde los clips) — colapsado ── */}
       <Section icon={FileText} title="Guion de la escena" accent="border-l-sky-500" iconClass="text-sky-400" collapsible defaultCollapsed>
@@ -342,21 +329,21 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
         </Section>
       )}
 
-      {/* ── Generar episodio: genera todos los clips de la escena uno a uno — debajo de las decisiones ── */}
+      {/* ── Generar episodio: encola en el servidor los planos pendientes (generate_episode) — debajo de las decisiones ── */}
       {shots.length > 0 && (
         <Section icon={Sparkles} title="Generación del episodio" accent="border-l-amber-500" iconClass="text-amber-400">
           <button
             onClick={generateEpisode}
-            disabled={!!episodeGen}
+            disabled={!!episodeProgress}
             className="flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-500 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {episodeGen ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-            {episodeGen
-              ? `Procesando ${Math.min(episodeGen.done + 1, episodeGen.total)} de ${episodeGen.total}…`
-              : "Generar episodio (todos los clips)"}
+            {episodeProgress ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {episodeProgress
+              ? `Procesando ${Math.min(episodeProgress.done + 1, episodeProgress.total)} de ${episodeProgress.total}…`
+              : "Generar episodio (planos pendientes)"}
           </button>
           <p className="mt-2 text-[11px] text-muted-foreground/70">
-            Genera los clips que falten o estén desfasados, uno a uno, esperando a que cada uno termine para respetar la continuidad.
+            Encola en el servidor los planos que falten o estén desfasados, respetando el orden de las cadenas encadenadas ("continue"); los ya generados no se tocan (para rehacer uno, usa su botón "Rehacer").
           </p>
         </Section>
       )}

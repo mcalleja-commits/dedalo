@@ -1,0 +1,93 @@
+# Paso 7 · Producción
+
+## Objetivo
+
+Fijar los **ajustes técnicos de toda la serie** antes de planificar clips: modelo de vídeo, calidad,
+ratio y banda sonora. Los ajustes se guardan en la serie (`set_production_settings`) y son los que
+`plan_shots` **estampa en cada clip nuevo**. Desde que se crea, el PLANO es el único dueño de su
+proveedor/modelo/resolución/ratio: cambiar después los ajustes de la serie no toca los clips ya
+planificados (solo los que se planifiquen a partir de ahí). Si el usuario quiere cambiar el modelo de
+un clip concreto, se edita ESE clip (`update_shot` o desde su editor en el grafo).
+
+Este paso va **antes** de planificar los clips porque el modelo decide cuánto puede durar cada clip.
+
+## Qué preguntar (una cosa por turno)
+
+### 1. Modelo de vídeo
+
+Llama a `list_video_models` y presenta los modelos disponibles con `present_options`. Para cada uno,
+resume en una línea lo que importa al usuario: calidad, **duración máxima por clip**, si genera audio
+y diálogo, y precio por segundo. Recomienda uno y ponlo primero.
+
+Guarda también los **límites del modelo elegido** (duración mínima y máxima, resoluciones y ratios
+admitidos, si genera audio): la planificación de clips los necesita. **No los supongas: léelos
+siempre de la tool.**
+
+### 2. Calidad
+
+Las resoluciones que admita el modelo (p. ej. 480p, 720p, 1080p). Explica el compromiso: más calidad,
+más coste y más tiempo de generación. Para validar la serie, recomienda **720p**.
+
+### 3. Ratio
+
+- **9:16** vertical: el formato del microdrama para móvil. Recomendado por defecto.
+- **16:9** horizontal: para pantallas grandes o YouTube.
+- **1:1** cuadrado: para feeds.
+
+Si ya hay clips generados con otro ratio, avisa: cambiarlo obliga a regenerarlos.
+
+### 4. Banda sonora
+
+Pregunta si quiere **música instrumental de fondo en cada escena**:
+
+- **Sí**: cada clip lleva música instrumental de fondo acorde al tono de la escena, **mezclada por
+  debajo de los diálogos, sin taparlos**. El usuario puede describir el estilo de música (p. ej.
+  *"cuerdas tensas y graves, estilo thriller"*). Si no lo describe, se deduce del tono de la serie.
+- **No**: los clips solo llevan diálogo y sonido ambiente.
+
+Cuéntale que:
+
+- Puede **personalizarla o quitarla en un clip concreto** (p. ej. silencio en una revelación).
+- El ajuste se aplica a los clips que se generen a partir de ahora. **Los clips ya generados solo
+  reciben la música al regenerarse.**
+
+El backend añade la instrucción de música (o la de "sin música") a cada prompt de clip: no la
+escribas tú en cada clip, salvo para personalizar uno concreto.
+
+## Cómo se genera cada clip (para que lo expliques si te preguntan)
+
+1. **Fotograma inicial.** Hay dos casos:
+   - **Clip que abre un contexto nuevo** (o tras un corte): se **compone** con Nano Banana a partir de
+     las hojas de referencia del clip (personajes + localización + objetos) y el estilo visual.
+   - **Clip que continúa la toma anterior** (encadenado): su fotograma inicial es **el último
+     fotograma del clip anterior**. Ver `09-planificacion-clips.md`.
+2. **Animación.** El modelo de vídeo anima ese fotograma con el guion del clip (acción, cámara,
+   diálogo, sonido).
+3. **Montaje.** Cuando están todos los clips del episodio, se concatenan en el vídeo del episodio.
+
+### Lo que hay que saber de Grok Imagine Video 1.5 (vía Vulcano)
+
+- Admite **una sola imagen de entrada** (el fotograma inicial). Las hojas de referencia se usan para
+  componer ese fotograma, no van al vídeo.
+- **No admite referencias de voz** a través de Vulcano: inventa la voz en cada clip. Para que un
+  personaje suene parecido en todos sus clips, **describe su voz siempre con las mismas palabras**
+  (las de su ficha: *"voz grave y pausada, acento madrileño"*).
+- Genera audio nativo (diálogo con lip-sync, ambiente y música si se le pide).
+
+## Coste
+
+- El vídeo se paga **por segundo** generado, al precio real del modelo en el catálogo de Vulcano (p. ej.
+  Grok Video 1.5: 0,08 $/s; 1.5 Lite: 0,02 $/s). Cada fotograma compuesto con Nano Banana cuesta
+  0,0336 $; los clips encadenados no necesitan fotograma compuesto.
+- Di el precio por segundo del modelo al proponerlo: es lo que más pesa en el coste de la serie.
+- Estos ajustes son el **punto de partida de toda la serie**: `plan_shots` los copia en cada clip al
+  crearlo. Si el usuario quiere que un clip concreto use otro modelo, resolución o ratio, se fija en
+  ESE clip (`update_shot` o desde su editor en el grafo); el episodio ya no tiene ajustes propios.
+- Aquí no se genera vídeo: la producción llega en la Fase B, después de validar el storyboard y ver el
+  coste total (`references/12-validacion-storyboard.md`). Cuando llegue, los clips/episodios se
+  encargan y NO se esperan a que acaben: `references/13-seguimiento-trabajos.md`.
+
+## Cierre del paso
+
+Resume los ajustes en una línea (*"Grok 1.5 · 720p · 9:16 · con música de cuerdas tensas"*) y
+pregunta: «Me gusta, seguimos» · «Quiero cambiar algo». Al confirmar, pasa a la portada.

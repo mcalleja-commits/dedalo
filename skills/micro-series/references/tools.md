@@ -1,0 +1,117 @@
+# Catálogo de tools · micro-series
+
+Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie activa. Las marcadas con
+**💰** cuestan dinero real: estima antes y pide aprobación (regla 1 de `SKILL.md`).
+
+## Núcleo (todas las fases)
+
+| Tool | Qué hace |
+|---|---|
+| `get_series_checklist` | Estado del asistente (paso actual y pasos completados) y lo que falta en cada fase: elementos sin hoja, episodios sin continuidad, clips sin generar… |
+| `set_wizard_step` | Marca un paso del asistente como `in_progress`, `completed` o `skipped` |
+| `get_series_overview` | Resumen completo de la serie: guion, estilo, elementos, episodios, ajustes |
+| `present_options` | Muestra opciones al usuario y termina el turno. Admite una imagen por opción (catálogo de estilos, variantes de portada) |
+| `read_skill_reference` | Carga un archivo de `references/` de la skill activa |
+| `wait_for_jobs` | Espera a que terminen uno o varios jobs (`job_ids`) o un lote entero (`batch_id`), hasta `max_seconds` (máx. 150). Devuelve estado/URL/error/coste real por job. Úsala SIEMPRE tras encargar una imagen de elemento; para clips/episodios, en rondas, sin bloquear el turno entero. Ver `13-seguimiento-trabajos.md` |
+| `get_jobs_status` | Foto fija (sin esperar) de lotes/jobs activos y recientes: por `batch_id`, por `node_code`, o de toda la serie si no se indica nada |
+
+## Paso 1 · Idea y guion
+
+| Tool | Qué hace |
+|---|---|
+| `create_series` | Crea la serie (título provisional) |
+| `import_script` | Extrae el texto de un guion adjunto: admite una URL pública de un `.txt`/`.md`, o texto ya pegado por el usuario. Para PDF o DOCX no hay extractor: pide al usuario que pegue el texto directamente en el chat |
+| `save_series_script` | Guarda el guion base completo: título, logline, sinopsis, protagonista y deseo, secreto, pistas, verdad, género, tono, época |
+| `update_series_script` | Modifica campos sueltos del guion base |
+| `update_series` | Modifica campos generales de la serie |
+| `set_age_rating` | Fija la clasificación por edad |
+
+## Paso 2 · Estilo visual
+
+| Tool | Qué hace |
+|---|---|
+| `get_visual_styles` | Catálogo de estilos. Sin `id`: lista breve para decidir cuáles recomendar. Con `id`: el estilo completo con su ficha ya analizada |
+| `show_visual_style_picker` | Enseña el catálogo como cuadrícula de tarjetas (fotograma + nombre) con 1-3 recomendados primero. Termina el turno |
+| `analyze_visual_style` | Con `style_id` (catálogo): devuelve la ficha ya analizada para adaptarla al tono de la serie. Con `image_url` (imagen propia): prepara el análisis con el tono de la serie. Sin coste de generación, no requiere aprobación |
+| `set_visual_style` | Guarda la ficha de estilo en la serie: medium, palette, light, texture, references, identity, era & world, avoid, imagen de origen |
+
+## Pasos 3-5 · Personajes, localizaciones y objetos
+
+El usuario también puede crear/editar/generar estos elementos a mano desde las pestañas del estudio
+("Personajes", "Localizaciones", "Objetos"), con estas MISMAS tools (botón "Completar con IA"
+incluido). Antes de crear uno nuevo, consulta la serie para no duplicar lo que el usuario ya haya
+hecho desde ahí.
+
+| Tool | Qué hace |
+|---|---|
+| `create_character` · `update_character` | Ficha del personaje: rol, edad, personalidad, rostro, pelo, complexión, vestuario por defecto, **vestuarios alternativos** (`wardrobe_variants`, por nombre), rasgo distintivo, voz y prompt bloqueado. `update_character` añade o actualiza vestuarios por nombre sin borrar los demás; `remove_wardrobe_variants` los elimina |
+| `delete_character` | Elimina un personaje |
+| `generate_character_portrait` 💰 | Retrato con el prompt bloqueado. Nano Banana, 2K, TextToImage |
+| `generate_character_sheet` 💰 | Hoja de referencia con el retrato como imagen de entrada. Nano Banana, 2K, ImageToImage. Sin `wardrobe_variant_name`, la del vestuario por defecto; con él, la de ese vestuario alternativo, que se guarda aparte. Una llamada por vestuario |
+| `create_location` · `update_location` | Ficha de la localización: tipo, descripción, época y estado, luz, atmósfera, elementos fijos, prompt bloqueado |
+| `delete_location` | Elimina una localización |
+| `generate_location_image` 💰 | Imagen maestra del lugar. Nano Banana, 2K |
+| `generate_location_sheet` 💰 | Hoja de la localización con la imagen maestra como entrada |
+| `create_prop` · `update_prop` | Ficha del objeto: función en la trama, forma y tamaño, materiales, rasgo distintivo, estado, prompt bloqueado |
+| `delete_prop` | Elimina un objeto |
+| `generate_prop_image` 💰 | Foto de producto del objeto. Nano Banana, 2K |
+| `generate_prop_sheet` 💰 | Hoja del objeto con la imagen maestra como entrada |
+| `relight_image` 💰 | Reilumina una imagen sin cambiar la composición (IC-Light v2). Opcional |
+
+## Paso 6 · Episodios
+
+En Dedalo, un episodio es un nodo del grafo.
+
+| Tool | Qué hace |
+|---|---|
+| `set_episode_plan` | Nº de episodios, duración aproximada por episodio, idioma y formato (interactivo o lineal) |
+| `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, continuidad, inicio o final. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
+| `delete_episode` | Elimina un episodio y sus conexiones |
+| `add_choice` · `update_choice` · `delete_choice` | Decisiones entre episodios, con su texto y su efecto sobre variables |
+| `link_scene` | Flujo lineal entre dos episodios, sin decisión |
+| `create_variable` | Variable invisible para recordar decisiones |
+| `write_scene` | Guarda el guion del episodio |
+| `compose_scene_from_shots` | Devuelve los guiones de los clips para redactar el resumen y el guion del episodio |
+
+## Paso 7 · Producción
+
+| Tool | Qué hace |
+|---|---|
+| `list_video_models` | Modelos de vídeo disponibles con sus límites: duración mínima y máxima, resoluciones, ratios, audio nativo y precio por segundo |
+| `set_production_settings` · `get_production_settings` | Ajustes de la serie: proveedor, modelo, límites del modelo, resolución, ratio y banda sonora (activada y descripción) |
+| `check_video_setup` | Comprueba que el proveedor de vídeo está conectado (Buzzy) |
+| `estimate_production_cost` | Coste real (precio del modelo en Vulcano) de la serie o de los episodios indicados: desglose por episodio, pendiente frente a ya generado, y el modelo efectivo de cada episodio. Los clips encadenados no suman fotograma. No gasta nada |
+
+## Paso 8 · Portada
+
+| Tool | Qué hace |
+|---|---|
+| `generate_cover` 💰 | Genera la portada 9:16 desde un concepto, con las hojas de referencia de los personajes que aparecen |
+| `set_cover` | Guarda como portada la variante aprobada por el usuario |
+
+## Fase B · Storyboard, validación y producción
+
+| Tool | Qué hace |
+|---|---|
+| `plan_shots` | Reemplaza todos los clips de un episodio. Por clip: descripción, duración, personajes, **vestuario de cada personaje** (`wardrobe`: decide qué hoja se adjunta; dos si se transforma), localización, objetos, movimiento de cámara, transición, contexto, lip-sync y líneas de diálogo. Valida la duración contra los límites del modelo de la serie y avisa de cadenas de más de 4 clips. **Estampa en cada clip** el proveedor/modelo/resolución/ratio de los ajustes de producción de la serie: desde ahí, el PLANO es el único dueño de su producción (cambiar luego los ajustes de la serie no afecta a planos ya creados) |
+| `update_shot` | Modifica un solo clip sin replanificar el episodio (también su `wardrobe`) |
+| `approve_storyboard` | Registra que el usuario ha validado el storyboard completo. **Solo** justo después de que lo confirme con sus palabras. Cualquier cambio posterior de contenido anula la validación |
+| `generate_shot` 💰 | Genera UN clip (sin `shot_order`, el que indiques). Si ya tiene clip, no hace nada salvo `regenerate:true`. Si su transición es `continue` y el anterior todavía no está generado, no inventa nada: pide elegir entre generar también los anteriores pendientes de la cadena o generar este con fotograma nuevo (rompe la cadena solo esta vez). **Nunca por iniciativa propia**: exige storyboard validado y `user_confirmed_cost` + `estimated_cost_usd` |
+| `generate_episode` 💰 | Genera los clips PENDIENTES (sin clip, o `clip_stale`) de un episodio, respetando el orden de las cadenas, y monta el vídeo final cuando todos tengan clip. No regenera los ya hechos (usa `generate_shot` con `regenerate:true` sobre ese clip). Mismas condiciones que `generate_shot` |
+| `generate_episodes` 💰 | Igual que `generate_episode` pero para varios episodios o `all:true` (la serie entera) en un solo encargo: un lote por episodio, en orden (el siguiente no empieza hasta que el anterior esté montado), con el mismo tope de 2 clips a la vez entre todos. Sin confirmar, devuelve el coste TOTAL de todos los episodios |
+
+Interno, sin tool para la Dirección IA: al terminar cada clip, el backend **extrae su último fotograma**,
+lo guarda en el clip y lo usa como fotograma inicial del siguiente clip encadenado. El montaje del
+episodio también es automático.
+
+Desde el estudio, los botones Generar/Regenerar de cada clip y "Generar episodio" del nodo llaman a
+estas MISMAS tools (`generate_shot`/`generate_episode`) vía `POST /api/series/[id]/tools/[name]`: mismo
+`run`, mismos validadores, mismo coste. El usuario ve el mismo diálogo de confirmación (coste, avisos,
+o las opciones de la cadena) que tú verías como texto.
+
+## Fase C · Tráiler y difusión
+
+| Tool | Qué hace |
+|---|---|
+| `plan_trailer`, `trim_clip`, `generate_trailer_shot`, `add_title_card`, `merge_trailer` | **Todavía no disponibles.** Hasta que existan, ofrece el plan del tráiler como texto (ver `references/11-trailer.md`), sin llamarlas. |
+| `export_share` | Publica la serie interactiva en un enlace público |

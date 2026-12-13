@@ -29,6 +29,7 @@ import type {
   JobPayload,
   ProviderCapabilities,
 } from "./types";
+import { BASE_VIDEO_COST_PER_SECOND } from "@/lib/pricing/vulcano-prices";
 
 /** Dirección interna de Vulcano (sin credenciales). Gating del router por su presencia. */
 export const VULCANO_URL = process.env.DEDALO_VULCANO_URL;
@@ -38,18 +39,7 @@ const PROVIDER = "grok";
 const MODELO_IMAGEN = "grok_imagine_image";
 const MODELO_VIDEO = "grok_imagine_video_15";
 
-/**
- * Precio $/s de los modelos de vídeo BASE (grok/gemini), por id de modelo. Fuente única de verdad.
- *
- * El gateway HTTP de Vulcano que usa Dédalo NO expone el pricing de los modelos base
- * (`get_models_capabilities` solo trae flags de capacidad, y la ruta de ficha con precio está
- * restringida), así que se mantiene aquí a partir de la ficha de Vulcano. Los ROUTERS sí traen el
- * precio dinámico en `listModels` (→ `catalog_cost`), por lo que no necesitan esta tabla.
- */
-export const BASE_VIDEO_COST_PER_SECOND: Record<string, number> = {
-  grok_imagine_video_15: 0.08,
-  grok_imagine_video_15_lite: 0.02,
-};
+export { BASE_VIDEO_COST_PER_SECOND };
 
 interface VulcanoResult {
   content?: unknown;
@@ -57,7 +47,27 @@ interface VulcanoResult {
   reason?: string;
   detail?: string;
   async_job_struct?: { id?: string };
+  /** Id de auditoría de Vulcano (distinto del id del job), presente al completar. */
+  execution_id?: string;
+  /** Coste REAL de la ejecución (p. ej. `{ total_cost: 0.02 }`), presente al completar. */
+  usage?: { total_cost?: number };
   errors?: unknown;
+}
+
+/** Interpreta el `result` de `tool/get_async_response` como `PollResult` (done/running/failed). */
+function pollResultFromVulcano(result: VulcanoResult, fallbackCost?: number): PollResult {
+  if (result.status === "error") {
+    return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
+  }
+  if (typeof result.content === "string" && result.content.startsWith("http")) {
+    return {
+      status: "done",
+      url: result.content,
+      cost: result.usage?.total_cost ?? fallbackCost,
+      executionId: result.execution_id,
+    };
+  }
+  return { status: "running" };
 }
 
 /**
@@ -88,6 +98,7 @@ async function callVulcano(route: string, body: Record<string, unknown>): Promis
   const brace = text.indexOf("{");
   if (brace < 0) throw new Error(`Vulcano devolvió una respuesta no-JSON (${res.status})`);
   const d = JSON.parse(text.slice(brace)) as { success?: boolean; error?: unknown; result?: VulcanoResult; errors?: unknown };
+  stripInternalFields(d);
 
   const ok = d.success ?? !d.error;
   if (!ok) {
@@ -95,6 +106,19 @@ async function callVulcano(route: string, body: Record<string, unknown>): Promis
     throw new Error("Vulcano no pudo: " + JSON.stringify(errs).slice(0, 300));
   }
   return d.result ?? {};
+}
+
+/**
+ * Quita de la respuesta de Vulcano los campos internos que no usamos y que no deben circular por
+ * Dedalo (ni en errores, ni en logs, ni en BD): `async_job_struct.script` (línea de comandos y rutas
+ * del servidor de Vulcano) y `raw_driver_response` (copia cruda de la respuesta del driver, que
+ * repite ese mismo `script`). De `async_job_struct` solo necesitamos el `id`.
+ */
+function stripInternalFields(d: { result?: VulcanoResult }): void {
+  const r = d.result as (VulcanoResult & { raw_driver_response?: unknown }) | undefined;
+  if (!r) return;
+  delete r.raw_driver_response;
+  if (r.async_job_struct) r.async_job_struct = { id: r.async_job_struct.id };
 }
 
 /** Normaliza el ratio a los que acepta Vulcano; cae a 9:16 (vertical, por defecto en Dedalo). */
@@ -216,6 +240,20 @@ function applyImageProviderParams(provider: string, body: Record<string, unknown
   }
 }
 
+/**
+ * Duración máxima (segundos) de un clip de Grok Imagine Video 1.5 vía Vulcano.
+ *
+ * No hay forma de consultar el límite real en tiempo de ejecución: el gateway HTTP de Vulcano que
+ * usa Dédalo no expone esta ficha (ver nota de `BASE_VIDEO_COST_PER_SECOND` más arriba), y las dos
+ * fuentes que sí tenemos no coinciden:
+ *   - xAI (el fabricante) documenta hasta 15s para Grok Imagine Video 1.5.
+ *   - El gateway de Vulcano acepta `duration_seconds` entre 1 y 30 sin validar contra el modelo real
+ *     (lo recorta/pasa tal cual; no sabemos si el modelo lo soporta o lo trunca en silencio).
+ * Por eso queda configurable por entorno, con 10s por defecto: más conservador que los 15s que
+ * promete xAI, hasta confirmar contra Vulcano cuál es el límite real que no falla ni trunca.
+ */
+const GROK_VIDEO_MAX_DURATION_SECONDS = Number(process.env.DEDALO_GROK_VIDEO_MAX_DURATION_SECONDS) || 10;
+
 export class VulcanoVideoProvider implements VideoProvider {
   name = "vulcano";
 
@@ -229,7 +267,7 @@ export class VulcanoVideoProvider implements VideoProvider {
           display_name: "Grok Imagine Video 1.5",
           resolutions: ["480p", "720p", "1080p"],
           ratios: ["9:16", "16:9", "1:1"],
-          durations: { min: 1, max: 10 },
+          durations: { min: 1, max: GROK_VIDEO_MAX_DURATION_SECONDS },
           generation_modes: ["t2v", "i2v"],
           cost_per_second: BASE_VIDEO_COST_PER_SECOND[MODELO_VIDEO],
           supports_audio: true, // Grok Imagine Video 1.5 genera audio y diálogo de forma nativa (sin flag)
@@ -273,14 +311,7 @@ export class VulcanoVideoProvider implements VideoProvider {
     const result = await callVulcano("tool/get_async_response", {
       result: { async_job_struct: { id: extId } },
     });
-
-    if (result.status === "error") {
-      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
-    }
-    if (typeof result.content === "string" && result.content.startsWith("http")) {
-      return { status: "done", url: result.content };
-    }
-    return { status: "running" };
+    return pollResultFromVulcano(result);
   }
 }
 
@@ -328,6 +359,10 @@ export class VulcanoImageProvider implements ImageProvider {
       config: { provider, model },
       prompt: job.prompt,
       aspect_ratio: normalizeRatio(job.aspect_ratio ?? "1:1"),
+      // Siempre asíncrono (decisión 2 de la spec del motor de jobs): Grok/ImageRouter pueden seguir
+      // respondiendo con la URL directa pese a pedirlo (se trata como hecho al momento, ver abajo),
+      // pero el camino normal es guardar `ext_job_id` y sondear, igual que vídeo.
+      asynchronous_method: true,
     };
     if (hasImage) body.image = imageInput;
 
@@ -337,33 +372,27 @@ export class VulcanoImageProvider implements ImageProvider {
     const result = await callVulcano(hasImage ? "model/ImageToImage" : "model/TextToImage", body);
     const catalog = typeof job.catalog_cost === "number" ? (job.catalog_cost as number) : 0.075;
 
-    // Grok/ImageRouter devuelven la URL directa (síncrono). Wiro es asíncrono → async_job_struct.id.
+    const extId = result.async_job_struct?.id;
+    if (extId) return { extId, cost: catalog };
+    // Defensivo: si el proveedor respondiera igualmente con la URL directa pese a pedir asíncrono,
+    // se trata como hecho al instante (no es el camino normal, pero no debe romper el job).
     const url = result.content;
     if (typeof url === "string" && url.startsWith("http")) {
       return { extId: `sync:${url}`, cost: catalog };
     }
-    const extId = result.async_job_struct?.id;
-    if (extId) return { extId, cost: catalog };
     throw new Error("Vulcano no devolvió ni URL de imagen ni async_job_struct.id");
   }
 
   async poll(extId: string): Promise<PollResult> {
-    // El coste ya lo fijó submit (catalog_cost del modelo: Grok 0.075, nano-banana ~0.034). No lo
-    // machacamos aquí: al no devolver `cost`, el tick conserva el cost_usd registrado al encolar.
     if (extId.startsWith("sync:")) {
+      // El coste ya lo fijó submit (catalog_cost del modelo). Camino defensivo (ver submit): sin
+      // usage.total_cost real porque nunca se sondeó, se conserva el estimado.
       return { status: "done", url: extId.slice("sync:".length) };
     }
-    // Por robustez: si alguna vez llegara async, se consulta igual.
     const result = await callVulcano("tool/get_async_response", {
       result: { async_job_struct: { id: extId } },
     });
-    if (result.status === "error") {
-      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
-    }
-    if (typeof result.content === "string" && result.content.startsWith("http")) {
-      return { status: "done", url: result.content };
-    }
-    return { status: "running" };
+    return pollResultFromVulcano(result);
   }
 }
 

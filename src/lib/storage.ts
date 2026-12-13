@@ -5,6 +5,20 @@
  * que caducan a las pocas horas. Si las guardamos tal cual, las imágenes/vídeos dejan de verse.
  * Aquí descargamos el asset y lo subimos a S3 con acceso público, devolviendo una URL permanente.
  *
+ * ## Estructura de rutas (obligatoria para todo lo que pertenezca a un proyecto)
+ * Todo asset de una serie va bajo `<DEDALO_S3_PREFIX>/projects/<project_id>/<carpeta>/<fichero>`
+ * (`project_id` = `Series.id`). Carpetas exactas (ver `AssetFolder`):
+ *   - `character`      retratos y hojas de personaje (incluidas las de vestuarios/variantes)
+ *   - `localizations`  imágenes y hojas de localizaciones
+ *   - `props`          imágenes y hojas de objetos
+ *   - `clips`          fotogramas compuestos, fotogramas iniciales/finales extraídos, vídeos de
+ *                       clip y el montaje del episodio (`episode-<código>.mp4`)
+ *   - `cover`          portada de la serie
+ * Fuera de `projects/` solo quedan `styles/` (catálogo de estilos, `scripts/visual-styles`) y
+ * `share/` (exports públicos) — ninguno de los dos pasa por `persistAsset`/`buildAssetKey`.
+ * `buildAssetKey` es la única función que debe construir estas rutas (pura, sin I/O: la prueba
+ * la ejercita directamente sin subir nada).
+ *
  * Configuración por entorno:
  *   DEDALO_S3_BUCKET       nombre del bucket (p. ej. test-mcalleja-contents)
  *   DEDALO_S3_PUBLIC_BASE  base pública (p. ej. https://test-mcalleja-contents.s3.amazonaws.com)
@@ -43,6 +57,19 @@ function s3(): S3Client {
     region: REGION,
     ...(PROFILE ? { credentials: fromIni({ profile: PROFILE }) } : {}),
   }));
+}
+
+/** Carpetas válidas dentro de `projects/<project_id>/` (ver cabecera del fichero). */
+export type AssetFolder = "character" | "localizations" | "props" | "clips" | "cover";
+
+/**
+ * Construye la clave (key) de un asset de proyecto: `projects/<projectId>/<folder>/<filename>`.
+ * Pura y sin I/O (no sube nada): el prefijo de bucket (`DEDALO_S3_PREFIX`) se añade aparte, al subir.
+ */
+export function buildAssetKey(projectId: string, folder: AssetFolder, filename: string): string {
+  const safeProject = String(projectId).replace(/^\/+|\/+$/g, "");
+  const safeFile = String(filename).replace(/^\/+/, "");
+  return `projects/${safeProject}/${folder}/${safeFile}`;
 }
 
 /** ¿Hay S3 configurado? (bucket + base pública) */
@@ -154,7 +181,21 @@ export async function putPublicObject(key: string, body: string | Buffer, conten
   return `/${cleanKey}`;
 }
 
-export async function persistAsset(url: string, kind = "asset"): Promise<string> {
+/**
+ * Descarga el asset de `url` y lo sube a almacenamiento permanente, bajo
+ * `projects/<projectId>/<folder>/<filename>` (ver cabecera del fichero). Si S3 no está configurado,
+ * la URL no es efímera, o algo falla, devuelve `url` sin tocar (nunca rompe la generación).
+ *
+ * @param url            URL de origen (CDN temporal del proveedor).
+ * @param opts.projectId id de la serie dueña del asset.
+ * @param opts.folder    carpeta del proyecto (`character`, `localizations`, `props`, `clips`, `cover`).
+ * @param opts.filename  nombre de fichero explícito (p. ej. `episode-E2.mp4`); por defecto un uuid con
+ *                       la extensión detectada del content-type/URL.
+ */
+export async function persistAsset(
+  url: string,
+  opts: { projectId: string; folder: AssetFolder; filename?: string },
+): Promise<string> {
   if (!url || !storageEnabled() || !isEphemeral(url)) return url;
   try {
     const res = await fetch(url);
@@ -162,29 +203,29 @@ export async function persistAsset(url: string, kind = "asset"): Promise<string>
     const ct = res.headers.get("content-type") || "application/octet-stream";
     const body = Buffer.from(await res.arrayBuffer());
     const ext = extFromContentType(ct) || extFromUrl(url) || "bin";
-    const safeKind = kind.replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "asset";
-    const name = `${randomUUID()}.${ext}`;
+    const name = opts.filename ?? `${randomUUID()}.${ext}`;
+    const key = buildAssetKey(opts.projectId, opts.folder, name);
 
     // Backend S3 (si está activado y configurado).
     if (STORE === "s3" && s3Configured()) {
-      const key = `${PREFIX}/${safeKind}/${name}`;
+      const fullKey = `${PREFIX}/${key}`;
       await s3().send(
         new PutObjectCommand({
           Bucket: BUCKET,
-          Key: key,
+          Key: fullKey,
           Body: body,
           ContentType: ct,
           ...(ACL ? { ACL: ACL as ObjectCannedACL } : {}),
         }),
       );
-      return `${PUBLIC_BASE}/${key}`;
+      return `${PUBLIC_BASE}/${fullKey}`;
     }
 
-    // Backend local: public/assets/<kind>/<uuid>.<ext> → URL relativa permanente.
-    const dir = path.join(process.cwd(), "public", "assets", safeKind);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, name), body);
-    return `/assets/${safeKind}/${name}`;
+    // Backend local: public/<key> → URL relativa permanente.
+    const dest = path.join(process.cwd(), "public", key);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, body);
+    return `/${key}`;
   } catch (e) {
     console.error(`[storage] persistAsset falló (${url.slice(0, 60)}…), se mantiene la URL original:`, e);
     return url; // nunca romper la generación por un fallo de persistencia

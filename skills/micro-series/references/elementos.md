@@ -1,0 +1,95 @@
+# Método común · Crear un elemento visual consistente
+
+Vale para **personajes, localizaciones y objetos clave**. Léelo antes de crear el primer elemento.
+Las particularidades de cada tipo (qué preguntar, qué prompt de hoja usar) están en
+`03-personajes.md`, `04-localizaciones.md` y `05-objetos.md`.
+
+> El usuario también puede crear, editar y generar estos elementos a mano desde las pestañas
+> "Personajes", "Localizaciones" y "Objetos" del estudio (incluido "Completar con IA" para que tú
+> mismo propongas una ficha a partir de una descripción libre). Usan las MISMAS tools que tú: si el
+> usuario ya ha creado algo ahí, consulta la serie (`get_series_overview`) antes de crear duplicados y
+> sigue a partir de lo que ya exista.
+
+## Por qué hace falta un método
+
+**El modelo de imagen no tiene memoria.** Cada generación empieza desde cero. Lo único que une todas
+las generaciones de un personaje en una sola persona es:
+
+1. **El prompt escrito**, cuanto más preciso mejor (rostro, pelo, vestuario, cámara), y
+2. **Una hoja de referencia** que se pasa como imagen a todas las generaciones posteriores, para que
+   el modelo no tenga que adivinar cómo es de perfil o de espaldas.
+
+Si el modelo tiene que adivinar un ángulo, lo adivinará distinto cada vez. Por eso se crea la hoja
+**una sola vez** y se reutiliza siempre.
+
+Cada generación (maestra u hoja) es un job: encárgala y síguela con `wait_for_jobs` antes de
+enseñarla (nunca digas "se está generando" y sigas sin más) — método completo en
+`13-seguimiento-trabajos.md`.
+
+## Los cuatro pasos
+
+### 1. Ficha → prompt bloqueado (gratis)
+
+Con la ficha del elemento (lo que dio el usuario + lo que completaste tú), escribe un **prompt
+bloqueado**: **un único párrafo en inglés, sin viñetas**, que fije cada capa visual. Es el núcleo
+reutilizable de todo lo que se genere de ese elemento. Guárdalo en el elemento (`locked_prompt`).
+
+- Respeta el **medium** del estilo visual (paso 2): fotorrealista, ilustrado, 3D…
+- Fondo **neutro de estudio con luz suave y uniforme** para personajes y objetos (la hoja tiene que
+  aislar al elemento, no al mundo). Las localizaciones son la excepción: ellas son el mundo.
+
+### 2. Imagen maestra (cuesta dinero: pide aprobación)
+
+Genera la imagen maestra con el prompt bloqueado:
+
+- **Modelo:** Nano Banana (`google/nano-banana-3` vía Wiro), **calidad 2K**, TextToImage.
+- Personaje → retrato frontal. Localización → plano general del lugar. Objeto → foto de producto.
+- **Muéstrala al usuario.** Si no le convence, **corrige el prompt** y regenera la maestra. No pases a
+  la hoja con una maestra que no está aprobada: la hoja copia todo, también los errores.
+
+### 3. Hoja de referencia (cuesta dinero: va en la misma aprobación)
+
+Genera la hoja con **la imagen maestra como referencia** (ImageToImage, mismo modelo, 2K) y el prompt
+de hoja de cada tipo de elemento. Así la hoja reproduce **la misma** persona, lugar u objeto desde
+todos los ángulos, con la misma luz.
+
+### 4. Guardar como elemento
+
+Guarda la hoja en el elemento. A partir de ahí el elemento se invoca **por su nombre** (`@nombre`) en
+cualquier prompt de imagen o vídeo, en lugar de volver a describirlo:
+
+- En la planificación de clips, lista los elementos del plano (`characters`, `location`, `props`) con
+  su nombre exacto. El backend adjunta sus hojas y compone el fotograma inicial con ellas.
+- En el texto del clip, nómbralos tal como están guardados.
+
+> **Cómo se usan las hojas en la generación.** Con Grok vía Vulcano, el vídeo solo acepta **una**
+> imagen de entrada (el fotograma inicial). Por eso las hojas no van al vídeo directamente: se usan
+> para **componer el fotograma inicial** con Nano Banana multi-referencia, y ese fotograma es el que
+> anima Grok. El backend lo hace solo. Ver `07-produccion.md`.
+
+## Coste y aprobación
+
+- Cada elemento son **2 imágenes** (maestra + hoja), ~0,034 $ cada una con Nano Banana 2K.
+- Cuando el usuario termine de definir una tanda de elementos, ofrece generarlas todas juntas con su
+  coste total: «Sí, genera las imágenes (≈ X $)» · «Más tarde».
+- Si el usuario elige «más tarde», el elemento queda creado con su prompt bloqueado y se puede seguir
+  con el guion. Recuérdalo antes de planificar clips: **sin hojas no hay consistencia**.
+
+## Que no parezca generado por IA
+
+Corrígelo **en el prompt**, no después:
+
+- Piel: poros visibles, pecas suaves, alguna imperfección natural.
+- Un **detalle asimétrico** (una cicatriz en una ceja, un mechón rebelde, un pendiente en un solo lado).
+- Luz que viene de **una dirección concreta**, no "iluminación perfecta".
+
+Si en una imagen terminada solo está mal la luz, se puede **reiluminar sin regenerarla** con
+`relight_image` (IC-Light v2), que cambia la luz sin tocar la composición.
+
+## Errores típicos
+
+- Generar la hoja directamente desde texto, sin imagen maestra: cada panel sale una persona distinta.
+- Pasar a la hoja sin que el usuario haya aprobado la maestra.
+- Retratos fotorrealistas en una serie de estilo ilustrado (o al revés).
+- Describir de nuevo al personaje en cada clip con palabras distintas a las del prompt bloqueado. Si
+  repites rasgos en un clip, usa **las mismas palabras** del prompt bloqueado.

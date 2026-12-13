@@ -103,3 +103,32 @@ body {
 
 /* React Flow en oscuro */
 .react-flow__attribution { display: none; }
+
+/* ── Chat del Director ──────────────────────────────────────────────────── */
+/* Caret sutil al final del texto que se está escribiendo. */
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--foreground);
+  animation: dedalo-caret-blink 1s steps(1) infinite;
+}
+@keyframes dedalo-caret-blink {
+  50% { opacity: 0; }
+}
+
+/* "Pensando…" con un brillo que recorre el texto, sin contenido de razonamiento visible. */
+.shimmer-text {
+  background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--foreground) 50%, var(--muted-foreground) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: dedalo-shimmer 1.6s linear infinite;
+}
+@keyframes dedalo-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

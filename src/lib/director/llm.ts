@@ -2,6 +2,12 @@
  * Abstracción del LLM del Director (LlmProvider).
  * Backends: bedrock (por defecto, como Trazzo), anthropic (clave directa), demo (sin credenciales).
  * Expone un turno con streaming y tool-calling, agnóstico del proveedor.
+ *
+ * Streaming "a lo Claude": además del texto, informa de cuándo el modelo razona (thinking), cuándo
+ * empieza a escribir y cuándo abre/cierra una tool (para que el runner pueda emitir
+ * status/step_start/step_update sin esperar a que la tool termine). Ver los eventos del SDK
+ * verificados en `node_modules/@anthropic-ai/sdk/lib/MessageStream.d.ts` y
+ * `node_modules/@anthropic-ai/sdk/resources/messages/messages.d.ts`.
  */
 import type { ToolDef } from "./tools";
 
@@ -20,11 +26,19 @@ export interface LlmTurnResult {
   costUsd: number;
 }
 
+export type LlmStatus = "thinking" | "writing";
+
 export interface LlmTurnOptions {
   system: string;
   messages: unknown[];
   tools: ToolDef[];
+  /** Cambios de estado del turno (para pintar "Pensando…" / "Escribiendo…" en el chat). */
+  onStatus?: (status: LlmStatus) => void;
   onText?: (chunk: string) => void;
+  /** El modelo abrió el bloque de una tool: todavía no se conocen sus argumentos (step_start). */
+  onToolStart?: (call: { id: string; name: string }) => void;
+  /** Los argumentos de la tool ya se conocen completos (step_update). */
+  onToolReady?: (call: LlmToolCall) => void;
   signal?: AbortSignal;
 }
 
@@ -47,17 +61,60 @@ function costOf(model: string, usage: { input_tokens?: number; output_tokens?: n
   return ((usage.input_tokens ?? 0) * p.in + (usage.output_tokens ?? 0) * p.out) / 1_000_000;
 }
 
+const EPHEMERAL_CACHE = { type: "ephemeral" as const };
+
+/**
+ * Convierte las tools al formato de la API, con un `cache_control` en la ÚLTIMA (cachea el bloque
+ * completo de definiciones mientras no cambien). Campo verificado en `Tool.cache_control` de
+ * `resources/messages/messages.d.ts`.
+ */
 function toAnthropicTools(tools: ToolDef[]) {
-  return tools.map((t) => ({
+  return tools.map((t, idx) => ({
     name: t.name,
     description: t.description,
     input_schema: t.jsonSchema,
+    ...(idx === tools.length - 1 ? { cache_control: EPHEMERAL_CACHE } : {}),
   }));
+}
+
+/** System como bloque de texto con cache_control (campo `system?: string | Array<TextBlockParam>`). */
+function toAnthropicSystem(system: string) {
+  return [{ type: "text" as const, text: system, cache_control: EPHEMERAL_CACHE }];
+}
+
+type RawMsg = { role: "user" | "assistant"; content: unknown };
+
+/** Añade un cache_control al último bloque de contenido de un mensaje (sin mutar el original). */
+function withCacheControlOnMessage(m: RawMsg): RawMsg {
+  if (typeof m.content === "string") {
+    return { ...m, content: [{ type: "text", text: m.content, cache_control: EPHEMERAL_CACHE }] };
+  }
+  if (Array.isArray(m.content) && m.content.length > 0) {
+    const content = m.content.slice();
+    const last = content.length - 1;
+    content[last] = { ...(content[last] as Record<string, unknown>), cache_control: EPHEMERAL_CACHE };
+    return { ...m, content };
+  }
+  return m;
+}
+
+/**
+ * Marca un punto de caché en el PENÚLTIMO mensaje: todo lo anterior (incluido ese mensaje) queda
+ * disponible para reutilizarse en la siguiente llamada del mismo turno (hasta 8) y en turnos
+ * siguientes, mientras el único mensaje "nuevo" de cada llamada sea el último. Nunca muta
+ * `messages` ni los objetos que contiene (son los que persisten en el Repo).
+ */
+function withConversationCacheBreakpoint(messages: unknown[]): unknown[] {
+  if (messages.length < 2) return messages;
+  const idx = messages.length - 2;
+  const out = messages.slice();
+  out[idx] = withCacheControlOnMessage(out[idx] as RawMsg);
+  return out;
 }
 
 /** Núcleo compartido por bedrock y anthropic (ambos exponen client.messages.stream). */
 async function runWithClient(
-  client: { messages: { stream: (p: unknown) => AnthropicStream } },
+  client: { messages: { stream: (p: unknown, o?: { signal?: AbortSignal }) => AnthropicStream } },
   model: string,
   effort: string,
   opts: LlmTurnOptions,
@@ -67,14 +124,41 @@ async function runWithClient(
     max_tokens: 8000,
     thinking: { type: "adaptive" },
     output_config: { effort },
-    system: opts.system,
-    messages: opts.messages,
+    system: toAnthropicSystem(opts.system),
+    messages: withConversationCacheBreakpoint(opts.messages),
     tools: toAnthropicTools(opts.tools),
     tool_choice: { type: "auto" }, // Opus 5.5 rechaza el forzado
   };
 
-  const stream = client.messages.stream(params as unknown as never);
-  if (opts.onText) stream.on("text", (t: string) => opts.onText!(t));
+  opts.onStatus?.("thinking");
+
+  const stream = client.messages.stream(params as unknown as never, { signal: opts.signal });
+
+  let wroteFirstText = false;
+
+  stream.on("streamEvent", (ev: RawStreamEvent) => {
+    if (ev.type !== "content_block_start") return;
+    const block = ev.content_block;
+    if (!block) return;
+    if (block.type === "thinking") {
+      opts.onStatus?.("thinking");
+    } else if (block.type === "tool_use" && block.id && block.name) {
+      opts.onToolStart?.({ id: block.id, name: block.name });
+    }
+  });
+  stream.on("text", (t: string) => {
+    if (!wroteFirstText) {
+      wroteFirstText = true;
+      opts.onStatus?.("writing");
+    }
+    opts.onText?.(t);
+  });
+  stream.on("contentBlock", (block: RawContentBlock) => {
+    if (block.type === "tool_use" && block.id && block.name) {
+      opts.onToolReady?.({ id: block.id, name: block.name, input: (block.input ?? {}) as Record<string, unknown> });
+    }
+  });
+
   const msg = await stream.finalMessage();
 
   const content = (msg.content ?? []) as Array<Record<string, unknown>>;
@@ -83,25 +167,52 @@ async function runWithClient(
     .filter((b) => b.type === "tool_use")
     .map((b) => ({ id: b.id as string, name: b.name as string, input: (b.input ?? {}) as Record<string, unknown> }));
 
+  const usage = msg.usage as
+    | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }
+    | undefined;
+  if (usage) {
+    console.log(
+      `[director] usage modelo=${model} in=${usage.input_tokens ?? 0} out=${usage.output_tokens ?? 0} ` +
+        `cache_read=${usage.cache_read_input_tokens ?? 0} cache_creation=${usage.cache_creation_input_tokens ?? 0}`,
+    );
+  }
+
   return {
     content,
     text,
     toolCalls,
     stopReason: (msg.stop_reason as string) ?? null,
-    costUsd: costOf(model, msg.usage as { input_tokens?: number; output_tokens?: number }),
+    costUsd: costOf(model, usage),
   };
 }
 
+interface RawContentBlock {
+  type: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  [k: string]: unknown;
+}
+interface RawStreamEvent {
+  type: string;
+  index?: number;
+  content_block?: RawContentBlock & { id: string; name: string };
+  [k: string]: unknown;
+}
 interface AnthropicStream {
   on(event: "text", cb: (t: string) => void): void;
-  finalMessage(): Promise<{ content: unknown[]; stop_reason: string | null; usage?: { input_tokens?: number; output_tokens?: number } }>;
+  on(event: "streamEvent", cb: (ev: RawStreamEvent) => void): void;
+  on(event: "contentBlock", cb: (block: RawContentBlock) => void): void;
+  finalMessage(): Promise<{ content: unknown[]; stop_reason: string | null; usage?: Record<string, unknown> }>;
 }
 
 class BedrockProvider implements LlmProvider {
   readonly kind = "bedrock";
   readonly model = process.env.DEDALO_LLM_MODEL || "us.anthropic.claude-opus-5-5";
+  // Esfuerzo de razonamiento del modelo (bajo = más rápido/barato, alto = más lento/caro pero más
+  // cuidadoso). Configurable sin tocar código; por defecto se mantiene "medium" como hasta ahora.
   private effort = process.env.DEDALO_LLM_EFFORT || "medium";
-  private clientPromise: Promise<{ messages: { stream: (p: unknown) => AnthropicStream } }> | null = null;
+  private clientPromise: Promise<{ messages: { stream: (p: unknown, o?: { signal?: AbortSignal }) => AnthropicStream } }> | null = null;
 
   private async client() {
     if (!this.clientPromise) {
@@ -111,7 +222,7 @@ class BedrockProvider implements LlmProvider {
         (m) =>
           new m.AnthropicBedrock({
             awsRegion: process.env.AWS_REGION || "us-east-1",
-          }) as unknown as { messages: { stream: (p: unknown) => AnthropicStream } },
+          }) as unknown as { messages: { stream: (p: unknown, o?: { signal?: AbortSignal }) => AnthropicStream } },
       );
     }
     return this.clientPromise;
@@ -126,12 +237,15 @@ class AnthropicProvider implements LlmProvider {
   readonly kind = "anthropic";
   readonly model = process.env.DEDALO_LLM_MODEL || "claude-opus-5-5";
   private effort = process.env.DEDALO_LLM_EFFORT || "medium";
-  private clientPromise: Promise<{ messages: { stream: (p: unknown) => AnthropicStream } }> | null = null;
+  private clientPromise: Promise<{ messages: { stream: (p: unknown, o?: { signal?: AbortSignal }) => AnthropicStream } }> | null = null;
 
   private async client() {
     if (!this.clientPromise) {
       this.clientPromise = import("@anthropic-ai/sdk").then(
-        (m) => new m.default({ apiKey: process.env.ANTHROPIC_API_KEY }) as unknown as { messages: { stream: (p: unknown) => AnthropicStream } },
+        (m) =>
+          new m.default({ apiKey: process.env.ANTHROPIC_API_KEY }) as unknown as {
+            messages: { stream: (p: unknown, o?: { signal?: AbortSignal }) => AnthropicStream };
+          },
       );
     }
     return this.clientPromise;
@@ -151,6 +265,7 @@ class DemoProvider implements LlmProvider {
       "🎬 Estoy en **modo demo** (sin credenciales de LLM). Para que yo (el Director) cree la " +
       "serie de verdad, pon `DEDALO_LLM=bedrock` y tus credenciales AWS en `.env.local`. " +
       "Mientras tanto puedes explorar la UI y el grafo de ejemplo.";
+    opts.onStatus?.("writing");
     if (opts.onText) for (const w of msg.split(" ")) opts.onText(w + " ");
     return { content: [{ type: "text", text: msg }], text: msg, toolCalls: [], stopReason: "end_turn", costUsd: 0 };
   }

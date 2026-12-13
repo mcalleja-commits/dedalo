@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Network, FileText, Users, MapPin, History, Play, ArrowLeft } from "lucide-react";
+import { Plus, Network, FileText, Users, MapPin, Package, Play, ArrowLeft } from "lucide-react";
 import { LogoMark } from "@/components/brand/Logo";
 import { useStudio, type StudioView } from "@/lib/store";
 import { useJobsPolling } from "@/lib/useJobsPolling";
@@ -12,32 +12,36 @@ import { Inspector } from "./Inspector";
 import { ScriptView } from "./ScriptView";
 import { CharactersView } from "./CharactersView";
 import { LocationsView } from "./LocationsView";
-import { HistoryView } from "./HistoryView";
+import { PropsView } from "./PropsView";
 import { PlayerView } from "./PlayerView";
 import { Lightbox } from "./Lightbox";
 import { NodeModal } from "./NodeModal";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ToolConfirmDialog } from "./ToolConfirmDialog";
+import { ProductionQueuePanel } from "./ProductionQueuePanel";
 import { UserInfo } from "./UserInfo";
 import { Button } from "@/components/ui/button";
 import { usd } from "@/lib/utils";
-import type { Series, SeriesType } from "@/lib/types";
+import type { Series } from "@/lib/types";
+import type { SkillUi } from "@/lib/skills/loader";
 
 const TABS: { id: StudioView; label: string; icon: React.ReactNode }[] = [
   { id: "graph", label: "Grafo", icon: <Network className="size-4" /> },
   { id: "script", label: "Guion", icon: <FileText className="size-4" /> },
   { id: "characters", label: "Personajes", icon: <Users className="size-4" /> },
   { id: "locations", label: "Localizaciones", icon: <MapPin className="size-4" /> },
-  { id: "history", label: "Historial", icon: <History className="size-4" /> },
+  { id: "props", label: "Objetos", icon: <Package className="size-4" /> },
   { id: "player", label: "Reproducir", icon: <Play className="size-4" /> },
 ];
 
 interface StudioClientProps {
   initialProjectId?: string | null;
-  initialType?: SeriesType;
+  /** Chip, placeholder e ideas de arranque del chat: datos de la skill, leídos server-side (`skills/micro-series/manifest.json`). */
+  skillUi?: SkillUi;
 }
 
-export function StudioClient({ initialProjectId, initialType }: StudioClientProps) {
-  const { seriesId, setSeries, loadGraph, cost, graph, view, setView, setInitialType, resetStudio, jobs, resumeIfActive, loadChat } = useStudio();
+export function StudioClient({ initialProjectId, skillUi }: StudioClientProps) {
+  const { seriesId, setSeries, loadGraph, cost, graph, view, setView, resetStudio, jobs, resumeIfActive, loadChat } = useStudio();
 
   // Tiempo real acumulado de toda la producción (generaciones + regeneraciones terminadas).
   const prodSecs = totalProductionSecs(jobs);
@@ -55,10 +59,8 @@ export function StudioClient({ initialProjectId, initialType }: StudioClientProp
       // Restaura el hilo del chat y, si el Director quedó trabajando (el usuario salió y volvió),
       // reengancha el stream para mostrar "Trabajando" y recuperar los deltas/tools en vivo.
       void loadChat(initialProjectId).then(() => resumeIfActive());
-    } else if (initialType) {
-      setInitialType(initialType);
     }
-  }, [initialProjectId, initialType, resetStudio, setSeries, loadGraph, setInitialType, resumeIfActive, loadChat]);
+  }, [initialProjectId, resetStudio, setSeries, loadGraph, resumeIfActive, loadChat]);
 
   // En la creación (`/studio/[tipo]/new`): en cuanto el Director IA conoce el id del proyecto,
   // cambia la URL a `/studio/[id]` SIN recargar (window.history.replaceState, patrón de Next para
@@ -104,6 +106,7 @@ export function StudioClient({ initialProjectId, initialType }: StudioClientProp
               Producción: <b className="text-foreground">{fmtSecs(prodSecs)}</b>
             </span>
           )}
+          <ProductionQueuePanel />
           <UserInfo />
         </div>
       </header>
@@ -111,22 +114,25 @@ export function StudioClient({ initialProjectId, initialType }: StudioClientProp
       {/* Workspace */}
       <div className="flex min-h-0 flex-1">
         <aside className="w-[380px] shrink-0 border-r border-border">
-          <ChatPanel />
+          <ChatPanel skillUi={skillUi} />
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
           {/* Conmutador de vistas */}
-          <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
+          <div className="@container flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-3 py-1.5 [scrollbar-width:none]">
             {TABS.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setView(t.id)}
                 disabled={!hasSeries}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition disabled:opacity-40 ${
+                title={t.label}
+                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition disabled:opacity-40 ${
                   view === t.id ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-card hover:text-foreground"
                 }`}
               >
-                {t.icon} {t.label}
+                {t.icon}
+                {/* Columna estrecha: las pestañas inactivas se quedan en icono (el nombre va en el title). */}
+                <span className={view === t.id ? "" : "hidden @[46rem]:inline"}>{t.label}</span>
               </button>
             ))}
           </div>
@@ -140,7 +146,7 @@ export function StudioClient({ initialProjectId, initialType }: StudioClientProp
               : view === "script" ? <div className="h-full overflow-y-auto"><ScriptView /></div>
               : view === "characters" ? <div className="h-full overflow-y-auto"><CharactersView /></div>
               : view === "locations" ? <div className="h-full overflow-y-auto"><LocationsView /></div>
-              : view === "history" ? <div className="h-full overflow-y-auto"><HistoryView /></div>
+              : view === "props" ? <div className="h-full overflow-y-auto"><PropsView /></div>
               : <PlayerView />}
           </div>
         </main>
@@ -152,6 +158,7 @@ export function StudioClient({ initialProjectId, initialType }: StudioClientProp
       <Lightbox />
       <NodeModal />
       <ConfirmDialog />
+      <ToolConfirmDialog />
     </div>
   );
 }

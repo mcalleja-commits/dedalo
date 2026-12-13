@@ -1,0 +1,78 @@
+/**
+ * Selección pura de qué jobs `queued` puede arrancar el motor en este tick, respetando:
+ *   - `DEDALO_MAX_DIRECT_JOBS` (por defecto 6): tope global de acciones directas (batch_id null)
+ *     en curso (`submitting`/`running`/`persisting`) a la vez.
+ *   - `DEDALO_MAX_BATCH_CLIPS` (por defecto 2): tope global de "clips" en curso entre TODOS los
+ *     lotes. Un clip = fotograma + vídeo del mismo plano (cuentan como una sola unidad: si el
+ *     fotograma de un plano ya está en curso, su vídeo puede arrancar sin ocupar un segundo hueco).
+ *   - Los jobs sin `shot_id` de un lote (p. ej. el merge) no están sujetos al tope de clips: solo
+ *     esperan sus dependencias.
+ *
+ * No toca el repo ni hace I/O: recibe listas ya cargadas y devuelve qué `Job[]` arrancar. Así es
+ * trivial de testear con fixtures en memoria.
+ */
+import type { Job, JobStatus } from "@/lib/types";
+
+const IN_FLIGHT: readonly JobStatus[] = ["submitting", "running", "persisting"];
+
+export function maxDirectJobs(): number {
+  const v = Number(process.env.DEDALO_MAX_DIRECT_JOBS);
+  return Number.isFinite(v) && v > 0 ? v : 6;
+}
+
+export function maxBatchClips(): number {
+  const v = Number(process.env.DEDALO_MAX_BATCH_CLIPS);
+  return Number.isFinite(v) && v > 0 ? v : 2;
+}
+
+function byOrder(a: Job, b: Job): number {
+  if (a.batch_id !== b.batch_id) return (a.batch_id ?? "").localeCompare(b.batch_id ?? "");
+  return (a.order_index ?? 0) - (b.order_index ?? 0);
+}
+
+/**
+ * Dado el conjunto de jobs ACTIVOS (no terminales) de todo el motor y los `queued` ya elegibles
+ * (dependencias satisfechas), decide cuáles arrancar ahora. `activeJobs` debe incluir los propios
+ * `queuedReady` (para poder calcular "quién sigue en curso").
+ */
+export function selectStartable(queuedReady: Job[], activeJobs: Job[]): Job[] {
+  const inFlight = (j: Job) => IN_FLIGHT.includes(j.status);
+
+  const directInFlight = activeJobs.filter((j) => !j.batch_id && inFlight(j)).length;
+  let directSlots = Math.max(0, maxDirectJobs() - directInFlight);
+
+  const batchShotsInFlight = new Set(
+    activeJobs.filter((j) => j.batch_id && j.shot_id && inFlight(j)).map((j) => j.shot_id as string),
+  );
+  let batchSlots = Math.max(0, maxBatchClips() - batchShotsInFlight.size);
+
+  const result: Job[] = [];
+
+  const directQueued = queuedReady.filter((j) => !j.batch_id).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const j of directQueued) {
+    if (directSlots <= 0) break;
+    result.push(j);
+    directSlots--;
+  }
+
+  const batchQueued = queuedReady.filter((j) => j.batch_id).sort(byOrder);
+  for (const j of batchQueued) {
+    if (!j.shot_id) {
+      // Merge u otro job de lote sin plano propio: no ocupa hueco de clip, solo espera dependencias.
+      result.push(j);
+      continue;
+    }
+    if (batchShotsInFlight.has(j.shot_id)) {
+      result.push(j); // su clip ya ocupaba hueco (p. ej. el vídeo de un plano cuyo fotograma ya corre)
+      continue;
+    }
+    if (batchSlots > 0) {
+      result.push(j);
+      batchShotsInFlight.add(j.shot_id);
+      batchSlots--;
+    }
+    // si no, se queda en cola: se reintentará en el siguiente tick
+  }
+
+  return result;
+}

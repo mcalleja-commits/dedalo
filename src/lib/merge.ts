@@ -12,9 +12,10 @@
 
 import { exec } from "child_process";
 import { promisify } from "util";
-import { writeFile, mkdir, rm } from "fs/promises";
+import { writeFile, mkdir, rm, readFile } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
+import { buildAssetKey, putPublicObject } from "@/lib/storage";
 
 const execAsync = promisify(exec);
 
@@ -34,11 +35,13 @@ async function checkFFmpegAvailable(): Promise<boolean> {
  * Concatena una lista de URLs de clips de vídeo con FFmpeg.
  * Devuelve la URL del resultado (o lanza error si falla).
  *
- * @param clipUrls - URLs de los clips a concatenar (en orden)
- * @param outputName - Nombre del archivo de salida (sin extensión)
- * @returns URL del clip concatenado (en este MVP, path local relativo; en prod, subiría a CDN/S3)
+ * @param clipUrls       URLs de los clips a concatenar (en orden)
+ * @param opts.projectId id de la serie (carpeta `projects/<projectId>/clips/`)
+ * @param opts.filename  nombre del fichero final, p. ej. `episode-E2.mp4`
+ * @returns URL pública permanente del montaje (S3 si está configurado; si no, `public/` local)
  */
-export async function mergeClipsWithFFmpeg(clipUrls: string[], outputName: string): Promise<string> {
+export async function mergeClipsWithFFmpeg(clipUrls: string[], opts: { projectId: string; filename: string }): Promise<string> {
+  const outputName = opts.filename.replace(/\.mp4$/i, "");
   // 1. Verifica que ffmpeg esté disponible
   const hasFFmpeg = await checkFFmpegAvailable();
   if (!hasFFmpeg) {
@@ -91,19 +94,15 @@ export async function mergeClipsWithFFmpeg(clipUrls: string[], outputName: strin
       throw new Error(`FFmpeg falló al concatenar: ${error}`);
     }
 
-    // 7. En MVP: devuelve path relativo (en prod, subiríamos a S3/CDN y devolveríamos URL pública)
-    // Por ahora, copiamos el resultado a /public/merged/ y devolvemos la URL relativa
-    const publicMergedDir = path.join(process.cwd(), "public", "merged");
-    await mkdir(publicMergedDir, { recursive: true });
-
-    const finalPath = path.join(publicMergedDir, `${outputName}.mp4`);
-    await execAsync(`cp "${outputPath}" "${finalPath}"`);
+    // 7. Sube el resultado a almacenamiento permanente: projects/<projectId>/clips/<filename>.
+    const buf = await readFile(outputPath);
+    const key = buildAssetKey(opts.projectId, "clips", opts.filename);
+    const url = await putPublicObject(key, buf, "video/mp4");
 
     // Limpia el directorio temporal
     await rm(tmpDir, { recursive: true, force: true });
 
-    // Devuelve URL relativa servida por Next.js
-    return `/merged/${outputName}.mp4`;
+    return url;
   } catch (error) {
     // Limpia en caso de error
     if (existsSync(tmpDir)) {

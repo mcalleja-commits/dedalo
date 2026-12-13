@@ -1,0 +1,293 @@
+/**
+ * Paso 7 · Producción y Paso 8 · Portada. Ver `references/07-produccion.md` y `references/08-portada.md`.
+ */
+import { z } from "zod";
+import type { ModelLimits } from "@/lib/types";
+import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
+import { COVER_COST } from "@/lib/cover";
+import { estimateShotCost } from "@/lib/production";
+import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, type ToolDef } from "./shared";
+import { appendJobsMarker } from "../jobs-marker";
+
+type ProviderCaps = Awaited<ReturnType<typeof listAllProviderCapabilities>>;
+const EMPTY_CAPS: ProviderCaps = { video: [], image: [], audio: [] };
+
+export const PRODUCTION_TOOLS: ToolDef[] = [
+  def({
+    name: "check_video_setup",
+    description:
+      "Checklist previo a producir vídeo de un episodio: indica si el proveedor es Buzzy y, si lo es, si " +
+      "la cuenta está autenticada. Llámalo ANTES de generate_shot/generate_episode cuando el proveedor sea Buzzy.",
+    schema: z.object({ provider: z.enum(["buzzy", "vulcano", "auto"]).optional() }),
+    async run(i) {
+      const provider = i.provider ?? "auto";
+      if (provider === "vulcano") return "Proveedor Vulcano: no requiere login. Puedes generar directamente.";
+      const connected = await hasBuzzyAuth();
+      if (provider === "buzzy") {
+        return connected
+          ? "Buzzy está conectado ✅. Puedes generar con generate_shot/generate_episode (provider=buzzy)."
+          : `Buzzy NO está conectado. Ofrece al usuario este enlace para autenticarse: ${BUZZY_AUTH_LINK}. Cuando confirme, reintenta. Alternativa sin login: usar Vulcano.`;
+      }
+      return connected
+        ? "Modo auto: usará Buzzy (conectado)."
+        : "Modo auto: Buzzy no está conectado, así que usará Vulcano (sin login). Puedes generar directamente.";
+    },
+  }),
+
+  def({
+    name: "list_video_models",
+    description:
+      "Modelos de vídeo disponibles con sus límites: duración mínima y máxima por clip, resoluciones, " +
+      "ratios admitidos, si generan audio nativo y precio por segundo. Léelos siempre de aquí, no los " +
+      "supongas: la planificación de clips los necesita. Preséntalos con present_options.",
+    schema: z.object({}),
+    async run() {
+      const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
+      const out = caps.video.filter((p): p is NonNullable<typeof p> => !!p).flatMap((prov) =>
+        prov.models.map((m) => ({
+          provider: prov.provider,
+          model: m.model,
+          display_name: `${prov.display_name} · ${m.display_name}`,
+          min_duration_seconds: m.durations.min,
+          max_duration_seconds: m.durations.max,
+          resolutions: m.resolutions,
+          aspect_ratios: m.ratios,
+          native_audio: !!m.supports_audio,
+          // Precio real: $/s para modelos base; para routers (sin $/s fiable) el precio de catálogo
+          // por clip. estimate_production_cost usa esta MISMA fuente (resolveVideoModelCaps): si aquí
+          // sale null, ahí también se marca como "sin precio conocido".
+          cost_per_second: m.cost_per_second ?? null,
+          catalog_cost: m.catalog_cost ?? null,
+        })),
+      );
+      return JSON.stringify(out, null, 2);
+    },
+  }),
+
+  def({
+    name: "set_production_settings",
+    description:
+      "Guarda los ajustes de producción de la serie activa: proveedor, modelo de vídeo, resolución, ratio " +
+      "(se sincroniza con el ratio de la serie) y banda sonora (activada y descripción). Léelos antes con " +
+      "list_video_models. Se aplican a los clips que se generen a partir de ahora.",
+    schema: z.object({
+      provider: z.string(),
+      model: z.string(),
+      resolution: z.string(),
+      aspect_ratio: z.string(),
+      soundtrack_enabled: z.boolean(),
+      soundtrack_description: z.string().optional().describe("estilo de música, p.ej. 'cuerdas tensas y graves, thriller'"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
+      const provCaps = caps.video.find((p) => p && p.provider === i.provider);
+      const modelCaps = provCaps?.models.find((m) => m.model === i.model);
+      const model_limits: ModelLimits | null = modelCaps
+        ? {
+            min_duration_seconds: modelCaps.durations.min,
+            max_duration_seconds: modelCaps.durations.max,
+            resolutions: modelCaps.resolutions,
+            aspect_ratios: modelCaps.ratios,
+            native_audio: !!modelCaps.supports_audio,
+            cost_per_second: modelCaps.cost_per_second ?? null,
+          }
+        : null;
+      const s = await ctx.repo.updateSeries(sid, {
+        aspect_ratio: i.aspect_ratio,
+        production_settings: {
+          provider: i.provider, model: i.model, model_limits, resolution: i.resolution, aspect_ratio: i.aspect_ratio,
+          soundtrack: { enabled: i.soundtrack_enabled, description: i.soundtrack_description ?? null },
+        },
+      });
+      ctx.emit({ type: "patch", seriesId: sid });
+      const limitsNote = model_limits ? ` (${model_limits.min_duration_seconds}-${model_limits.max_duration_seconds}s/clip)` : " (límites del modelo no encontrados en el catálogo: pídele al usuario que revise list_video_models)";
+      return `Ajustes de producción guardados para "${s.title}": ${i.provider}/${i.model}${limitsNote}, ${i.resolution}, ${i.aspect_ratio}, música ${i.soundtrack_enabled ? "activada" : "desactivada"}.`;
+    },
+  }),
+
+  def({
+    name: "get_production_settings",
+    description: "Devuelve los ajustes de producción guardados de la serie activa (o null si aún no se han fijado). No cambia nada.",
+    schema: z.object({}),
+    async run(_i, ctx) {
+      const sid = needSeries(ctx);
+      const s = await ctx.repo.getSeries(sid);
+      return JSON.stringify(s?.production_settings ?? null, null, 2);
+    },
+  }),
+
+  def({
+    name: "estimate_production_cost",
+    description:
+      "Estima el coste REAL de producir uno o varios episodios o toda la serie, con el precio en vivo " +
+      "del modelo EFECTIVO de cada plano (el que tenga fijado el propio plano; si está vacío, el de los " +
+      "ajustes de producción de la serie). Separa lo YA generado (no suma al total pendiente) de lo pendiente, y si algún plano usa " +
+      "un modelo sin precio conocido en el catálogo lo avisa en vez de inventar un coste. Los clips " +
+      "encadenados (\"continue\") no suman coste de fotograma. No gasta nada: solo lee y calcula.",
+    schema: z.object({
+      node_codes: z.array(z.string()).optional().describe("subconjunto de episodios a estimar; si se omite, estima la serie entera"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const series = await ctx.repo.getSeries(sid);
+      if (!series) return "No hay serie activa.";
+      const allNodes = await ctx.repo.listNodes(sid);
+      const allShots = await ctx.repo.listShots(sid);
+      const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
+
+      let nodes = allNodes;
+      let scope = "la serie completa";
+      if (i.node_codes?.length) {
+        const missing = i.node_codes.filter((c) => !allNodes.some((n) => n.code === c));
+        if (missing.length) return `No existen estos episodios: ${missing.join(", ")}.`;
+        nodes = allNodes.filter((n) => i.node_codes!.includes(n.code));
+        scope = `${nodes.length} episodio(s): ${nodes.map((n) => n.code).join(", ")}`;
+      }
+      if (nodes.length === 0) return "Esta serie todavía no tiene episodios.";
+
+      let totalPending = 0;
+      let totalGenerated = 0;
+      const unknownPriceModels = new Map<string, { shots: number; seconds: number }>();
+      const linesByNode: string[] = [];
+
+      for (const node of nodes) {
+        const shots = allShots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+        if (shots.length === 0) {
+          linesByNode.push(`· ${node.code} (${node.title ?? "sin título"}): sin planos planificados todavía.`);
+          continue;
+        }
+
+        let pendingUsd = 0;
+        let generatedUsd = 0;
+        let pendingSeconds = 0;
+        let generatedSeconds = 0;
+        let pendingClips = 0;
+        let generatedClips = 0;
+        const modelsUsed = new Set<string>();
+
+        shots.forEach((shot) => {
+          const duration = shot.duration_seconds || 5;
+          const isAlreadyGenerated = !!shot.clip_video_url;
+          const est = estimateShotCost(shot, { series }, caps);
+
+          const modelLabel = `${est.effective.provider}/${est.effective.model || "(modelo por defecto)"} · ${est.effective.resolution}`;
+          modelsUsed.add(modelLabel);
+
+          if (est.unknown_price) {
+            const key = `${est.effective.provider}/${est.effective.model || "(modelo por defecto)"}`;
+            const prev = unknownPriceModels.get(key) ?? { shots: 0, seconds: 0 };
+            unknownPriceModels.set(key, { shots: prev.shots + 1, seconds: prev.seconds + duration });
+          }
+
+          const shotCost = (est.video_cost_usd ?? 0) + est.frame_cost_usd; // el fotograma SÍ tiene precio fijo conocido aunque el vídeo no
+
+          if (isAlreadyGenerated) {
+            generatedClips++;
+            generatedSeconds += duration;
+            generatedUsd += shotCost;
+          } else {
+            pendingClips++;
+            pendingSeconds += duration;
+            if (!est.unknown_price) pendingUsd += shotCost;
+            // si el vídeo no tiene precio conocido, NO se suma al total (se deja fuera y se avisa aparte)
+          }
+        });
+
+        totalPending += pendingUsd;
+        totalGenerated += generatedUsd;
+
+        const parts = [`· ${node.code} (${node.title ?? "sin título"}):`];
+        if (pendingClips) parts.push(`${pendingClips} plano(s) pendientes, ${pendingSeconds}s, ~$${pendingUsd.toFixed(3)}`);
+        if (generatedClips) parts.push(`${generatedClips} ya generado(s) (${generatedSeconds}s, ~$${generatedUsd.toFixed(3)}, no suma al total pendiente)`);
+        parts.push(`modelo(s): ${[...modelsUsed].join(" / ")}`);
+        linesByNode.push(parts.join(" "));
+      }
+
+      const unknownBlock = unknownPriceModels.size
+        ? `\n\n⚠️ Sin precio conocido en el catálogo (excluidos del total pendiente, no inventado): ` +
+          [...unknownPriceModels.entries()].map(([m, v]) => `${m} (${v.shots} plano(s), ${v.seconds}s)`).join("; ") +
+          `. Revisa list_video_models o pide al usuario que confirme el modelo.`
+        : "";
+
+      return (
+        `Estimación de coste de producción — ${scope}:\n\n${linesByNode.join("\n")}\n\n` +
+        `Total PENDIENTE de generar: ~$${totalPending.toFixed(3)}\n` +
+        `Total YA generado (no se suma al pendiente): ~$${totalGenerated.toFixed(3)}` +
+        `${unknownBlock}`
+      );
+    },
+  }),
+
+  def({
+    name: "generate_cover",
+    description:
+      "💰 Genera la PORTADA (key art vertical 9:16) de la serie activa a partir de un concepto (una " +
+      "frase que concentre el secreto sin revelar la verdad) y las hojas de referencia de los personajes " +
+      "que aparecen. Cuesta dinero real: pide aprobación con el importe antes de llamarla.",
+    schema: z.object({
+      concept: z.string().optional().describe("concepto de la portada en una frase (si se omite, se deduce del logline)"),
+      force: z.boolean().optional().describe("rehace la portada aunque ya exista una"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      if (COVER_COST > budgetCap()) return `⚠️ Coste ($${COVER_COST.toFixed(3)}) supera el cap ($${budgetCap()}).`;
+      const series = await ctx.repo.getSeries(sid);
+      if (!series) return "No hay serie activa.";
+      if (series.cover_url && !i.force) return "La serie ya tiene portada. Usa force:true para rehacerla.";
+
+      const characters = await ctx.repo.listCharacters(sid);
+      const isLead = (c: (typeof characters)[number]) => /protagon|lead/i.test(c.role ?? "");
+      const ordered = [...characters].sort((a, b) => (isLead(b) ? 1 : 0) - (isLead(a) ? 1 : 0));
+      const refUrls = ordered
+        .map((c) => c.sheet_url || c.portrait_url || c.base_image_url)
+        .filter((u): u is string => !!u && u.startsWith("https://"))
+        .slice(0, 4);
+      if (characters.length && refUrls.length === 0) {
+        return "⚠️ Ningún personaje tiene todavía retrato/hoja con URL pública: la portada saldría con caras inventadas. Genera antes sus hojas de referencia, o confirma si quieres continuar igualmente.";
+      }
+
+      const concept = i.concept ?? series.logline ?? `${series.title}: una escena con conflicto visible, sin revelar la verdad final`;
+      const styleSuffix = series.visual_style ? ` Estilo visual: ${series.visual_style}.` : "";
+      const prompt =
+        `Vertical 9:16 cinematic key art poster for "${series.title}". ${concept}.${styleSuffix} ` +
+        "Protagonist(s) front and center, recognizable, one conflict visible, not a posed portrait, free space at top or bottom for the title, " +
+        "dramatic composition, bold cinematic lighting, rich color grading, photorealistic film still, no text, no watermark, 35mm.";
+
+      const job = await ctx.repo.createJob({
+        series_id: sid,
+        kind: "image",
+        model: null,
+        label: `Portada de "${series.title}"`,
+        target: { entity: "cover" },
+        cost_usd: COVER_COST,
+        payload: {
+          prompt,
+          generation_mode: refUrls.length ? "i2v" : "t2v",
+          aspect_ratio: "9:16",
+          ...(refUrls.length ? { frame_image_url: refUrls[0], reference_image_urls: refUrls } : {}),
+          cover_series_id: sid,
+        },
+      });
+      const { getEngine } = await import("@/lib/jobs/engine");
+      getEngine().kick();
+      ctx.emit({ type: "patch", seriesId: sid });
+      return appendJobsMarker(
+        `✅ Portada encolada (job ${job.id}, coste ~$${COVER_COST.toFixed(3)}). Síguela con wait_for_jobs; muéstrasela al usuario cuando esté lista y pide confirmación antes de darla por buena.`,
+        { job_ids: [job.id] },
+      );
+    },
+  }),
+
+  def({
+    name: "set_cover",
+    description: "Guarda como portada definitiva de la serie la variante de imagen aprobada por el usuario.",
+    schema: z.object({ cover_url: z.string().describe("URL de la variante aprobada") }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const s = await ctx.repo.updateSeries(sid, { cover_url: i.cover_url });
+      ctx.emit({ type: "patch", seriesId: sid });
+      return `Portada guardada para "${s.title}".`;
+    },
+  }),
+];

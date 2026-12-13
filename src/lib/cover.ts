@@ -12,6 +12,8 @@
  */
 import type { Repo } from "@/lib/repo";
 import type { Character, Series } from "@/lib/types";
+import { isActiveJobStatus } from "@/lib/types";
+import { getEngine } from "@/lib/jobs/engine";
 
 export const COVER_COST = 0.075;
 
@@ -59,8 +61,8 @@ export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?
 
   const jobs = await repo.listJobs(seriesId);
   const hasActive = jobs.some(
-    (j) => (j.status === "pending" || j.status === "running") &&
-      (j.payload as { cover_series_id?: string })?.cover_series_id === seriesId,
+    (j) => isActiveJobStatus(j.status) &&
+      ((j.payload as { cover_series_id?: string })?.cover_series_id === seriesId || j.target?.entity === "cover"),
   );
   if (hasActive) return false;
 
@@ -90,6 +92,14 @@ export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?
     payload.reference_image_urls = assetUrls.slice(0, 4); // por si un proveedor soporta varias
   }
 
-  await repo.createJob({ series_id: seriesId, kind: "image", model: null, payload });
+  await repo.createJob({
+    series_id: seriesId,
+    kind: "image",
+    model: null,
+    payload,
+    label: `Portada de "${series.title}"`,
+    target: { entity: "cover" },
+  });
+  getEngine().kick(); // acción directa: el motor la procesa de inmediato
   return true;
 }

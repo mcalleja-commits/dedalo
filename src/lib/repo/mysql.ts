@@ -3,8 +3,9 @@ import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
   Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
+import { ACTIVE_JOB_STATUSES } from "@/lib/types";
 import { currentActor } from "@/lib/auth/actor-context";
 
 /** Backend MySQL sobre la BD argo (tablas dedalo_*). Para producción. */
@@ -71,12 +72,18 @@ async function writeAudit(
 }
 
 function mapNode(r: Record<string, unknown>): StoryNode {
-  return { ...r, is_start: bool(r.is_start), is_ending: bool(r.is_ending) } as StoryNode;
+  return {
+    ...r,
+    is_start: bool(r.is_start),
+    is_ending: bool(r.is_ending),
+  } as StoryNode;
 }
 function mapShot(r: Record<string, unknown>): Shot {
   const cids = r.character_ids;
   const refUrls = r.reference_image_urls;
   const refAudioUrls = r.reference_audio_urls;
+  const propIds = r.prop_ids;
+  const looks = r.wardrobe_looks;
   return {
     ...r,
     requires_lip_sync: bool(r.requires_lip_sync),
@@ -86,6 +93,8 @@ function mapShot(r: Record<string, unknown>): Shot {
     character_ids: typeof cids === "string" ? JSON.parse(cids) : (cids ?? null),
     reference_image_urls: typeof refUrls === "string" ? JSON.parse(refUrls) : (refUrls ?? null),
     reference_audio_urls: typeof refAudioUrls === "string" ? JSON.parse(refAudioUrls) : (refAudioUrls ?? null),
+    prop_ids: typeof propIds === "string" ? JSON.parse(propIds) : (propIds ?? null),
+    wardrobe_looks: typeof looks === "string" ? JSON.parse(looks) : (looks ?? null),
   } as Shot;
 }
 function mapLocation(r: Record<string, unknown>): SeriesLocation {
@@ -95,63 +104,122 @@ function mapLocation(r: Record<string, unknown>): SeriesLocation {
     ref_image_urls: typeof refs === "string" ? JSON.parse(refs) : (refs ?? null),
   } as SeriesLocation;
 }
+function mapSeries(r: Record<string, unknown>): Series {
+  const clues = r.clues;
+  const visualStyleSpec = r.visual_style_spec;
+  const productionSettings = r.production_settings;
+  const wizard = r.wizard;
+  return {
+    ...r,
+    clues: typeof clues === "string" ? JSON.parse(clues) : (clues ?? null),
+    visual_style_spec: typeof visualStyleSpec === "string" ? JSON.parse(visualStyleSpec) : (visualStyleSpec ?? null),
+    production_settings: typeof productionSettings === "string" ? JSON.parse(productionSettings) : (productionSettings ?? null),
+    wizard: typeof wizard === "string" ? JSON.parse(wizard) : (wizard ?? null),
+  } as Series;
+}
+function mapCharacter(r: Record<string, unknown>): Character {
+  const variants = r.wardrobe_variants;
+  return {
+    ...r,
+    wardrobe_variants: typeof variants === "string" ? JSON.parse(variants) : (variants ?? null),
+  } as Character;
+}
 function mapJob(r: Record<string, unknown>): Job {
   const payload = r.payload;
+  const target = r.target;
+  const deps = r.depends_on_job_ids;
   return {
     ...r,
     attempts: Number(r.attempts ?? 0),
     cost_usd: Number(r.cost_usd ?? 0),
+    cost_real_usd: r.cost_real_usd == null ? null : Number(r.cost_real_usd),
     payload: typeof payload === "string" ? JSON.parse(payload) : (payload ?? null),
+    target: typeof target === "string" ? JSON.parse(target) : (target ?? null),
+    depends_on_job_ids: typeof deps === "string" ? JSON.parse(deps) : (deps ?? null),
   } as Job;
+}
+function mapJobBatch(r: Record<string, unknown>): JobBatch {
+  return {
+    ...r,
+    total_jobs: Number(r.total_jobs ?? 0),
+    done_jobs: Number(r.done_jobs ?? 0),
+    failed_jobs: Number(r.failed_jobs ?? 0),
+    cost_estimated_usd: Number(r.cost_estimated_usd ?? 0),
+    cost_real_usd: Number(r.cost_real_usd ?? 0),
+  } as JobBatch;
 }
 
 export class MysqlRepo implements Repo {
   async listSeries() {
-    return q<Series>("SELECT * FROM dedalo_series ORDER BY updated_at DESC");
+    return (await q("SELECT * FROM dedalo_series ORDER BY updated_at DESC")).map(mapSeries);
   }
   async getSeries(sid: string) {
-    return (await q<Series>("SELECT * FROM dedalo_series WHERE id=:id", { id: sid }))[0] ?? null;
+    const r = (await q("SELECT * FROM dedalo_series WHERE id=:id", { id: sid }))[0];
+    return r ? mapSeries(r) : null;
   }
   async createSeries(i: Partial<Series> & { title: string }) {
+    // NOTA: requiere db/migrations/0005_skill_micro_series.sql (columnas de la skill micro-series,
+    // más `visual_style`, que existe en types.ts desde el inicio pero nunca se migró en MySQL).
     const row = {
       id: i.id ?? id(), title: i.title, logline: i.logline ?? null, synopsis: i.synopsis ?? null,
-      genre: i.genre ?? null, tone: i.tone ?? null, format: i.format ?? "interactive",
+      genre: i.genre ?? null, tone: i.tone ?? null, visual_style: i.visual_style ?? null,
+      format: i.format ?? "interactive",
       type: i.type ?? "serie", age_rating: i.age_rating ?? null,
       language: i.language ?? "es-ES", aspect_ratio: i.aspect_ratio ?? "9:16",
       status: i.status ?? "draft", cover_url: i.cover_url ?? null, owner: i.owner ?? null,
+      skill: i.skill ?? null,
+      protagonist: i.protagonist ?? null, protagonist_desire: i.protagonist_desire ?? null,
+      secret: i.secret ?? null, clues: i.clues ? JSON.stringify(i.clues) : null,
+      truth: i.truth ?? null, era: i.era ?? null,
+      visual_style_spec: i.visual_style_spec ? JSON.stringify(i.visual_style_spec) : null,
+      episode_count: i.episode_count ?? null, episode_duration_seconds: i.episode_duration_seconds ?? null,
+      production_settings: i.production_settings ? JSON.stringify(i.production_settings) : null,
+      wizard: i.wizard ? JSON.stringify(i.wizard) : null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_series (id,title,logline,synopsis,genre,tone,format,type,age_rating,language,aspect_ratio,status,cover_url,owner,created_by,updated_by)
-             VALUES (:id,:title,:logline,:synopsis,:genre,:tone,:format,:type,:age_rating,:language,:aspect_ratio,:status,:cover_url,:owner,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_series (id,title,logline,synopsis,genre,tone,visual_style,format,type,age_rating,language,aspect_ratio,status,cover_url,owner,skill,protagonist,protagonist_desire,secret,clues,truth,era,visual_style_spec,episode_count,episode_duration_seconds,production_settings,wizard,created_by,updated_by)
+             VALUES (:id,:title,:logline,:synopsis,:genre,:tone,:visual_style,:format,:type,:age_rating,:language,:aspect_ratio,:status,:cover_url,:owner,:skill,:protagonist,:protagonist_desire,:secret,:clues,:truth,:era,:visual_style_spec,:episode_count,:episode_duration_seconds,:production_settings,:wizard,:created_by,:updated_by)`, row);
     await writeAudit("create", "series", row.id, row.id, { title: row.title });
     return (await this.getSeries(row.id))!;
   }
   async updateSeries(sid: string, patch: Partial<Series>) {
-    await updateRow("dedalo_series", sid, { ...patch, ...auditFields(false) });
+    const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
+    if ("clues" in p && p.clues) p.clues = JSON.stringify(p.clues);
+    if ("visual_style_spec" in p && p.visual_style_spec) p.visual_style_spec = JSON.stringify(p.visual_style_spec);
+    if ("production_settings" in p && p.production_settings) p.production_settings = JSON.stringify(p.production_settings);
+    if ("wizard" in p && p.wizard) p.wizard = JSON.stringify(p.wizard);
+    await updateRow("dedalo_series", sid, p);
     await writeAudit("update", "series", sid, sid, { keys: Object.keys(patch) });
     return (await this.getSeries(sid))!;
   }
 
   async listCharacters(seriesId: string) {
-    return q<Character>("SELECT * FROM dedalo_characters WHERE series_id=:s ORDER BY created_at", { s: seriesId });
+    return (await q("SELECT * FROM dedalo_characters WHERE series_id=:s ORDER BY created_at", { s: seriesId })).map(mapCharacter);
   }
   async createCharacter(i: Partial<Character> & { series_id: string; name: string }) {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, name: i.name, age: i.age ?? null, role: i.role ?? null,
       description: i.description ?? null, image_prompt: i.image_prompt ?? null,
       base_image_url: i.base_image_url ?? null, voice_id: i.voice_id ?? null,
+      personality: i.personality ?? null, face: i.face ?? null, hair: i.hair ?? null,
+      build: i.build ?? null, wardrobe: i.wardrobe ?? null, distinctive_trait: i.distinctive_trait ?? null,
+      voice_description: i.voice_description ?? null, locked_prompt: i.locked_prompt ?? null,
+      portrait_url: i.portrait_url ?? null, sheet_url: i.sheet_url ?? null,
+      wardrobe_variants: i.wardrobe_variants ? JSON.stringify(i.wardrobe_variants) : null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_characters (id,series_id,name,age,role,description,image_prompt,base_image_url,voice_id,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:age,:role,:description,:image_prompt,:base_image_url,:voice_id,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_characters (id,series_id,name,age,role,description,image_prompt,base_image_url,voice_id,personality,face,hair,build,wardrobe,distinctive_trait,voice_description,locked_prompt,portrait_url,sheet_url,wardrobe_variants,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:age,:role,:description,:image_prompt,:base_image_url,:voice_id,:personality,:face,:hair,:build,:wardrobe,:distinctive_trait,:voice_description,:locked_prompt,:portrait_url,:sheet_url,:wardrobe_variants,:created_by,:updated_by)`, row);
     await writeAudit("create", "character", row.id, row.series_id, { name: row.name });
-    return (await q<Character>("SELECT * FROM dedalo_characters WHERE id=:id", { id: row.id }))[0];
+    return mapCharacter((await q("SELECT * FROM dedalo_characters WHERE id=:id", { id: row.id }))[0]);
   }
   async updateCharacter(cid: string, patch: Partial<Character>) {
     const c = (await q<Character>("SELECT series_id FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
-    await updateRow("dedalo_characters", cid, { ...patch, ...auditFields(false) });
+    const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
+    if ("wardrobe_variants" in p && p.wardrobe_variants) p.wardrobe_variants = JSON.stringify(p.wardrobe_variants);
+    await updateRow("dedalo_characters", cid, p);
     await writeAudit("update", "character", cid, c?.series_id ?? null, { keys: Object.keys(patch) });
-    return (await q<Character>("SELECT * FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
+    return mapCharacter((await q("SELECT * FROM dedalo_characters WHERE id=:id", { id: cid }))[0]);
   }
   async deleteCharacter(cid: string) {
     const c = (await q<Character>("SELECT series_id FROM dedalo_characters WHERE id=:id", { id: cid }))[0];
@@ -169,10 +237,13 @@ export class MysqlRepo implements Repo {
       id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
       image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
       ref_image_urls: i.ref_image_urls ? JSON.stringify(i.ref_image_urls) : null,
+      kind: i.kind ?? null, era_state: i.era_state ?? null, default_light: i.default_light ?? null,
+      atmosphere: i.atmosphere ?? null, fixed_elements: i.fixed_elements ?? null,
+      locked_prompt: i.locked_prompt ?? null, sheet_url: i.sheet_url ?? null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_locations (id,series_id,name,description,image_prompt,image_url,ref_image_urls,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:ref_image_urls,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_locations (id,series_id,name,description,image_prompt,image_url,ref_image_urls,kind,era_state,default_light,atmosphere,fixed_elements,locked_prompt,sheet_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:ref_image_urls,:kind,:era_state,:default_light,:atmosphere,:fixed_elements,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
     await writeAudit("create", "location", row.id, row.series_id, { name: row.name });
     return (await q("SELECT * FROM dedalo_locations WHERE id=:id", { id: row.id })).map(mapLocation)[0];
   }
@@ -197,10 +268,13 @@ export class MysqlRepo implements Repo {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, name: i.name, description: i.description ?? null,
       image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
+      plot_role: i.plot_role ?? null, shape_size: i.shape_size ?? null, materials: i.materials ?? null,
+      distinctive_trait: i.distinctive_trait ?? null, state: i.state ?? null,
+      locked_prompt: i.locked_prompt ?? null, sheet_url: i.sheet_url ?? null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_props (id,series_id,name,description,image_prompt,image_url,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_props (id,series_id,name,description,image_prompt,image_url,plot_role,shape_size,materials,distinctive_trait,state,locked_prompt,sheet_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:description,:image_prompt,:image_url,:plot_role,:shape_size,:materials,:distinctive_trait,:state,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
     await writeAudit("create", "prop", row.id, row.series_id, { name: row.name });
     return (await q<Prop>("SELECT * FROM dedalo_props WHERE id=:id", { id: row.id }))[0];
   }
@@ -254,11 +328,12 @@ export class MysqlRepo implements Repo {
       script: i.script ?? null, location_id: i.location_id ?? null, is_start: i.is_start ? 1 : 0,
       is_ending: i.is_ending ? 1 : 0, ending_label: i.ending_label ?? null,
       decision_prompt: i.decision_prompt ?? null, decision_cue: i.decision_cue ?? "end",
+      cliffhanger: i.cliffhanger ?? null,
       pos_x: i.pos_x ?? 0, pos_y: i.pos_y ?? 0,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_nodes (id,series_id,code,title,summary,script,location_id,is_start,is_ending,ending_label,decision_prompt,decision_cue,pos_x,pos_y,created_by,updated_by)
-             VALUES (:id,:series_id,:code,:title,:summary,:script,:location_id,:is_start,:is_ending,:ending_label,:decision_prompt,:decision_cue,:pos_x,:pos_y,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_nodes (id,series_id,code,title,summary,script,location_id,is_start,is_ending,ending_label,decision_prompt,decision_cue,cliffhanger,pos_x,pos_y,created_by,updated_by)
+             VALUES (:id,:series_id,:code,:title,:summary,:script,:location_id,:is_start,:is_ending,:ending_label,:decision_prompt,:decision_cue,:cliffhanger,:pos_x,:pos_y,:created_by,:updated_by)`, row);
     await writeAudit("create", "node", row.id, row.series_id, { code: row.code, title: row.title });
     return (await this.getNode(row.id))!;
   }
@@ -328,6 +403,9 @@ export class MysqlRepo implements Repo {
       context: i.context ?? null,
       location_id: i.location_id ?? null,
       clip_stale: i.clip_stale ? 1 : 0,
+      prop_ids: i.prop_ids ? JSON.stringify(i.prop_ids) : null,
+      wardrobe_looks: i.wardrobe_looks ? JSON.stringify(i.wardrobe_looks) : null,
+      music_override: i.music_override ?? null,
       status: i.status ?? "planned", cost_usd: i.cost_usd ?? 0,
       ...auditFields(true),
     };
@@ -338,8 +416,8 @@ export class MysqlRepo implements Repo {
     //   ALTER TABLE dedalo_shots ADD COLUMN clip_stale TINYINT(1) NOT NULL DEFAULT 0;
     //   ALTER TABLE dedalo_shots ADD COLUMN tech_prompt TEXT NULL;
     //   ALTER TABLE dedalo_shots ADD COLUMN aspect_ratio VARCHAR(16) NULL;
-    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,last_frame_url,reference_audio_urls,transition,context,location_id,clip_stale,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:last_frame_url,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,last_frame_url,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:last_frame_url,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "shot", row.id, row.series_id, { node_id: row.node_id, order_index: row.order_index });
     return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
   }
@@ -349,6 +427,8 @@ export class MysqlRepo implements Repo {
     if ("character_ids" in p && p.character_ids) p.character_ids = JSON.stringify(p.character_ids);
     if ("reference_image_urls" in p && p.reference_image_urls) p.reference_image_urls = JSON.stringify(p.reference_image_urls);
     if ("reference_audio_urls" in p && p.reference_audio_urls) p.reference_audio_urls = JSON.stringify(p.reference_audio_urls);
+    if ("prop_ids" in p && p.prop_ids) p.prop_ids = JSON.stringify(p.prop_ids);
+    if ("wardrobe_looks" in p && p.wardrobe_looks) p.wardrobe_looks = JSON.stringify(p.wardrobe_looks);
     if ("requires_lip_sync" in p) p.requires_lip_sync = p.requires_lip_sync ? 1 : 0;
     if ("clip_stale" in p) p.clip_stale = p.clip_stale ? 1 : 0;
     await updateRow("dedalo_shots", sid, p);
@@ -390,6 +470,9 @@ export class MysqlRepo implements Repo {
     await q("DELETE FROM dedalo_lines WHERE id=:id", { id: lid });
     if (l) await writeAudit("delete", "line", lid, l.series_id);
   }
+  async deleteLinesOfShot(shotId: string) {
+    await q("DELETE FROM dedalo_lines WHERE shot_id=:id", { id: shotId });
+  }
 
   async listCharacterRefs(characterId: string) {
     return q<CharacterRef>("SELECT * FROM dedalo_character_refs WHERE character_id=:c ORDER BY created_at", { c: characterId });
@@ -421,22 +504,73 @@ export class MysqlRepo implements Repo {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, kind: i.kind, provider: i.provider ?? null,
       model: i.model ?? null, payload: i.payload ? JSON.stringify(i.payload) : null,
-      ext_job_id: i.ext_job_id ?? null, status: i.status ?? "pending", attempts: i.attempts ?? 0,
-      cost_usd: i.cost_usd ?? 0, result_url: i.result_url ?? null, error: i.error ?? null,
+      label: i.label ?? null, target: i.target ? JSON.stringify(i.target) : null,
+      batch_id: i.batch_id ?? null, order_index: i.order_index ?? null,
+      depends_on_job_ids: i.depends_on_job_ids ? JSON.stringify(i.depends_on_job_ids) : null,
+      ext_job_id: i.ext_job_id ?? null, execution_id: i.execution_id ?? null,
+      status: i.status ?? "queued", error_code: i.error_code ?? null, attempts: i.attempts ?? 0,
+      cost_usd: i.cost_usd ?? 0, cost_real_usd: i.cost_real_usd ?? null,
+      raw_result_url: i.raw_result_url ?? null, result_url: i.result_url ?? null, error: i.error ?? null,
       node_id: i.node_id ?? null, shot_id: i.shot_id ?? null,
+      locked_by: i.locked_by ?? null, locked_until: i.locked_until ?? null,
+      submitted_at: i.submitted_at ?? null, started_at: i.started_at ?? null,
+      finished_at: i.finished_at ?? null, reported_at: i.reported_at ?? null,
       created_by: actor.login,
     };
-    await q(`INSERT INTO dedalo_jobs (id,series_id,kind,provider,model,payload,ext_job_id,status,attempts,cost_usd,result_url,error,node_id,shot_id,created_by)
-             VALUES (:id,:series_id,:kind,:provider,:model,:payload,:ext_job_id,:status,:attempts,:cost_usd,:result_url,:error,:node_id,:shot_id,:created_by)`, row);
+    await q(`INSERT INTO dedalo_jobs
+             (id,series_id,kind,provider,model,payload,label,target,batch_id,order_index,depends_on_job_ids,
+              ext_job_id,execution_id,status,error_code,attempts,cost_usd,cost_real_usd,raw_result_url,result_url,
+              error,node_id,shot_id,locked_by,locked_until,submitted_at,started_at,finished_at,reported_at,created_by)
+             VALUES
+             (:id,:series_id,:kind,:provider,:model,:payload,:label,:target,:batch_id,:order_index,:depends_on_job_ids,
+              :ext_job_id,:execution_id,:status,:error_code,:attempts,:cost_usd,:cost_real_usd,:raw_result_url,:result_url,
+              :error,:node_id,:shot_id,:locked_by,:locked_until,:submitted_at,:started_at,:finished_at,:reported_at,:created_by)`, row);
     await writeAudit("create", "job", row.id, row.series_id, { kind: row.kind });
     return (await this.getJob(row.id))!;
   }
   async updateJob(jid: string, patch: Partial<Job>) {
     const p: Record<string, unknown> = { ...patch };
     if ("payload" in p && p.payload) p.payload = JSON.stringify(p.payload);
+    if ("target" in p) p.target = p.target ? JSON.stringify(p.target) : null;
+    if ("depends_on_job_ids" in p) p.depends_on_job_ids = p.depends_on_job_ids ? JSON.stringify(p.depends_on_job_ids) : null;
     await updateRow("dedalo_jobs", jid, p);
     // No se audita updateJob porque son actualizaciones del sistema (status, result_url, etc.)
     return (await this.getJob(jid))!;
+  }
+  async listActiveJobs() {
+    const placeholders = ACTIVE_JOB_STATUSES.map((_, idx) => `:s${idx}`).join(",");
+    const params = Object.fromEntries(ACTIVE_JOB_STATUSES.map((s, idx) => [`s${idx}`, s]));
+    return (await q(`SELECT * FROM dedalo_jobs WHERE status IN (${placeholders})`, params)).map(mapJob);
+  }
+  async listJobsByBatch(batchId: string) {
+    return (await q("SELECT * FROM dedalo_jobs WHERE batch_id=:b ORDER BY order_index ASC", { b: batchId })).map(mapJob);
+  }
+  async listJobBatches(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_job_batches WHERE series_id=:s ORDER BY created_at DESC", { s: seriesId })).map(mapJobBatch);
+  }
+  async getJobBatch(bid: string) {
+    const r = (await q("SELECT * FROM dedalo_job_batches WHERE id=:id", { id: bid }))[0];
+    return r ? mapJobBatch(r) : null;
+  }
+  async createJobBatch(i: Partial<JobBatch> & { series_id: string; label: string }) {
+    const actor = currentActor();
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, label: i.label, status: i.status ?? "active",
+      total_jobs: i.total_jobs ?? 0, done_jobs: i.done_jobs ?? 0, failed_jobs: i.failed_jobs ?? 0,
+      cost_estimated_usd: i.cost_estimated_usd ?? 0, cost_real_usd: i.cost_real_usd ?? 0,
+      auto_reported_at: i.auto_reported_at ?? null, created_by: actor.login,
+    };
+    await q(`INSERT INTO dedalo_job_batches (id,series_id,label,status,total_jobs,done_jobs,failed_jobs,cost_estimated_usd,cost_real_usd,auto_reported_at,created_by)
+             VALUES (:id,:series_id,:label,:status,:total_jobs,:done_jobs,:failed_jobs,:cost_estimated_usd,:cost_real_usd,:auto_reported_at,:created_by)`, row);
+    await writeAudit("create", "job_batch", row.id, row.series_id, { label: row.label });
+    return (await this.getJobBatch(row.id))!;
+  }
+  async updateJobBatch(bid: string, patch: Partial<JobBatch>) {
+    await updateRow("dedalo_job_batches", bid, patch as Record<string, unknown>);
+    return (await this.getJobBatch(bid))!;
+  }
+  async listActiveJobBatches() {
+    return (await q("SELECT * FROM dedalo_job_batches WHERE status='active'")).map(mapJobBatch);
   }
   async deleteJob(jid: string) {
     const j = (await q("SELECT series_id FROM dedalo_jobs WHERE id=:id", { id: jid }))[0] as { series_id: string } | undefined;
@@ -477,6 +611,9 @@ export class MysqlRepo implements Repo {
   }
   async addSessionCost(sid: string, delta: number) {
     await q("UPDATE dedalo_sessions SET cost_usd = cost_usd + :d WHERE id=:id", { d: delta, id: sid });
+  }
+  async linkSessionToSeries(sid: string, seriesId: string) {
+    await q("UPDATE dedalo_sessions SET series_id = :sr WHERE id = :id AND series_id IS NULL", { sr: seriesId, id: sid });
   }
   async appendMessage(sessionId: string, role: ChatMessage["role"], content: unknown) {
     const row = { id: id(), session_id: sessionId, role, content: JSON.stringify(content) };

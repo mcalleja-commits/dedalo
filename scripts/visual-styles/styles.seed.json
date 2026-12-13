@@ -1,0 +1,212 @@
+[
+  {
+    "id": "theatrical-cinematic",
+    "name": "Theatrical Cinematic",
+    "medium": "photorealistic live-action film still",
+    "description": "Drama de autor: luz de un solo foco, sombras profundas y composición teatral, como un largometraje de sala.",
+    "image_prompt": "Vertical 9:16 cinematic film still. A woman in her forties stands alone in a dark empty theatre aisle, lit by a single hard spotlight from above, tears held back, the rest of the frame falling into deep black shadow. Anamorphic lens, shallow depth of field, rich contrast, fine 35mm grain, prestige auteur drama look. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "modern-micro-drama",
+    "name": "Modern Micro-Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "El look limpio de los microdramas verticales: interior contemporáneo, luz suave, colores naturales y planos cercanos pensados para el móvil.",
+    "image_prompt": "Vertical 9:16 film still. A young woman in a modern bright apartment kitchen turns towards camera with a shocked expression, phone in hand. Soft diffused window light, natural skin tones, clean contemporary interior, medium close-up framed for mobile, crisp digital cinema look, subtle depth of field. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "glossy-luxury-drama",
+    "name": "Glossy Luxury Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Lujo y poder: áticos, trajes a medida y brillo de revista. El estilo de los dramas de millonarios y venganzas.",
+    "image_prompt": "Vertical 9:16 film still. A confident man in a tailored black suit stands in a penthouse office with floor-to-ceiling windows over a night skyline, cold stare at camera. Polished high-key lighting, glossy reflections, marble and gold accents, luxurious magazine-like finish, sharp focus. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "real-theft-auto",
+    "name": "Real Theft Auto",
+    "medium": "photorealistic live-action film still",
+    "description": "Crimen urbano fotorrealista: neones reflejados en asfalto mojado, grano de 35 mm y contraste duro, como un thriller callejero de noche.",
+    "image_prompt": "Vertical 9:16 film still. A young man in a hoodie leans against a muscle car in a rain-soaked city street at night, looking over his shoulder. Neon signs reflected on wet asphalt, hard contrast, sodium streetlights, fine 35mm grain, gritty urban crime thriller look. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "neon-noir",
+    "name": "Neon Noir",
+    "medium": "photorealistic live-action film still",
+    "description": "Neo-noir moderno: magentas y cianes saturados, humo, lluvia y personajes ambiguos en la madrugada.",
+    "image_prompt": "Vertical 9:16 film still. A woman in a trench coat smokes under a flickering magenta and cyan neon sign in a narrow alley, rain falling, haze in the air, half her face in shadow. Saturated neon palette, deep blacks, glossy wet surfaces, moody neo-noir cinematography. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "classic-noir",
+    "name": "Classic Noir",
+    "medium": "black-and-white photorealistic film still",
+    "description": "Cine negro de los años 40 en blanco y negro: persianas, sombras duras, sombreros y secretos.",
+    "image_prompt": "Vertical 9:16 black and white film still from a 1940s noir. A detective in a fedora sits at his desk, venetian blind shadows striping his face, cigarette smoke curling in the light. High-contrast chiaroscuro, hard key light, silver nitrate texture, period wardrobe and office props. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "cold-thriller",
+    "name": "Cold Thriller",
+    "medium": "photorealistic live-action film still",
+    "description": "Thriller psicológico frío: verdes y azules desaturados, luz fluorescente y una tensión que no se ve venir.",
+    "image_prompt": "Vertical 9:16 film still. A nurse stands frozen in a long empty hospital corridor at night, looking back towards a half-open door. Cold desaturated teal and green palette, flickering fluorescent tubes, clinical sharpness, fine grain, oppressive psychological thriller mood. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "golden-hour-romance",
+    "name": "Golden Hour Romance",
+    "medium": "photorealistic live-action film still",
+    "description": "Romance luminoso: atardeceres dorados, contraluces, destellos de lente y piel cálida.",
+    "image_prompt": "Vertical 9:16 film still. A young couple almost kiss on a hillside at sunset, backlit by low golden sun, warm lens flare, hair glowing at the edges. Warm amber and peach palette, soft halation, creamy bokeh, dreamy romantic drama cinematography. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "soft-k-drama",
+    "name": "Soft K-Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Melodrama coreano: tonos pastel lavados, luz suave y difusa, emociones contenidas y ciudad moderna.",
+    "image_prompt": "Vertical 9:16 film still. A young East Asian woman holds a transparent umbrella in a quiet Seoul street under light rain, looking at someone off-screen with restrained emotion. Soft washed pastel tones, diffused overcast light, gentle skin glow, clean modern city, Korean melodrama look. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "period-drama",
+    "name": "Period Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Drama de época: salones a la luz de las velas, vestuario histórico, texturas ricas y pintura flamenca.",
+    "image_prompt": "Vertical 9:16 film still. A young noblewoman in an early nineteenth century empire-waist gown stands by a candlelit window in a grand drawing room, holding a sealed letter, anxious. Warm candlelight only, deep shadows, rich fabrics, Flemish painting-like composition, authentic period props, no modern elements. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "seventies-film",
+    "name": "70s Film Stock",
+    "medium": "photorealistic film still, 1970s film stock",
+    "description": "Cine de los 70: grano grueso, tonos tierra, zooms y una calidez sucia y nostálgica.",
+    "image_prompt": "Vertical 9:16 film still shot on 1970s 35mm film stock. A man with sideburns and a leather jacket sits in a diner booth at dusk, staring at a cup of coffee. Warm earthy browns and oranges, heavy organic grain, slightly faded colors, soft contrast, period wardrobe and decor. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "retro-80s",
+    "name": "Retro 80s",
+    "medium": "photorealistic film still with 1980s look",
+    "description": "Los 80: neón rosa y violeta, niebla, laca y chaquetas, con un punto de cinta VHS.",
+    "image_prompt": "Vertical 9:16 film still with a 1980s look. A teenage girl with big permed hair and a denim jacket stands in front of an arcade glowing pink and violet, smoke machine haze behind her. Saturated magenta and purple, soft bloom, slight VHS chroma bleed, period fashion and props. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "raw-handheld",
+    "name": "Raw Handheld",
+    "medium": "photorealistic documentary-style film still",
+    "description": "Realismo crudo cámara en mano: luz disponible, encuadres imperfectos y sensación de estar allí.",
+    "image_prompt": "Vertical 9:16 documentary-style film still, handheld camera feel. A tired young father sits on the edge of a bed in a small cluttered apartment, head in his hands, morning light through thin curtains. Available light only, natural muted colors, slight motion blur, imperfect framing, raw social realism. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "pastel-storybook",
+    "name": "Pastel Storybook",
+    "medium": "photorealistic live-action film still",
+    "description": "Fábula simétrica: encuadres centrados, decorados de casa de muñecas y paleta pastel caprichosa.",
+    "image_prompt": "Vertical 9:16 film still. A hotel bellboy in a burgundy uniform stands perfectly centered in a symmetrical pink and mint hotel lobby, deadpan expression. Flat frontal composition, pastel palette, dollhouse-like set design, even soft lighting, whimsical storybook live-action look. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "gothic-horror",
+    "name": "Gothic Horror",
+    "medium": "photorealistic live-action film still",
+    "description": "Terror gótico: mansiones, niebla, velas y una belleza oscura y elegante.",
+    "image_prompt": "Vertical 9:16 film still. A pale young woman in a black Victorian dress holds a candelabra at the top of a decaying mansion staircase, fog creeping across the floor. Cold moonlight and warm candle flicker, deep blue-black shadows, ornate gothic architecture, elegant dark horror atmosphere. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "dystopian-sci-fi",
+    "name": "Dystopian Sci-Fi",
+    "medium": "photorealistic live-action film still",
+    "description": "Ciencia ficción distópica: megaciudades brutalistas, neblina naranja y tecnología gastada.",
+    "image_prompt": "Vertical 9:16 film still. A lone woman in a worn utilitarian coat stands on a high walkway above a vast brutalist megacity, orange haze and holographic billboards in the distance. Monumental scale, dusty atmosphere, muted orange and steel blue palette, worn practical technology, epic dystopian sci-fi cinematography. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "dusty-western",
+    "name": "Dusty Western",
+    "medium": "photorealistic live-action film still",
+    "description": "Western polvoriento: sol cegador, tonos ocres, sudor y miradas largas en el desierto.",
+    "image_prompt": "Vertical 9:16 film still. A weathered gunslinger in a wide-brimmed hat squints into harsh midday sun on a dusty desert main street, hand near his holster. Bleached ochre and burnt sienna palette, hard sunlight, heat haze, dust in the air, authentic 1880s wardrobe and wooden storefronts. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "historical-wuxia",
+    "name": "Historical Wuxia",
+    "medium": "photorealistic live-action film still",
+    "description": "Épica de artes marciales: bosques de bambú, sedas al viento y colores simbólicos intensos.",
+    "image_prompt": "Vertical 9:16 film still. A swordswoman in flowing crimson silk robes stands poised in a misty green bamboo forest, blade drawn, leaves swirling around her. Bold symbolic color, soft fog, graceful composition, ancient Chinese costume and weaponry, epic martial arts drama look. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "epic-fantasy",
+    "name": "Epic Fantasy",
+    "medium": "photorealistic live-action film still",
+    "description": "Fantasía épica de acción real: castillos, capas, luz divina y paisajes imposibles.",
+    "image_prompt": "Vertical 9:16 film still. A young queen in silver armor and a fur-lined cloak stands on a cliffside castle balcony, wind in her hair, dragons circling distant snowy peaks. God rays through clouds, cool and gold palette, grand scale, detailed medieval fantasy costume, epic live-action fantasy cinematography. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "ai-theft-auto",
+    "name": "AI Theft Auto",
+    "medium": "stylized 3D render, video-game cinematic style",
+    "description": "Estética de videojuego de mundo abierto: render 3D saturado, cámara cinemática y atardecer urbano vibrante.",
+    "image_prompt": "Vertical 9:16 stylized 3D video-game cinematic render. A confident young woman with a bob haircut and a red bomber jacket stands on a palm-lined coastal city boulevard at sunset, sports cars behind her. Saturated sunset palette, clean stylized 3D characters, cinematic game cutscene lighting. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "anime",
+    "name": "Anime",
+    "medium": "2D anime cel-shaded illustration",
+    "description": "Anime clásico: cel-shading limpio, ojos expresivos, fondos pintados y emoción a flor de piel.",
+    "image_prompt": "Vertical 9:16 anime cel-shaded illustration, film still from an anime drama. A teenage girl in a school uniform stands on a train platform at dusk, wind lifting her hair, tears in her eyes as a train leaves. Clean line art, expressive eyes, hand-painted background, warm sunset sky. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "neon-cyber-anime",
+    "name": "Neon Cyber Anime",
+    "medium": "2D anime cel-shaded illustration, cyberpunk",
+    "description": "Anime cyberpunk: ciudades de neón, lluvia, implantes y una paleta eléctrica.",
+    "image_prompt": "Vertical 9:16 cyberpunk anime illustration. A young hacker with silver hair and a glowing cybernetic eye stands in a rain-soaked neon street market, holographic signs in the background. Sharp cel shading, electric magenta and cyan palette, glowing reflections, dense detailed city background. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "modern-3d-animation",
+    "name": "Modern 3D Animation",
+    "medium": "stylized 3D animated feature film still",
+    "description": "Animación 3D de largometraje: personajes expresivos, materiales suaves y luz cálida de estudio.",
+    "image_prompt": "Vertical 9:16 still from a modern 3D animated feature film. A curly-haired young woman with big expressive eyes looks worried in a lantern-lit night market street, colorful stalls behind her. Stylized proportions, soft subsurface skin, rich warm lighting, detailed environment, high-end animation studio quality. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "painterly-oil",
+    "name": "Painterly Oil",
+    "medium": "digital oil painting illustration",
+    "description": "Pintura al óleo cinematográfica: pinceladas visibles, luz cálida de farol y calles de otro siglo.",
+    "image_prompt": "Vertical 9:16 cinematic digital oil painting. A frightened young woman in a green knitted bonnet and a plaid scarf looks back over her shoulder in a cobblestone medieval town street at dusk, warm light spilling from a doorway. Visible brushstrokes, rich earthy palette, soft painterly light, detailed half-timbered houses. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "ink-wash",
+    "name": "Ink Wash",
+    "medium": "monochrome ink wash painting (sumi-e)",
+    "description": "Tinta china en escala de grises: trazos sueltos, niebla y un dramatismo oriental elegante.",
+    "image_prompt": "Vertical 9:16 monochrome ink wash painting, sumi-e style. A long-haired swordsman in dark robes stands on a misty mountain path, pine trees dissolving into fog behind him, intense gaze. Expressive brush strokes, grey gradients, splashes of black ink, rice paper texture, dramatic and elegant. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "graphic-novel",
+    "name": "Graphic Novel",
+    "medium": "inked graphic novel illustration",
+    "description": "Novela gráfica: tinta negra contundente, sombras planas, tramas y color limitado.",
+    "image_prompt": "Vertical 9:16 graphic novel panel illustration. A tough female detective in a leather jacket kneels at a crime scene under a single streetlight, looking up sharply. Bold black ink lines, heavy flat shadows, halftone texture, limited palette of deep blue and blood red. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "retro-cartoon",
+    "name": "Retro Cartoon",
+    "medium": "2D flat cartoon illustration",
+    "description": "Dibujo animado retro: formas planas, contornos gruesos y colores vivos de serie de televisión.",
+    "image_prompt": "Vertical 9:16 2D flat cartoon illustration in a retro TV animation style. A red-haired woman with a surprised expression stands in a cozy cluttered bookshop, holding an old book. Thick outlines, flat bold colors, simple shading, warm yellow and teal palette, playful expressive character design. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "watercolor-storybook",
+    "name": "Watercolor Storybook",
+    "medium": "watercolor illustration",
+    "description": "Acuarela de cuento: manchas suaves, papel visible y una melancolía tierna.",
+    "image_prompt": "Vertical 9:16 watercolor illustration. An elderly man and a small girl walk hand in hand along a seaside path at dawn, a lighthouse in the distance. Soft bleeding washes, visible paper texture, delicate pencil lines, gentle blue and peach palette, tender melancholic storybook mood. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "stop-motion-clay",
+    "name": "Stop-Motion Clay",
+    "medium": "stop-motion claymation still",
+    "description": "Plastilina y stop-motion: texturas hechas a mano, huellas de dedos y decorados en miniatura.",
+    "image_prompt": "Vertical 9:16 stop-motion claymation still. A nervous clay character with big round eyes peeks out from behind a door in a miniature handmade house, warm practical lamp light. Visible fingerprint textures, handcrafted miniature props, felt and cardboard details, shallow depth of field like a macro lens. No readable text, no lettering on signs, no logos, no watermark."
+  },
+  {
+    "id": "dark-fairy-tale",
+    "name": "Dark Fairy Tale",
+    "medium": "dark fantasy digital illustration",
+    "description": "Cuento oscuro ilustrado: bosques retorcidos, luces mágicas y una inocencia en peligro.",
+    "image_prompt": "Vertical 9:16 dark fantasy digital illustration. A girl in a red hooded cloak walks into a twisted ancient forest, glowing blue wisps floating between black trees, eyes watching from the darkness. Rich painterly detail, deep purples and midnight blues with a single red accent, eerie fairy tale atmosphere. No readable text, no lettering on signs, no logos, no watermark."
+  }
+]

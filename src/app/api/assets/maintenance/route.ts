@@ -13,8 +13,9 @@
 import { getRepo } from "@/lib/repo";
 import { getActor } from "@/lib/auth/session";
 import { runWithActor } from "@/lib/auth/actor-context";
-import { persistAsset, isEphemeral, isAlive } from "@/lib/storage";
+import { persistAsset, isEphemeral, isAlive, type AssetFolder } from "@/lib/storage";
 import { enqueueCover } from "@/lib/cover";
+import { getEngine } from "@/lib/jobs/engine";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,9 +97,12 @@ async function rescue(repo: Repo) {
   let rescued = 0;
   const errors: string[] = [];
 
-  const tryMove = async (url: string | null | undefined, kind: string, save: (newUrl: string) => Promise<unknown>) => {
-    if (classify(url) !== "alive") return;
-    const permanent = await persistAsset(url as string, kind);
+  const folderFor = (kind: string): AssetFolder => (kind === "cover" ? "cover" : kind === "location" ? "localizations" : "character");
+  const charSeriesId = new Map(characters.map((c) => [c.id, c.series_id]));
+
+  const tryMove = async (url: string | null | undefined, kind: string, projectId: string | undefined, save: (newUrl: string) => Promise<unknown>) => {
+    if (classify(url) !== "alive" || !projectId) return;
+    const permanent = await persistAsset(url as string, { projectId, folder: folderFor(kind) });
     if (permanent !== url) {
       await save(permanent);
       rescued++;
@@ -107,10 +111,10 @@ async function rescue(repo: Repo) {
     }
   };
 
-  for (const s of series) await tryMove(s.cover_url, "cover", (u) => repo.updateSeries(s.id, { cover_url: u }));
-  for (const c of characters) await tryMove(c.base_image_url, "character", (u) => repo.updateCharacter(c.id, { base_image_url: u }));
-  for (const l of locations) await tryMove(l.image_url, "location", (u) => repo.updateLocation(l.id, { image_url: u }));
-  for (const r of refs) await tryMove(r.url, "ref", (u) => repo.updateCharacterRef(r.id, { url: u }));
+  for (const s of series) await tryMove(s.cover_url, "cover", s.id, (u) => repo.updateSeries(s.id, { cover_url: u }));
+  for (const c of characters) await tryMove(c.base_image_url, "character", c.series_id, (u) => repo.updateCharacter(c.id, { base_image_url: u }));
+  for (const l of locations) await tryMove(l.image_url, "location", l.series_id, (u) => repo.updateLocation(l.id, { image_url: u }));
+  for (const r of refs) await tryMove(r.url, "ref", charSeriesId.get(r.character_id), (u) => repo.updateCharacterRef(r.id, { url: u }));
 
   return { rescued, errors };
 }
@@ -137,7 +141,7 @@ async function regenerate(repo: Repo, body: Body) {
   }
 
   let enqueued = 0;
-  // Personaje: 1 imagen base (sin ref_kind → actualiza base_image_url).
+  // Personaje: 1 imagen base (actualiza base_image_url).
   for (const c of deadChars) {
     await repo.createJob({
       series_id: c.series_id,
@@ -177,10 +181,12 @@ async function regenerate(repo: Repo, body: Body) {
     if (ok) coversQueued++;
   }
 
+  if (enqueued > 0 || coversQueued > 0) getEngine().kick(); // acciones directas: el motor las procesa de inmediato
+
   return {
     enqueued_images: enqueued,
     covers_queued: coversQueued,
     estimated_cost_usd: Number(estimated.toFixed(2)),
-    note: "El tick procesará los jobs y persistirá los assets permanentemente. Si una portada depende de un base recién regenerado, relánzala tras completarse ese base.",
+    note: "El motor de jobs los procesará de inmediato y persistirá los assets permanentemente. Si una portada depende de un base recién regenerado, relánzala tras completarse ese base.",
   };
 }

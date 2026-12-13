@@ -1,0 +1,572 @@
+[
+  {
+    "id": "theatrical-cinematic",
+    "name": "Theatrical Cinematic",
+    "medium": "photorealistic live-action film still",
+    "description": "Drama de autor: luz de un solo foco, sombras profundas y composición teatral, como un largometraje de sala.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/theatrical-cinematic-mxlzimx0.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/theatrical-cinematic-mxlzimx0-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, 35mm anamorphic feel, symmetrical theatrical framing, shallow depth of field on central figure.",
+      "palette": "Deep oxblood red (seats, carpet), charcoal black (shadows, coat), muted taupe-brown (skin, wardrobe), cold silver-white (spotlight beam).",
+      "light": "Single hard overhead spotlight, cool-neutral white, visible haze beam; soft falloff on face; faint warm practicals; heavy low-key contrast.",
+      "texture": "Fine organic film grain, soft highlight roll-off, crushed but detailed blacks, matte finish, natural skin texture with visible tears.",
+      "references": "Roger Deakins (The Assassination of Jesse James), Darius Khondji (Amour), Paweł Pogorzelski / Łukasz Żal (Ida).",
+      "identity": "Solitary souls stranded in empty theaters, confessing under one merciless light while darkness listens.",
+      "era_world": "Contemporary timeless Europe; worn wool overcoats, muted blouses; aging ornate proscenium theater, velvet seats, balconies, dusty carpeted aisles.",
+      "avoid": "Bright saturated colors, multiple light sources, flat even lighting, crowds, modern tech, glossy digital sharpness, lens flares, fantasy elements, cartoon styles.",
+      "analyzed_at": "2026-12-13T15:14:40.063Z"
+    }
+  },
+  {
+    "id": "modern-micro-drama",
+    "name": "Modern Micro-Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "El look limpio de los microdramas verticales: interior contemporáneo, luz suave, colores naturales y planos cercanos pensados para el móvil.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/modern-micro-drama-mxlzikte.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/modern-micro-drama-mxlzikte-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action vertical 9:16 film still, shallow depth of field, intimate medium close-ups framed for smartphone viewing",
+      "palette": "Warm oat-beige linen (wardrobe/base), light oak wood (cabinetry/warmth), soft off-white (walls/counters), muted sage green (plants/accents)",
+      "light": "Soft diffused daylight from side window, low contrast, gentle wraparound fill, neutral-warm 5000K, no hard shadows",
+      "texture": "Clean digital sharpness on face, creamy background bokeh, minimal fine grain, natural skin texture, matte finish",
+      "references": "Normal People (Suzie Lavelle), Marriage Story (Robbie Ryan), Hans Zimmer-free intimacy of Joachim Trier's Oslo films",
+      "identity": "Quiet domestic tension in a bright, calm Scandinavian-style home where ordinary moments turn into emotional cliffhangers",
+      "era_world": "Present day; relaxed linen shirts, denim, smartphones; minimalist kitchen with oak cabinets, quartz counters, white tile, ceramics, potted herbs",
+      "avoid": "Saturated colors, neon or colored gels, hard flash, heavy grain, dramatic chiaroscuro, clutter, period details, horizontal widescreen framing, glossy commercial look",
+      "analyzed_at": "2026-12-13T15:14:37.719Z"
+    }
+  },
+  {
+    "id": "glossy-luxury-drama",
+    "name": "Glossy Luxury Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Lujo y poder: áticos, trajes a medida y brillo de revista. El estilo de los dramas de millonarios y venganzas.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/glossy-luxury-drama-mxlzimsf.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/glossy-luxury-drama-mxlzimsf-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action cinematic film still, full-frame digital, shallow depth of field, anamorphic-feel widescreen luxury drama look",
+      "palette": "Obsidian black (suits, shadows), warm champagne gold (brass accents, practicals), deep midnight blue (night skyline), espresso brown marble (floors, leather)",
+      "light": "Low-key warm tungsten practicals and cove lighting, soft overhead downlights, gentle frontal key, cool blue city glow from windows, glossy reflections",
+      "texture": "Crisp high-resolution clarity, minimal fine grain, polished reflective surfaces, rich contrast, magazine-grade retouched sheen, subtle bokeh city lights",
+      "references": "Suits (TV series look), Michael Clayton cinematography by Robert Elswit, The Wolf of Wall Street by Rodrigo Prieto",
+      "identity": "Cold power in a gilded tower: immaculate men, night skylines and marble silence where every deal is a quiet war.",
+      "era_world": "Contemporary Manhattan-style high-rise penthouse offices, bespoke dark suits, silk ties, marble desks, brass columns, leather lounge chairs, floor-to-ceiling glass",
+      "avoid": "Daylight, bright saturated colors, casual clothing, clutter, cheap materials, handheld shaky look, heavy grain, cartoonish or vintage filters, fluorescent office lighting",
+      "analyzed_at": "2026-12-13T15:14:40.903Z"
+    }
+  },
+  {
+    "id": "real-theft-auto",
+    "name": "Real Theft Auto",
+    "medium": "photorealistic live-action film still",
+    "description": "Crimen urbano fotorrealista: neones reflejados en asfalto mojado, grano de 35 mm y contraste duro, como un thriller callejero de noche.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/real-theft-auto-mxlzj40m.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/real-theft-auto-mxlzj40m-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, anamorphic 35mm night cinematography, shallow depth of field, street-level eye-height framing.",
+      "palette": "Sodium amber (streetlights, highlights), neon red (signals, reflections), deep teal-black (shadows, sky), wet chrome silver (cars, puddles).",
+      "light": "Hard practical sodium-vapor and neon sources, side and back lighting, deep crushed shadows, warm amber versus cool shadows, glistening specular reflections.",
+      "texture": "Visible fine 35mm grain, crisp subject focus, soft bokeh background, rain-slicked glossy surfaces, drifting street steam, slight halation on lights.",
+      "references": "Taxi Driver (Michael Chapman), Drive (Newton Thomas Sigel), Good Time (Sean Price Williams).",
+      "identity": "A rain-soaked city that never sleeps, where every neon reflection hides a crime waiting to happen.",
+      "era_world": "Contemporary New York-style streets, brick tenements with fire escapes, graffiti shutters, bodega neon, 1970s muscle cars, hoodies, worn jeans, sneakers.",
+      "avoid": "Daylight, clean bright scenes, cartoon or video-game CGI look, oversaturated colors, flat lighting, futuristic sci-fi elements, dry pavement, glossy fashion polish.",
+      "analyzed_at": "2026-12-13T15:15:02.734Z"
+    }
+  },
+  {
+    "id": "neon-noir",
+    "name": "Neon Noir",
+    "medium": "photorealistic live-action film still",
+    "description": "Neo-noir moderno: magentas y cianes saturados, humo, lluvia y personajes ambiguos en la madrugada.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/neon-noir-mxlzo1ar.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/neon-noir-mxlzo1ar-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action cinematic film still, anamorphic widescreen feel, shallow depth of field",
+      "palette": "Hot magenta neon (key accents), electric cyan (rim/fill), deep teal-black shadows, warm sodium amber (distant practicals)",
+      "light": "Hard colored neon side and rim light, low-key night contrast, wet specular reflections, cool ambient fill, haze-diffused practicals",
+      "texture": "Fine 35mm film grain, crisp subject detail, glossy rain-soaked surfaces, volumetric smoke and haze, rain streaks catching light",
+      "references": "Blade Runner 2049 (Roger Deakins), Drive (Newton Thomas Sigel), Only God Forgives (Larry Smith)",
+      "identity": "Rain-drenched pre-dawn alleys where neon bleeds into smoke and every face hides a secret",
+      "era_world": "Contemporary gritty city; wet trench coats, brick alleys, fire escapes, AC units, graffiti, tangled cables, dumpsters, steam vents, cigarettes",
+      "avoid": "Daylight, warm golden sunlight, clean bright interiors, pastel or flat lighting, cartoon or CGI look, futuristic sci-fi gadgets, cheerful tones",
+      "analyzed_at": "2026-12-13T15:18:51.863Z"
+    }
+  },
+  {
+    "id": "classic-noir",
+    "name": "Classic Noir",
+    "medium": "black-and-white photorealistic film still",
+    "description": "Cine negro de los años 40 en blanco y negro: persianas, sombras duras, sombreros y secretos.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/classic-noir-mxlzj3qb.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/classic-noir-mxlzj3qb-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic black-and-white live-action film still, 35mm 1940s studio noir cinematography",
+      "palette": "Deep ink black for shadows; silver-gray for midtones and smoke; bright paper white for window light; charcoal for wood and fabric",
+      "light": "Hard, high-contrast low-key daylight slicing through venetian blinds from side window, sharp striped shadows, cool neutral tone, dim practical desk lamp",
+      "texture": "Fine silver-halide film grain, crisp focus on face, soft haze from cigarette smoke, matte worn surfaces",
+      "references": "The Maltese Falcon (1941); Double Indemnity (1944, John F. Seitz); John Alton's cinematography in The Big Combo",
+      "identity": "A weary detective's smoke-filled office where blinds cut the light into bars and every file hides a secret",
+      "era_world": "1940s America: fedoras, trench coats, ties, rotary phones, frosted-glass doors, wooden desks, ashtrays, whiskey glasses, paper files, radiators",
+      "avoid": "Color, modern technology, digital sharpness, soft flat lighting, bright cheerful mood, contemporary clothing, neon, lens flares, plastic objects",
+      "analyzed_at": "2026-12-13T15:15:01.484Z"
+    }
+  },
+  {
+    "id": "cold-thriller",
+    "name": "Cold Thriller",
+    "medium": "photorealistic live-action film still",
+    "description": "Thriller psicológico frío: verdes y azules desaturados, luz fluorescente y una tensión que no se ve venir.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/cold-thriller-mxlzjbip.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/cold-thriller-mxlzjbip-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, anamorphic-feel wide lens, deep symmetrical one-point perspective, static locked-off framing",
+      "palette": "Desaturated teal-green (walls, scrubs, dominant mood); sickly fluorescent off-white (ceiling light); cold slate blue (shadows, doorways); muted beige-grey (floor, skin)",
+      "light": "Overhead fluorescent tubes, flat and cold (~5000K greenish cast), hard top-down pools fading into dim corridor depths, glossy floor reflections, deep shadowed doorways",
+      "texture": "Fine organic film grain, soft-sharp digital clarity, slightly lifted matte blacks, worn scuffed surfaces, low contrast with crushed teal shadows",
+      "references": "Zodiac and Gone Girl (David Fincher, Jeff Cronenweth / Harris Savides); Prisoners (Roger Deakins)",
+      "identity": "An institutional limbo of humming fluorescents where silence watches you and danger waits just outside the frame.",
+      "era_world": "Contemporary, slightly dated hospital; worn teal scrubs, stethoscope, sneakers; drop ceilings, vinyl tile floors, handrails, empty gurneys, nurses' station, open dark doorways",
+      "avoid": "Warm golden light, saturated colors, sunlight, lens flares, glossy modern design, crowds, gore, overt monsters, cartoonish horror, high-key cheerful lighting",
+      "analyzed_at": "2026-12-13T15:15:12.449Z"
+    }
+  },
+  {
+    "id": "golden-hour-romance",
+    "name": "Golden Hour Romance",
+    "medium": "photorealistic live-action film still",
+    "description": "Romance luminoso: atardeceres dorados, contraluces, destellos de lente y piel cálida.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/golden-hour-romance-mxlzjkmo.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/golden-hour-romance-mxlzjkmo-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, shallow depth of field, 35mm anamorphic-feel cinematography, vertical framing.",
+      "palette": "Honey gold (sun, skin highlights), dusty peach-rose (sky), sage-olive green (grass, hills), warm taupe-brown (knitwear, jackets).",
+      "light": "Low golden-hour sun backlighting subjects, soft diffused haze, glowing rim light on hair, gentle lens flare, warm 3200K tones, lifted shadows.",
+      "texture": "Fine organic film grain, soft halation around highlights, creamy bokeh, slightly lifted blacks, matte pastel finish, natural skin texture.",
+      "references": "Terrence Malick's Days of Heaven (Néstor Almendros), Call Me by Your Name (Sayombhu Mukdeeprom), Emmanuel Lubezki's The Tree of Life.",
+      "identity": "Tender, intimate love bathed in eternal sunset light across endless summer meadows.",
+      "era_world": "Contemporary timeless countryside: rolling green hills, wildflower meadows, earthy knit cardigans, canvas jackets, delicate necklaces, no visible technology.",
+      "avoid": "Harsh midday sun, cool blue tones, neon, urban settings, heavy saturation, crisp digital sharpness, deep crushed shadows, flash lighting, modern gadgets.",
+      "analyzed_at": "2026-12-13T15:15:24.072Z"
+    }
+  },
+  {
+    "id": "soft-k-drama",
+    "name": "Soft K-Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Melodrama coreano: tonos pastel lavados, luz suave y difusa, emociones contenidas y ciudad moderna.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/soft-k-drama-mxlzjku2.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/soft-k-drama-mxlzjku2-thumb.jpg",
+    "analyze": {
+      "medium": "photorealistic live-action film still, Korean melodrama, shallow depth of field, natural handheld-feel framing at eye level",
+      "palette": "warm beige/camel (wardrobe, skin warmth), muted slate grey (wet asphalt, sky), dusty brick rose (buildings), faded sage green (potted plants)",
+      "light": "soft, diffuse overcast daylight from above, no hard shadows, low contrast, slightly cool neutral temperature with gentle warm skin tones",
+      "texture": "fine subtle grain, clean natural sharpness on faces, matte lifted blacks, desaturated pastel grade, visible raindrops and wet reflective surfaces",
+      "references": "Hirokazu Kore-eda's 'Broker' (DP Hong Kyung-pyo), 'My Mister' (tvN), Park Chan-wook's 'Decision to Leave' (DP Kim Ji-yong)",
+      "identity": "Quiet longing under grey Seoul rain: restrained emotions, soft pastel melancholy in ordinary modern streets.",
+      "era_world": "contemporary Seoul residential alley, red-brick villas, tangled power lines, parked sedans, clear umbrellas, beige trench coats, knit sweaters, crossbody bags",
+      "avoid": "saturated or neon colors, hard sunlight, high contrast, dramatic shadows, heavy makeup, fantasy elements, glossy commercial look, exaggerated expressions, period costumes",
+      "analyzed_at": "2026-12-13T15:15:24.228Z"
+    }
+  },
+  {
+    "id": "period-drama",
+    "name": "Period Drama",
+    "medium": "photorealistic live-action film still",
+    "description": "Drama de época: salones a la luz de las velas, vestuario histórico, texturas ricas y pintura flamenca.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/period-drama-mxlzjxha.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/period-drama-mxlzjxha-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, 35mm period drama cinematography, painterly Flemish-inspired composition with naturalistic staging",
+      "palette": "Deep emerald green (costume focus), warm amber-gold (candlelight, gilt), dark walnut brown (paneling, shadows), muted rain-blue grey (window fill)",
+      "light": "Soft low-key chiaroscuro; warm 2700K candle key from frame left, cool overcast window spill, deep falloff into shadow",
+      "texture": "Fine organic film grain, gentle softness, rich velvet and lace detail, slight halation on flames, matte oil-painting finish",
+      "references": "Barry Lyndon (John Alcott); Girl with a Pearl Earring (Eduardo Serra); Pride & Prejudice 2005 (Roman Osin)",
+      "identity": "Candlelit Regency interiors where silent longing glows like a Flemish oil painting against rain-dark windows",
+      "era_world": "Early 1800s Regency; empire-waist velvet gowns, lace shawls, curled updos; wood-paneled rooms, arched windows, gilt portraits, quills, wax-sealed letters",
+      "avoid": "Modern objects, electric light, neon or saturated colors, harsh flat lighting, digital sharpness, glossy CGI look, anachronistic costumes or makeup",
+      "analyzed_at": "2026-12-13T15:15:42.389Z"
+    }
+  },
+  {
+    "id": "seventies-film",
+    "name": "70s Film Stock",
+    "medium": "photorealistic film still, 1970s film stock",
+    "description": "Cine de los 70: grano grueso, tonos tierra, zooms y una calidez sucia y nostálgica.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/seventies-film-mxlzk1nt.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/seventies-film-mxlzk1nt-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action 35mm film still, 1970s American cinema look, anamorphic-feel framing with occasional slow optical zooms",
+      "palette": "Burnt sienna leather (dominant warmth), rust-orange accents, dusty teal-grey dusk exterior (contrast), creamy tungsten amber (highlights)",
+      "light": "Soft, low-contrast mixed lighting: warm overhead tungsten pendants inside, cool blue-hour daylight through windows; gentle falloff, muddy shadows",
+      "texture": "Heavy organic film grain, slightly soft focus, lifted milky blacks, mild halation on lights, faded Kodak 5254 warmth, subtle dust",
+      "references": "Gordon Willis (Klute, The Godfather), Michael Chapman (Taxi Driver), Vilmos Zsigmond (The Deer Hunter)",
+      "identity": "Lonely men in worn leather nursing coffee in amber-lit diners while the grey city dusk drifts by outside.",
+      "era_world": "Mid-1970s urban America: wood-paneled diners, tabletop jukeboxes, vinyl booths, Formica tables, leather jackets, collared shirts, boxy sedans, sodium streetlights",
+      "avoid": "Digital sharpness, crushed pure blacks, neon cyberpunk colors, modern phones, LED lighting, contemporary cars, saturated teal-orange grading, HDR, clean glossy surfaces",
+      "analyzed_at": "2026-12-13T15:15:46.493Z"
+    }
+  },
+  {
+    "id": "retro-80s",
+    "name": "Retro 80s",
+    "medium": "photorealistic film still with 1980s look",
+    "description": "Los 80: neón rosa y violeta, niebla, laca y chaquetas, con un punto de cinta VHS.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/retro-80s-mxlzk1s1.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/retro-80s-mxlzk1s1-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action 35mm film still, shot handheld at night, with a subtle VHS tape artifact overlay.",
+      "palette": "Hot neon pink for key glows, electric violet for shadows and ambience, faded denim blue for wardrobe, warm sodium amber for skin highlights.",
+      "light": "Soft, diffused neon spill from storefronts, side and backlit, low-contrast falloff, cool-magenta temperature with warm practical accents on faces.",
+      "texture": "Visible fine film grain, slight halation around neon, gentle softness, mild VHS chroma bleed and scanline wobble, matte finish.",
+      "references": "Jordan Cronenweth's Blade Runner neon diffusion; Stranger Things (Tim Ives); Adventures in Babysitting / John Hughes-era street nights.",
+      "identity": "Teenage nights glowing in neon haze outside the arcade, where 1980s America hums between pink light and magnetic tape.",
+      "era_world": "Mid-1980s American city street: arcade cabinets, neon signage, brick storefronts, wet sidewalks, oversized denim jackets, voluminous permed hair, band tees, friendship bracelets, canvas totes.",
+      "avoid": "Smartphones, LED screens, modern cars or logos, clean digital sharpness, HDR look, teal-orange grading, daylight, minimalist fashion, contemporary hairstyles.",
+      "analyzed_at": "2026-12-13T15:15:46.844Z"
+    }
+  },
+  {
+    "id": "raw-handheld",
+    "name": "Raw Handheld",
+    "medium": "photorealistic documentary-style film still",
+    "description": "Realismo crudo cámara en mano: luz disponible, encuadres imperfectos y sensación de estar allí.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/raw-handheld-mxlzkia1.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/raw-handheld-mxlzkia1-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, handheld documentary feel, shot through a half-open doorway with imperfect, voyeuristic framing",
+      "palette": "Faded cream walls as base; worn honey-brown wood for warmth; muted heather grey and denim blue for clothing; small pastel toy accents",
+      "light": "Soft, diffuse overcast window light from frame right, low contrast, slightly cool daylight mixing with warm interior bounce, no artificial fill",
+      "texture": "Fine organic film grain, slightly soft focus, gentle highlight bloom near window, muted desaturated finish, lived-in dust and scuffs visible",
+      "references": "Kramer vs. Kramer (Néstor Almendros); Manchester by the Sea (Jody Lee Lipes); the Dardenne brothers' handheld realism",
+      "identity": "An exhausted, unseen domestic moment observed from the doorway, quiet parental collapse in a cramped, ordinary apartment",
+      "era_world": "Contemporary urban apartment, old hardwood floors, radiator, sheer curtains, bare mattress, laundry piles, baby bottles and toys, grey tee and sweatpants",
+      "avoid": "Glossy cinematic lighting, saturated colors, clean staged sets, symmetrical framing, dramatic shadows, slow-motion, CGI polish, fashion styling, lens flares",
+      "analyzed_at": "2026-12-13T15:16:07.606Z"
+    }
+  },
+  {
+    "id": "pastel-storybook",
+    "name": "Pastel Storybook",
+    "medium": "photorealistic live-action film still",
+    "description": "Fábula simétrica: encuadres centrados, decorados de casa de muñecas y paleta pastel caprichosa.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/pastel-storybook-mxlzkl69.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/pastel-storybook-mxlzkl69-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, symmetrical centered framing, flat frontal composition, 35mm anamorphic-feel storybook cinematography",
+      "palette": "Dusty rose pink walls/carpet (dominant), mint-sage green accents/doors, burgundy-wine costume focal point, antique brass-gold details",
+      "light": "Soft, even, diffused frontal light; low contrast, minimal shadows; warm 3200K globe sconces mixed with neutral daylight fill",
+      "texture": "Fine subtle film grain, crisp clean focus throughout, deep depth of field, matte pastel finish, gently desaturated",
+      "references": "The Grand Budapest Hotel (Wes Anderson), Moonrise Kingdom, cinematography by Robert Yeoman",
+      "identity": "A meticulously symmetrical dollhouse hotel where deadpan characters stand still inside a confectionery pastel fable",
+      "era_world": "1930s Central European grand hotel; bellboy uniform with pillbox hat, ornate moldings, arched doorways, brass luggage carts, mail cubbies, palms",
+      "avoid": "Handheld or tilted framing, asymmetry, harsh shadows, neon or saturated primaries, modern technology, gritty realism, cluttered compositions, heavy color grading",
+      "analyzed_at": "2026-12-13T15:16:11.255Z"
+    }
+  },
+  {
+    "id": "gothic-horror",
+    "name": "Gothic Horror",
+    "medium": "photorealistic live-action film still",
+    "description": "Terror gótico: mansiones, niebla, velas y una belleza oscura y elegante.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/gothic-horror-mxlzkiwp.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/gothic-horror-mxlzkiwp-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, cinematic anamorphic look, shallow depth of field, moody gothic horror cinematography",
+      "palette": "Desaturated slate blue-teal for walls and shadows; deep black for costume; warm amber candlelight accents; ashen grey for fog and dust",
+      "light": "Cold diffuse daylight through tall gothic windows from behind, hazy volumetric shafts, soft contrast; warm low-key candle glow sculpting faces",
+      "texture": "Fine 35mm film grain, crisp detail on decay, peeling plaster, dust and cobwebs, matte finish, soft atmospheric haze, lifted blacks",
+      "references": "Crimson Peak (Dan Laustsen), The Others (Javier Aguirresarobe), Sleepy Hollow (Emmanuel Lubezki)",
+      "identity": "A decaying Victorian mansion where cold mist and lone candlelight frame a mournful, elegant beauty haunted by the past",
+      "era_world": "Late 19th-century Victorian; black lace high-collar gowns; gothic arched windows, carved wooden staircases, ancestral portraits, tapestries, statues, brass candelabras, fallen leaves",
+      "avoid": "Modern objects, electric lights, saturated or neon colors, bright cheerful daylight, clean new surfaces, gore excess, cartoonish or CGI-plastic look",
+      "analyzed_at": "2026-12-13T15:16:09.006Z"
+    }
+  },
+  {
+    "id": "dystopian-sci-fi",
+    "name": "Dystopian Sci-Fi",
+    "medium": "photorealistic live-action film still",
+    "description": "Ciencia ficción distópica: megaciudades brutalistas, neblina naranja y tecnología gastada.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dystopian-sci-fi-mxlzkzbr.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dystopian-sci-fi-mxlzkzbr-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action film still, anamorphic widescreen feel, deep atmospheric perspective, grounded practical-effects realism",
+      "palette": "Dusty amber-orange haze (sky, atmosphere); weathered concrete grey (architecture); rust brown (metal, railings); muted cyan-magenta neon (distant signage accents)",
+      "light": "Soft diffuse backlight through thick smog, low warm sun, hazy volumetric glow, gentle shadows, warm 3200K tones with cool neon accents",
+      "texture": "Fine 35mm film grain, crisp foreground detail fading into haze, gritty stained concrete, flaking rust, matte desaturated finish",
+      "references": "Blade Runner 2049 (Roger Deakins); Children of Men (Emmanuel Lubezki); Dredd (Anthony Dod Mantle)",
+      "identity": "A suffocating brutalist megacity drowning in orange smog, where worn-out technology and lonely figures survive between endless concrete towers",
+      "era_world": "Near-future decayed metropolis; worn trench coats, leather satchels, combat boots; stacked brutalist towers, skybridges, exposed pipes, cables, rusty catwalks, hovering vehicles, giant holographic billboards",
+      "avoid": "Clean glossy surfaces, bright blue skies, saturated colors, pristine futuristic chrome, cartoonish or anime style, lush greenery, sharp hard midday light, CGI plastic look",
+      "analyzed_at": "2026-12-13T15:16:29.858Z"
+    }
+  },
+  {
+    "id": "dusty-western",
+    "name": "Dusty Western",
+    "medium": "photorealistic live-action film still",
+    "description": "Western polvoriento: sol cegador, tonos ocres, sudor y miradas largas en el desierto.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dusty-western-mxlzl5b8.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dusty-western-mxlzl5b8-thumb.jpg",
+    "analyze": {
+      "medium": "photorealistic live-action western film still, anamorphic widescreen feel, shallow-to-medium depth of field",
+      "palette": "dusty ochre (ground, clothing), sun-bleached tan (wood, sky haze), saddle brown (leather, shadows), pale washed blue (sky)",
+      "light": "harsh high midday sun, hard short shadows, warm 5500-6000K, slight haze and dust glare, minimal fill",
+      "texture": "fine 35mm film grain, crisp facial detail, matte desaturated finish, visible dust, sweat, weathered fabric and wood",
+      "references": "The Assassination of Jesse James (Roger Deakins), Once Upon a Time in the West (Tonino Delli Colli), Open Range",
+      "identity": "A sun-scorched frontier where dust clings to everything and silent, weathered men measure each other in long stares.",
+      "era_world": "1870s-1880s American frontier town; dusters, vests, bandanas, felt hats, leather gunbelts, revolvers, spurs; weathered wooden storefronts, boardwalks, tin roofs",
+      "avoid": "saturated colors, clean new clothing, modern objects, neon or cool blue grading, soft studio lighting, glossy CGI look, lush greenery, night scenes",
+      "analyzed_at": "2026-12-13T15:16:36.680Z"
+    }
+  },
+  {
+    "id": "historical-wuxia",
+    "name": "Historical Wuxia",
+    "medium": "photorealistic live-action film still",
+    "description": "Épica de artes marciales: bosques de bambú, sedas al viento y colores simbólicos intensos.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/historical-wuxia-mxlzl6gv.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/historical-wuxia-mxlzl6gv-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action cinematic film still, anamorphic widescreen feel, shallow depth of field, dynamic martial arts composition",
+      "palette": "Crimson red (hero silks, symbolic passion); jade bamboo green (dominant environment); misty pale grey-white (atmospheric depth); muted earthy brown (forest floor, grounding)",
+      "light": "Soft diffused overcast daylight filtering through bamboo canopy, gentle backlit haze, low contrast, slightly cool green-tinted ambient with warm skin tones",
+      "texture": "Fine subtle film grain, crisp detail on fabric weave and blade, soft atmospheric mist, natural matte finish, drifting leaves for motion",
+      "references": "Crouching Tiger, Hidden Dragon (Peter Pau); Hero (Christopher Doyle); House of Flying Daggers (Zhao Xiaoding)",
+      "identity": "A lone crimson warrior moving like wind through misty jade bamboo, where every silk ripple and blade stroke is poetry",
+      "era_world": "Ancient China, Tang–Song inspired; layered red hanfu with sash, topknot with ornate hairpin, jian straight sword, wild bamboo forests",
+      "avoid": "Modern objects, neon or saturated artificial colors, harsh flash lighting, cartoon or anime style, Japanese katanas, armor-heavy fantasy, cluttered urban settings",
+      "analyzed_at": "2026-12-13T15:16:38.962Z"
+    }
+  },
+  {
+    "id": "epic-fantasy",
+    "name": "Epic Fantasy",
+    "medium": "photorealistic live-action film still",
+    "description": "Fantasía épica de acción real: castillos, capas, luz divina y paisajes imposibles.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/epic-fantasy-mxlzll2c.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/epic-fantasy-mxlzll2c-thumb.jpg",
+    "analyze": {
+      "medium": "Photorealistic live-action epic fantasy film still, anamorphic widescreen feel, deep focus landscapes with shallow-focus character portraits",
+      "palette": "Cold slate grey (stone, steel, sky); muted snow white (peaks, highlights); earthy umber brown (fur, leather, dragons); pale gold (divine sunbeams)",
+      "light": "Soft diffused overcast key with backlit god rays piercing storm clouds; cool neutral temperature, gentle warm rim on hair and armor",
+      "texture": "Fine 35mm film grain, crisp detail on metal engraving and fur, slightly desaturated matte grade, atmospheric mist and haze depth",
+      "references": "Game of Thrones (Fabian Wagner), The Lord of the Rings (Andrew Lesnie), Kingdom of Heaven (John Mathieson)",
+      "identity": "A cold, majestic northern realm where weathered queens in steel stand beneath dragon-filled skies and heaven's light breaks the storm",
+      "era_world": "High-medieval fantasy: engraved plate armor over chainmail, fur-lined cloaks, braided hair, iron crowns, crenellated cliffside stone castles, snowy alpine peaks",
+      "avoid": "Saturated cartoon colors, neon or modern elements, clean plastic armor, glossy CGI look, harsh midday sun, tropical settings, anime style, text",
+      "analyzed_at": "2026-12-13T15:16:57.951Z"
+    }
+  },
+  {
+    "id": "ai-theft-auto",
+    "name": "AI Theft Auto",
+    "medium": "stylized 3D render, video-game cinematic style",
+    "description": "Estética de videojuego de mundo abierto: render 3D saturado, cámara cinemática y atardecer urbano vibrante.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/ai-theft-auto-mxlzlnsq.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/ai-theft-auto-mxlzlnsq-thumb.jpg",
+    "analyze": {
+      "medium": "Stylized semi-realistic 3D game render, AAA open-world cinematic cutscene still, smooth stylized characters, cinematic lens and depth of field",
+      "palette": "Sunset peach-orange sky glow; magenta-pink clouds and neon accents; deep charcoal asphalt and cars; saturated cherry-red wardrobe hero accent",
+      "light": "Low golden-hour backlight from horizon, warm soft rim light, long shadows, gentle cool fill, neon and streetlamps glowing at dusk",
+      "texture": "Clean noise-free render, crisp subject, soft background bokeh, smooth skin shading, glossy car paint, subtle asphalt cracks, light atmospheric haze",
+      "references": "Michael Mann's Miami Vice (Dion Beebe), Drive (Newton Thomas Sigel), Spring Breakers (Benoît Debie)",
+      "identity": "A sun-drenched neon coastal city at golden hour where stylish outlaws pose like video-game heroes",
+      "era_world": "Contemporary Miami-style beach boulevard; Art Deco buildings with neon trim, palm trees, sports cars; bomber jackets, cargo pants, sneakers",
+      "avoid": "Photoreal film grain, desaturated or gray tones, overcast or rainy skies, flat anime shading, gore, readable text or real brand logos",
+      "analyzed_at": "2026-12-13T15:17:02.897Z"
+    }
+  },
+  {
+    "id": "anime",
+    "name": "Anime",
+    "medium": "2D anime cel-shaded illustration",
+    "description": "Anime clásico: cel-shading limpio, ojos expresivos, fondos pintados y emoción a flor de piel.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/anime-mxlzdsrr.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/anime-mxlzdsrr-thumb.jpg",
+    "analyze": {
+      "medium": "Classic 2D anime cel-shaded illustration with clean ink linework over lush hand-painted Makoto Shinkai-style backgrounds",
+      "palette": "Burnt orange sunset sky for warmth; dusky violet clouds for melancholy; deep navy uniform as anchor; warm gold highlights on rails and skin",
+      "light": "Low golden-hour backlight from setting sun, soft warm rim light on hair, gentle lens glow, cool violet ambient shadows",
+      "texture": "Crisp cel shading with two-tone shadows, smooth gradients, subtle painterly grain in backgrounds, glossy tear highlights, slight atmospheric haze",
+      "references": "Your Name (Makoto Shinkai), 5 Centimeters per Second, Kyoto Animation's Violet Evergarden",
+      "identity": "Bittersweet farewells at sunset, where quiet suburban Japan glows with unspoken longing and tears catch the last light",
+      "era_world": "Contemporary rural Japan; navy sailor uniform with red scarf, school bag, small train station, overhead wires, tactile paving, commuter train",
+      "avoid": "Photorealism, 3D CGI rendering, harsh neon, cold blue daylight, chibi exaggeration, western cartoon style, gritty desaturation, text artifacts",
+      "analyzed_at": "2026-12-13T15:11:49.852Z"
+    }
+  },
+  {
+    "id": "neon-cyber-anime",
+    "name": "Neon Cyber Anime",
+    "medium": "2D anime cel-shaded illustration, cyberpunk",
+    "description": "Anime cyberpunk: ciudades de neón, lluvia, implantes y una paleta eléctrica.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/neon-cyber-anime-mxlzln03.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/neon-cyber-anime-mxlzln03-thumb.jpg",
+    "analyze": {
+      "medium": "Detailed 2D anime illustration, clean ink linework with cel-shaded digital painting, vertical cinematic frame",
+      "palette": "Electric cyan for implants and accents; hot magenta-pink for neon signage; deep violet-navy for shadows and sky; warm amber for food-stall lanterns",
+      "light": "Hard, saturated neon practicals from signs and drones, cool cyan rim light, warm amber pockets, wet reflective ground bounce, night-time high contrast",
+      "texture": "Crisp outlines, dense background detail, glossy rain-slicked surfaces, visible diagonal rain streaks, soft neon glow bloom, no film grain",
+      "references": "Akira (Katsuhiro Otomo), Ghost in the Shell (Mamoru Oshii), Blade Runner 2049 (Roger Deakins)",
+      "identity": "A rain-drenched neon megacity where cybernetic youths drift through glowing street-food alleys under drone surveillance",
+      "era_world": "Near-future Asian megacity; techwear hoodies with cyan strips, wrist computers, eye implants; cramped alleys, tangled cables, AC units, noodle stalls, hovering drones, skyscrapers",
+      "avoid": "Photorealism, 3D render look, daylight scenes, pastel or earthy palettes, dry streets, medieval or fantasy elements, chibi style, muted desaturated colors",
+      "analyzed_at": "2026-12-13T15:17:00.443Z"
+    }
+  },
+  {
+    "id": "modern-3d-animation",
+    "name": "Modern 3D Animation",
+    "medium": "stylized 3D animated feature film still",
+    "description": "Animación 3D de largometraje: personajes expresivos, materiales suaves y luz cálida de estudio.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/modern-3d-animation-mxlzmijn.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/modern-3d-animation-mxlzmijn-thumb.jpg",
+    "analyze": {
+      "medium": "Modern feature-film 3D CG animation still, stylized characters with large expressive eyes, cinematic shallow depth of field",
+      "palette": "Glowing amber-orange (lanterns, key light), magenta-pink (textiles, accents), deep indigo-blue night (shadows, sky), warm terracotta skin tones",
+      "light": "Soft warm practical lantern glow from above and side, gentle rim light on hair, cool blue ambient fill, low contrast, night",
+      "texture": "Smooth subsurface-scattered skin, detailed volumetric curly hair, soft fabric weave, creamy bokeh, clean noise-free render",
+      "references": "Encanto (Disney), Coco (Pixar), Moana; lighting in the style of Danielle Feinberg",
+      "identity": "A warm, lantern-lit festival world where emotion glows as brightly as the colors around it",
+      "era_world": "Timeless folkloric market night: paper lanterns, string lights, colorful woven tablecloths, fruit and vegetable stalls, simple linen sleeveless top, cobblestone street",
+      "avoid": "Photorealism, anime or 2D styles, harsh flat lighting, desaturated or gray tones, modern tech, gritty grain, hard shadows, horror mood",
+      "analyzed_at": "2026-12-13T15:17:40.429Z"
+    }
+  },
+  {
+    "id": "painterly-oil",
+    "name": "Painterly Oil",
+    "medium": "digital oil painting illustration",
+    "description": "Pintura al óleo cinematográfica: pinceladas visibles, luz cálida de farol y calles de otro siglo.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/painterly-oil-mxlzduos.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/painterly-oil-mxlzduos-thumb.jpg",
+    "analyze": {
+      "medium": "Cinematic digital oil painting, visible impasto brushstrokes, film-still composition with shallow depth and painterly realism",
+      "palette": "Slate blue-grey dusk (sky, stone, shadows); amber lantern gold (warm accents); moss and olive green (wardrobe); umber brown (timber, cobbles)",
+      "light": "Soft overcast blue twilight ambient, cool and diffuse, punctuated by small warm tungsten-amber lantern and window pools reflecting on wet cobblestones",
+      "texture": "Thick visible oil brushstrokes, canvas grain, wet glossy reflections, faces rendered finer than loose painterly backgrounds, matte weathered surfaces",
+      "references": "Barry Lyndon (John Alcott), Sweeney Todd (Dariusz Wolski), Loving Vincent painterly animation aesthetic",
+      "identity": "A rain-soaked medieval town at dusk, painted in oil, where warm lantern light barely holds back cold, anxious shadows.",
+      "era_world": "Late medieval/Tudor England: half-timbered jettied houses, leaded diamond windows, wet cobblestone lanes, barrels, iron lanterns; wool coats, knitted bonnets, fringed tartan scarves",
+      "avoid": "Photorealistic smooth rendering, modern objects, cars, electric lights, neon, saturated bright colors, harsh daylight, clean CGI look, anime style, sharp digital gloss",
+      "analyzed_at": "2026-12-13T15:11:51.215Z"
+    }
+  },
+  {
+    "id": "ink-wash",
+    "name": "Ink Wash",
+    "medium": "monochrome ink wash painting (sumi-e)",
+    "description": "Tinta china en escala de grises: trazos sueltos, niebla y un dramatismo oriental elegante.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/ink-wash-mxlzm8f8.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/ink-wash-mxlzm8f8-thumb.jpg",
+    "analyze": {
+      "medium": "Traditional sumi-e ink wash illustration on rice paper, loose expressive brushstrokes with fine-line anime-influenced character linework",
+      "palette": "Deep carbon black for figures and foliage; diluted grey washes for mist and mountains; warm ivory rice-paper for negative space",
+      "light": "Soft, diffuse, sourceless overcast light; low contrast in fog, sharp tonal contrast on foreground figure; neutral-cool temperature",
+      "texture": "Visible fibrous rice-paper grain, ink bleeds, dry-brush scratches, splatter flecks; crisp linework on faces, soft blurred washes in backgrounds",
+      "references": "Zhang Yimou's Hero (Christopher Doyle), Ashes of Time Redux, and Akira Kurosawa's Seven Samurai in monochrome",
+      "identity": "A solitary swordsman drifts through a misty brushstroke world where silence, wind, and ink define every fated encounter",
+      "era_world": "Feudal East Asian mountains; flowing dark robes, katana with wrapped hilt, gnarled pines, rocky cliffs, dirt paths, no buildings",
+      "avoid": "Saturated color, photorealism, glossy CGI, modern objects, harsh directional shadows, lens flares, clean digital gradients, cluttered detailed backgrounds",
+      "analyzed_at": "2026-12-13T15:17:28.339Z"
+    }
+  },
+  {
+    "id": "graphic-novel",
+    "name": "Graphic Novel",
+    "medium": "inked graphic novel illustration",
+    "description": "Novela gráfica: tinta negra contundente, sombras planas, tramas y color limitado.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/graphic-novel-mxlzm89k.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/graphic-novel-mxlzm89k-thumb.jpg",
+    "analyze": {
+      "medium": "Hand-inked graphic novel panel, bold black linework, flat shadow shapes, halftone screentones, limited digital coloring with white panel border.",
+      "palette": "Ink black for shadows and outlines; deep navy blue for night ambience; blood crimson for brick walls and accents; muted ochre for skin, crime tape and evidence markers.",
+      "light": "Single hard cool streetlamp overhead, high-contrast chiaroscuro, crisp flat shadow blocks, warm red bounce from brick, wet ground reflections.",
+      "texture": "Visible halftone dots, scratchy ink hatching, slightly distressed print grain, sharp line edges, matte printed-paper finish.",
+      "references": "Sin City (Robert Rodriguez/Frank Miller), Road to Perdition (Conrad L. Hall), David Mazzucchelli's Batman: Year One coloring.",
+      "identity": "A rain-slicked noir city where every crime scene is carved in ink, red light and lonely shadows.",
+      "era_world": "Contemporary gritty urban alley: brick tenements, fire escapes, dumpsters, crime-scene tape, evidence markers, leather jackets, worn jeans, combat boots.",
+      "avoid": "Photorealism, 3D render look, soft gradients, pastel or saturated rainbow colors, anime style, clean glossy surfaces, daylight scenes, lens flares.",
+      "analyzed_at": "2026-12-13T15:17:27.805Z"
+    }
+  },
+  {
+    "id": "retro-cartoon",
+    "name": "Retro Cartoon",
+    "medium": "2D flat cartoon illustration",
+    "description": "Dibujo animado retro: formas planas, contornos gruesos y colores vivos de serie de televisión.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/retro-cartoon-mxlzmwb6.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/retro-cartoon-mxlzmwb6-thumb.jpg",
+    "analyze": {
+      "medium": "Hand-drawn retro cartoon illustration, flat cel-style shapes with thick black ink outlines, 2D TV-animation look",
+      "palette": "Mustard amber (ambient walls/light), teal (hero accents), rust red-orange (hair, book spines), walnut brown (wood, shadows)",
+      "light": "Warm, soft tungsten glow from hanging pendant lamps above; low-contrast, gentle falloff, cozy golden temperature",
+      "texture": "Subtle paper grain and dry-brush shading over flat fills, crisp inked linework, slightly worn vintage print finish",
+      "references": "Studio Ghibli's 'Whisper of the Heart'; 'Over the Garden Wall' (Patrick McHale); 'Hilda' (Silvergate Media)",
+      "identity": "A cozy, lamp-lit storybook world where wide-eyed curiosity uncovers secrets between dusty shelves",
+      "era_world": "Timeless mid-century small-town bookshop: wooden shelves, stacked hardcovers, potted plants, framed prints, vintage cash register, chunky sweaters, corduroy trousers",
+      "avoid": "Photorealism, 3D CGI rendering, cold blue lighting, neon colors, glossy gradients, thin vector lines, modern gadgets, anime hyper-detail",
+      "analyzed_at": "2026-12-13T15:17:59.123Z"
+    }
+  },
+  {
+    "id": "watercolor-storybook",
+    "name": "Watercolor Storybook",
+    "medium": "watercolor illustration",
+    "description": "Acuarela de cuento: manchas suaves, papel visible y una melancolía tierna.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/watercolor-storybook-mxlzmrsx.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/watercolor-storybook-mxlzmrsx-thumb.jpg",
+    "analyze": {
+      "medium": "Hand-painted watercolor storybook illustration on textured cold-press paper, soft washes with loose ink-free edges and white paper borders",
+      "palette": "Faded sage green for hills and grass; dusty blue-grey for sea and sky; blush peach-pink for sunset glow; warm ochre-mustard for focal accents",
+      "light": "Soft, diffuse golden-hour backlight from the horizon, low contrast, warm peach temperature, gentle long shadows, no hard highlights",
+      "texture": "Visible paper grain, pigment blooms, granulation and bleeding edges; soft focus, matte finish, unpainted white vignette around composition",
+      "references": "Studio Ghibli's 'When Marnie Was There'; 'The Snowman' (Dianne Jackson); Beatrix Potter-style English watercolor illustration",
+      "identity": "A tender, wistful coastal memory painted in fading watercolor, where small hands and old hands walk toward the light",
+      "era_world": "Timeless mid-20th-century rural British coast: tweed jacket, flat cap, knit cardigans, floral skirts, wooden fence posts, dirt paths, white lighthouse",
+      "avoid": "Photorealism, 3D rendering, hard outlines, saturated neon colors, digital gloss, sharp detail, modern technology, cars, harsh contrast, text overlays",
+      "analyzed_at": "2026-12-13T15:17:54.196Z"
+    }
+  },
+  {
+    "id": "stop-motion-clay",
+    "name": "Stop-Motion Clay",
+    "medium": "stop-motion claymation still",
+    "description": "Plastilina y stop-motion: texturas hechas a mano, huellas de dedos y decorados en miniatura.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/stop-motion-clay-mxlzmyh9.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/stop-motion-clay-mxlzmyh9-thumb.jpg",
+    "analyze": {
+      "medium": "Handcrafted claymation stop-motion still, plasticine puppets in miniature practical sets, shallow macro depth of field",
+      "palette": "Warm terracotta skin and clothing (hero tone); honey-amber wood (floors, furniture); faded cream wallpaper (backgrounds); muted denim blue (accent)",
+      "light": "Soft, warm tungsten practicals around 2700K, low side and back light from lamps and windows, gentle falloff, cozy amber glow, soft shadows",
+      "texture": "Visible fingerprints and tool marks on clay, chipped paint, fuzzy miniature fabrics, slight film grain, crisp macro focus with creamy bokeh",
+      "references": "Wallace & Gromit (Aardman, Nick Park); Mary and Max (Adam Elliot); Anomalisa (Duke Johnson, Charlie Kaufman)",
+      "identity": "A timid clay everyman navigating a worn, lamp-lit miniature home where every surface bears the warmth of human hands",
+      "era_world": "Timeless mid-century domestic interior: floral wallpaper, panelled wooden doors, brass knobs and letter slot, plank floors, framed paintings, glass pendant lamps, worn armchairs",
+      "avoid": "Glossy CGI, smooth plastic surfaces, photorealistic humans, cold blue or neon lighting, modern tech, anime styling, sterile clean sets, harsh flat lighting",
+      "analyzed_at": "2026-12-13T15:18:01.494Z"
+    }
+  },
+  {
+    "id": "dark-fairy-tale",
+    "name": "Dark Fairy Tale",
+    "medium": "dark fantasy digital illustration",
+    "description": "Cuento oscuro ilustrado: bosques retorcidos, luces mágicas y una inocencia en peligro.",
+    "image_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dark-fairy-tale-mxlzngjp.jpg",
+    "thumb_url": "https://cdn.smarthubtech.net/root/live/dedalo/styles/dark-fairy-tale-mxlzngjp-thumb.jpg",
+    "analyze": {
+      "medium": "Painterly digital storybook illustration, gouache-and-oil texture, detailed fantasy concept art, vertical cinematic composition",
+      "palette": "Deep indigo-violet shadows (world), ink-black twisted branches (menace), cyan-blue wisp glow (magic), crimson red cloak (innocence, sole warm accent)",
+      "light": "Low-key moonlit gloom, soft diffused cool backlight through canopy, eerie cyan practical glow from floating wisps, no warm light sources",
+      "texture": "Visible brushstrokes, soft painterly edges, misty atmospheric haze, mossy bark detail, slightly matte illustrated finish, no photographic grain",
+      "references": "Guillermo del Toro's Pan's Labyrinth, Neil Jordan's The Company of Wolves, Tomm Moore's Wolfwalkers",
+      "identity": "A lone red-hooded child walks a living, watchful forest where beautiful magic lights lure innocence toward danger.",
+      "era_world": "Timeless medieval European folklore; wool cloak with hood, simple brown dress, leather boots; gnarled ancient trees, roots, moss, thorny dirt path",
+      "avoid": "Photorealism, modern objects, bright daylight, saturated warm tones beyond the red cloak, cartoonish cuteness, gore, clean flat vector art, lens flares",
+      "analyzed_at": "2026-12-13T15:18:25.471Z"
+    }
+  }
+]

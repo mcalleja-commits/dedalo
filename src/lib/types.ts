@@ -1,7 +1,8 @@
 // Modelo de dominio de DEDALO (espejo de db/migrations/0001_init.sql)
 
 export type SeriesFormat = "interactive" | "linear";
-export type SeriesType = "serie" | "cuento" | "audiolibro";
+/** Dedalo solo crea micro-series: el campo se conserva (columna de la BD) pero su único valor es "serie". */
+export type SeriesType = "serie";
 export type SeriesStatus = "draft" | "writing" | "producing" | "ready" | "published";
 
 export interface Series {
@@ -26,10 +27,94 @@ export interface Series {
   status: SeriesStatus;
   cover_url?: string | null;
   owner?: string | null;
+  /** Skill activa del Director para esta serie (p. ej. "micro-series"). */
+  skill?: string | null;
+  // Guion base (paso 1 del asistente)
+  /** Protagonista de la serie. */
+  protagonist?: string | null;
+  /** Qué quiere conseguir el protagonista (motor de la trama). */
+  protagonist_desire?: string | null;
+  /** Secreto que sostiene la intriga. */
+  secret?: string | null;
+  /** Pistas que se van revelando sobre el secreto. */
+  clues?: string[] | null;
+  /** Verdad final que resuelve el secreto. */
+  truth?: string | null;
+  /** Época/ambientación de la serie. */
+  era?: string | null;
+  /**
+   * Estilo visual estructurado (paso 2 del asistente). `visual_style` (texto) se mantiene: es la
+   * versión compilada que ya usa el pipeline; `set_visual_style` rellena ambos.
+   */
+  visual_style_spec?: VisualStyleSpec | null;
+  // Plan de episodios (paso 6 del asistente)
+  /** Número de episodios planificados. */
+  episode_count?: number | null;
+  /** Duración objetivo de cada episodio, en segundos. */
+  episode_duration_seconds?: number | null;
+  /** Ajustes de producción (paso 7 del asistente): proveedor, modelo, resolución, banda sonora. */
+  production_settings?: ProductionSettings | null;
+  /** Estado del asistente (wizard) del Director para esta serie. */
+  wizard?: WizardState | null;
+  /**
+   * Momento en que el usuario validó explícitamente el storyboard completo (guion, episodios,
+   * planificación de planos). Mientras esté a null, el Director NO puede generar vídeo/imagen de
+   * producción (`generate_shot`/`generate_episode`) por iniciativa propia ni aunque el usuario lo
+   * pida sin haber visto antes el coste. Cualquier tool que modifique el contenido narrativo o de
+   * producción después de la aprobación la resetea a null (ver `runner.ts`, `MUTATING_TOOLS`).
+   */
+  storyboard_approved_at?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Estilo visual estructurado de una serie, obtenido por catálogo o por análisis de una imagen. */
+export interface VisualStyleSpec {
+  /** Id del catálogo (`skills/micro-series/assets/visual-styles.json`), si se eligió de ahí. */
+  style_id?: string | null;
+  /** Imagen de referencia analizada para obtener este estilo. */
+  source_image_url?: string | null;
+  medium: string;
+  palette: string;
+  light: string;
+  texture: string;
+  references: string;
+  identity: string;
+  era_world?: string | null;
+  avoid?: string | null;
+}
+
+/** Límites del modelo de generación de vídeo elegido (duración, resoluciones, aspect ratios…). */
+export interface ModelLimits {
+  min_duration_seconds: number;
+  max_duration_seconds: number;
+  resolutions: string[];
+  aspect_ratios: string[];
+  native_audio: boolean;
+  cost_per_second?: number | null;
+}
+
+/** Ajustes de producción elegidos para una serie: proveedor, modelo, formato y banda sonora. */
+export interface ProductionSettings {
+  provider: string;
+  model: string;
+  model_limits?: ModelLimits | null;
+  resolution: string;
+  /** Se sincroniza también con Series.aspect_ratio. */
+  aspect_ratio: string;
+  soundtrack: { enabled: boolean; description?: string | null };
+}
+
+/** Pasos del asistente de creación de una micro-serie. */
+export type WizardStepId =
+  | "idea" | "visual_style" | "characters" | "locations" | "props" | "episodes" | "production" | "cover";
+export type WizardStepStatus = "pending" | "in_progress" | "completed" | "skipped";
+
+/** Estado del asistente (wizard) del Director para una serie. */
+export interface WizardState {
+  steps: Partial<Record<WizardStepId, WizardStepStatus>>;
 }
 
 export interface Character {
@@ -45,6 +130,28 @@ export interface Character {
   voice_id?: string | null;
   /** Clip de avatar hablante con lip-sync (temporal: voz propia del modelo, hoy en inglés). */
   avatar_clip_url?: string | null;
+  /** Personalidad del personaje (biblia de carácter). */
+  personality?: string | null;
+  /** Rasgos faciales (biblia de apariencia). */
+  face?: string | null;
+  /** Pelo (color, corte, peinado). */
+  hair?: string | null;
+  /** Complexión/constitución física. */
+  build?: string | null;
+  /** Vestuario por defecto. */
+  wardrobe?: string | null;
+  /** Rasgo distintivo que ancla la identidad visual (cicatriz, tatuaje, accesorio…). */
+  distinctive_trait?: string | null;
+  /** Descripción de la voz (tono, ritmo, acento) para guiar el TTS. */
+  voice_description?: string | null;
+  /** Prompt bloqueado (en inglés, un párrafo) que fija la identidad visual del personaje. */
+  locked_prompt?: string | null;
+  /** Imagen maestra del personaje. */
+  portrait_url?: string | null;
+  /** Hoja de referencia del personaje. Al guardarla, se copia también a `base_image_url` (compatibilidad). */
+  sheet_url?: string | null;
+  /** Variantes de vestuario del personaje, cada una con su propia hoja de referencia. */
+  wardrobe_variants?: { name: string; wardrobe: string; sheet_url?: string | null }[] | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -60,6 +167,20 @@ export interface SeriesLocation {
   image_url?: string | null;
   /** Ángulos/assets adicionales de la misma localización (hasta 2 extra), permanentes. */
   ref_image_urls?: string[] | null;
+  /** Interior o exterior. */
+  kind?: "interior" | "exterior" | null;
+  /** Estado de la localización en esta época (desgaste, decoración, reformas…). */
+  era_state?: string | null;
+  /** Iluminación por defecto de la localización. */
+  default_light?: string | null;
+  /** Atmósfera (sonido ambiente, sensación, densidad del aire…). */
+  atmosphere?: string | null;
+  /** Elementos fijos que deben aparecer siempre (mobiliario, decorado, atrezo permanente). */
+  fixed_elements?: string | null;
+  /** Prompt bloqueado (en inglés, un párrafo) que fija la identidad visual de la localización. */
+  locked_prompt?: string | null;
+  /** Hoja de referencia de la localización. `image_url` sigue siendo la imagen maestra. */
+  sheet_url?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -97,6 +218,8 @@ export interface StoryNode {
    * P. ej.: "Atardecer rojizo · callejón de la Subura · Marco con túnica de lino arena manchada de barro · luz de antorcha".
    */
   continuity?: string | null;
+  /** Gancho con el que termina el nodo, para enganchar con el siguiente episodio. */
+  cliffhanger?: string | null;
   /** Fotograma cinematográfico de la escena (poster del clip). */
   frame_image_url?: string | null;
   /** Clip de vídeo de la escena (ImageToVideo). */
@@ -142,6 +265,13 @@ export interface Shot {
   aspect_ratio?: string | null; // ratio del clip (por defecto, el de la serie)
   dialogue?: string | null;
   character_ids?: string[] | null;
+  /**
+   * Vestuario de cada personaje en ESTE plano. Lo fija el planificador (plan_shots/update_shot) según
+   * lo que cuenta la descripción. `looks` son nombres de `Character.wardrobe_variants[].name` o
+   * "default" (vestuario por defecto). Dos looks = transformación: se adjuntan las dos hojas. Un
+   * personaje que no aparece aquí va con su hoja por defecto.
+   */
+  wardrobe_looks?: { character_id: string; looks: string[] }[] | null;
   camera_motion?: string | null;
   requires_lip_sync: boolean;
   frame_image_url?: string | null;
@@ -177,6 +307,13 @@ export interface Shot {
   // El clip quedó desfasado respecto a sus fronteras (p. ej. se regeneró el plano anterior y su
   // fotograma inicial ya no cuadra): hay que regenerarlo para recuperar la continuidad del montaje.
   clip_stale?: boolean | null;
+  /** Objetos (Prop) que aparecen en este plano; sus `sheet_url` se adjuntan como referencia. */
+  prop_ids?: string[] | null;
+  /**
+   * Música de este plano: null = usa el ajuste de la serie (`production_settings.soundtrack`);
+   * "none" = sin música; cualquier otro texto = música personalizada para este plano.
+   */
+  music_override?: string | null;
   status: ShotStatus;
   cost_usd: number;
   created_by?: string | null;
@@ -192,7 +329,7 @@ export interface DialogueLine {
   id: string;
   series_id: string;
   node_id: string;
-  /** Plano/clip al que pertenece el habla (narración en off o diálogo). null = heredada a nivel de escena (legacy). */
+  /** Plano/clip al que pertenece el habla (narración en off o diálogo). `plan_shots` siempre lo fija. */
   shot_id?: string | null;
   order_index: number;
   kind: LineKind;
@@ -221,6 +358,20 @@ export interface Prop {
   description?: string | null;
   image_prompt?: string | null;
   image_url?: string | null;
+  /** Papel del objeto en la trama (por qué importa). */
+  plot_role?: string | null;
+  /** Forma y tamaño. */
+  shape_size?: string | null;
+  /** Materiales de los que está hecho. */
+  materials?: string | null;
+  /** Rasgo distintivo que ancla su identidad visual. */
+  distinctive_trait?: string | null;
+  /** Estado del objeto (nuevo, desgastado, roto…). */
+  state?: string | null;
+  /** Prompt bloqueado (en inglés, un párrafo) que fija la identidad visual del objeto. */
+  locked_prompt?: string | null;
+  /** Hoja de referencia del objeto. `image_url` sigue siendo la imagen maestra. */
+  sheet_url?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -239,7 +390,41 @@ export interface CharacterRef {
 }
 
 export type JobKind = "image" | "video" | "audio" | "merge";
-export type JobStatus = "pending" | "running" | "done" | "failed";
+
+/**
+ * Ciclo de vida de un job (motor en `src/lib/jobs/engine.ts`):
+ *   queued → submitting → running → persisting → done
+ *                 \                    \
+ *                  → failed             → failed
+ *   (cualquier estado no terminal) → canceled (lote cancelado, o bloqueado por una dependencia caída)
+ *
+ * - `queued`: registrado, esperando turno (acción directa: casi instantáneo; lote: puede esperar el
+ *   tope de concurrencia o una dependencia).
+ * - `submitting`: se está llamando al proveedor (submit). Si el proceso muere aquí, la recuperación lo
+ *   marca `failed` con `error_code: "uncertain"` (pudo cobrarse) y NUNCA lo reenvía solo.
+ * - `running`: enviado (`ext_job_id` ya guardado); se sondea periódicamente.
+ * - `persisting`: el proveedor terminó (`raw_result_url` guardado); se está descargando y subiendo a
+ *   almacenamiento permanente y actualizando la entidad. Si el proceso muere aquí, la recuperación
+ *   reintenta la persistencia con `raw_result_url`.
+ * - `done` / `failed` / `canceled`: terminales.
+ */
+export type JobStatus = "queued" | "submitting" | "running" | "persisting" | "done" | "failed" | "canceled";
+
+/** Estados no terminales (hay trabajo pendiente o en curso). */
+export const ACTIVE_JOB_STATUSES: readonly JobStatus[] = ["queued", "submitting", "running", "persisting"];
+export function isActiveJobStatus(status: JobStatus): boolean {
+  return ACTIVE_JOB_STATUSES.includes(status);
+}
+
+/** Dónde debe guardar el motor la URL resultante al completar el job. */
+export interface JobTarget {
+  entity: "character" | "location" | "prop" | "shot_frame" | "shot_clip" | "node_clip" | "cover" | "episode_merge";
+  /** Id de la entidad (character/location/prop/shot/node); null para "cover" (usa series_id del job). */
+  id?: string | null;
+  field?: "portrait_url" | "sheet_url" | "image_url" | null;
+  /** Hoja de un vestuario alternativo del personaje (`field: "sheet_url"`). */
+  wardrobe_variant?: string | null;
+}
 
 /** Job de la cola provider-agnóstica (imagen, vídeo, audio, merge). */
 export interface Job {
@@ -249,17 +434,68 @@ export interface Job {
   provider?: string | null;
   model?: string | null;
   payload?: Record<string, unknown> | null;
+  /** Etiqueta legible para el panel de producción y el chat ("Retrato de Max", "E2 · clip 3"). */
+  label?: string | null;
+  /** Dónde guardar el resultado al completar (unifica los antiguos character_id/location_id/cover_series_id). */
+  target?: JobTarget | null;
+  /** Lote al que pertenece (null = acción directa). */
+  batch_id?: string | null;
+  /** Orden dentro del lote (episodios en orden, clips en orden). */
+  order_index?: number | null;
+  /** Jobs que deben estar `done` antes de que este pueda arrancar (frame→vídeo del mismo plano, cadena "continue", clips→merge). */
+  depends_on_job_ids?: string[] | null;
   ext_job_id?: string | null;
+  /** Id de auditoría que devuelve Vulcano al completar (distinto de ext_job_id). */
+  execution_id?: string | null;
   status: JobStatus;
+  /** Código corto de error (p. ej. "uncertain", "timeout", "blocked", "expired") además del mensaje. */
+  error_code?: string | null;
   attempts: number;
+  /** Coste estimado en USD (al encolar). */
   cost_usd: number;
+  /** Coste REAL en USD devuelto por el proveedor (`usage.total_cost`) al completar. */
+  cost_real_usd?: number | null;
+  /** URL temporal del proveedor, guardada en cuanto termina (antes de persistir) para poder reintentar la subida tras un reinicio. */
+  raw_result_url?: string | null;
+  /** URL permanente ya persistida (S3/local). */
   result_url?: string | null;
   error?: string | null;
   node_id?: string | null;
   shot_id?: string | null;
+  /** Lease: quién tiene este job "en mano" y hasta cuándo (para que dos procesos no lo procesen a la vez). */
+  locked_by?: string | null;
+  locked_until?: string | null;
+  submitted_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  /** Se marca cuando el job terminal ya se incluyó en el bloque "Trabajos lanzados por ti" de un turno del Director. */
+  reported_at?: string | null;
   created_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type JobBatchStatus = "active" | "done" | "failed" | "canceled";
+
+/** Lote de jobs (p. ej. "Producción E2–E4"): varios jobs encolados de golpe, con el mismo tope de concurrencia. */
+export interface JobBatch {
+  id: string;
+  series_id: string;
+  label: string;
+  status: JobBatchStatus;
+  total_jobs: number;
+  done_jobs: number;
+  failed_jobs: number;
+  /** Coste estimado total (suma al crear el lote). */
+  cost_estimated_usd: number;
+  /** Coste real acumulado (suma de `Job.cost_real_usd` de los jobs terminados). */
+  cost_real_usd: number;
+  /** Ya se avisó al Director (turno automático) de que este lote terminó. */
+  auto_reported_at?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  canceled_at?: string | null;
 }
 
 export interface ChatSession {

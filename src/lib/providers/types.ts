@@ -17,7 +17,9 @@ export type PollStatus = "running" | "done" | "failed";
 export interface PollResult {
   status: PollStatus;
   url?: string; // URL del asset generado (done)
-  cost?: number; // coste real en USD (done)
+  cost?: number; // coste real en USD (done), p. ej. usage.total_cost de Vulcano
+  /** Id de auditoría del proveedor (p. ej. Vulcano `execution_id`), distinto del id del job. */
+  executionId?: string;
   error?: string; // mensaje de error (failed)
 }
 
@@ -37,6 +39,23 @@ export interface JobPayload {
   vulcano_provider?: string | null; // config.provider en la llamada HTTP (grok|gemini|wiroai|openrouter|imagerouter)
   router_model?: string | null; // id real del modelo dentro de un router (payload.router_model)
   catalog_cost?: number | null; // precio de catálogo del router (USD) cuando no hay $/s fiable
+  // Clips encadenados ("continue"): el job de vídeo se crea SIN fotograma propio; el tick espera a
+  // que este plano tenga `last_frame_url` y entonces inyecta ese fotograma como inicial. Ver
+  // docs/skill-micro-series-implementacion.md §5 "Clips encadenados".
+  depends_on_shot_id?: string | null;
+  // Jobs de imagen de elementos (personaje/localización/objeto): destino donde el tick guarda la URL
+  // resultante al terminar. Ver docs/skill-micro-series-implementacion.md §5 "Jobs de imagen de
+  // elementos". Los payloads más simples (character_id, location_id, cover_series_id) siguen
+  // funcionando en paralelo a este campo (los usan CharactersView/LocationsView y el mantenimiento
+  // de assets para la imagen base, sin hoja de referencia).
+  // `wardrobe_variant`: solo para la hoja de un vestuario alternativo de un personaje; el tick la guarda
+  // en `wardrobe_variants[].sheet_url` y NO toca la hoja por defecto.
+  target?: {
+    entity: "character" | "location" | "prop";
+    id: string;
+    field: "portrait_url" | "sheet_url" | "image_url";
+    wardrobe_variant?: string | null;
+  } | null;
   [key: string]: unknown; // campos extra específicos del proveedor
 }
 

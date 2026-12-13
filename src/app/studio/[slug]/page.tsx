@@ -1,6 +1,7 @@
 import { StudioClient } from "@/components/studio/StudioClient";
 import { notFound } from "next/navigation";
 import { getRepo } from "@/lib/repo";
+import { loadSkill, skillIdForSeries } from "@/lib/skills/loader";
 
 export const metadata = { title: "Estudio · Dedalo" };
 
@@ -9,7 +10,7 @@ interface PageProps {
 }
 
 // `/studio/[slug]` = un proyecto existente (slug = id del proyecto). La creación de uno nuevo
-// vive en `/studio/[slug]/new` (donde slug = tipo: serie | cuento | audiolibro).
+// vive en `/studio/[slug]/new`.
 export default async function StudioProjectPage({ params }: PageProps) {
   const { slug } = await params;
 
@@ -21,5 +22,7 @@ export default async function StudioProjectPage({ params }: PageProps) {
     notFound();
   }
 
-  return <StudioClient initialProjectId={slug} />;
+  const { manifest } = await loadSkill(skillIdForSeries(graph.series));
+
+  return <StudioClient initialProjectId={slug} skillUi={manifest.ui} />;
 }

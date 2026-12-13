@@ -1,80 +1,75 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useStudio } from "./store";
+import { isActiveJobStatus } from "./types";
+import type { Job, JobBatch } from "./types";
 
 /**
- * Hook que vigila la cola de jobs del proyecto activo.
- * Mientras haya una serie activa, cada ~4s comprueba si hay jobs `pending`/`running`;
- * si los hay, dispara el tick y refresca el grafo para traer los assets generados.
+ * Hook que sigue los jobs/lotes del proyecto activo vía `GET /api/series/[id]/jobs/changes`
+ * (motor de jobs en el SERVIDOR: `src/lib/jobs/engine.ts`; el navegador ya NO dispara ningún tick).
  *
- * El intervalo se mantiene vivo mientras exista `seriesId` (no se auto-cancela al
- * quedarse sin jobs): así, un job encolado más tarde se recoge en el siguiente tick.
- *
- * Uso: móntalo en StudioClient.tsx con `useJobsPolling()`.
+ * - Sondea cada ~2s mientras haya algo activo (jobs/lotes no terminales); baja a ~20s si no hay nada
+ *   (red de seguridad por si algo cambió sin que lo contemos, p. ej. otra pestaña).
+ * - Aplica los deltas al store (`applyJobsDelta`, upsert por id) sin recargar la serie entera.
+ * - Si algún job pasó a terminal desde el último sondeo, refresca el grafo UNA vez (para traer el
+ *   asset recién generado en shots/personajes/localizaciones/portada/nodo) — es el único punto
+ *   donde se recarga toda la serie; para todo lo demás basta con los jobs/lotes ya actualizados.
  */
+const ACTIVE_INTERVAL_MS = 2000;
+const IDLE_INTERVAL_MS = 20000;
+
 export function useJobsPolling() {
   const seriesId = useStudio((s) => s.seriesId);
   const reloadGraph = useStudio((s) => s.reloadGraph);
-  const setJobs = useStudio((s) => s.setJobs);
+  const applyJobsDelta = useStudio((s) => s.applyJobsDelta);
+
+  const sinceRef = useRef<string | null>(null);
+  const prevStatusRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!seriesId) return;
     let cancelled = false;
-    let inFlight = false; // evita sondeos solapados (ticks/persistencias duplicados)
-    let initialized = false; // el primer sondeo solo fija el estado base, sin disparar refresco
-    const prevStatus = new Map<string, string>(); // id de job → último estado visto
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    sinceRef.current = null;
+    prevStatusRef.current = new Map();
 
     const poll = async () => {
-      if (inFlight) return;
+      if (inFlight || cancelled) return;
       inFlight = true;
+      let nextInterval = IDLE_INTERVAL_MS;
       try {
-        const checkRes = await fetch(`/api/jobs?seriesId=${seriesId}`, { cache: "no-store" });
-        if (!checkRes.ok) return;
-
-        const { jobs } = (await checkRes.json()) as { jobs: import("@/lib/types").Job[] };
+        const qs = sinceRef.current ? `?since=${encodeURIComponent(sinceRef.current)}` : "";
+        const res = await fetch(`/api/series/${seriesId}/jobs/changes${qs}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const { jobs, batches, now } = (await res.json()) as { jobs: Job[]; batches: JobBatch[]; now: string };
         if (cancelled) return;
-        setJobs(jobs); // expone la cola al UI (overlays "Procesando…")
 
-        // ¿Algún job pasó a terminal (done/failed) desde el último sondeo? Gracias al orden del tick
-        // (persistir antes de marcar "done"), que un job esté "done" implica que su asset ya está escrito.
         let justFinished = false;
         for (const j of jobs) {
-          const prev = prevStatus.get(j.id);
-          if (initialized && prev && prev !== j.status && (j.status === "done" || j.status === "failed")) {
-            justFinished = true;
-          }
-          prevStatus.set(j.id, j.status);
+          const prev = prevStatusRef.current.get(j.id);
+          if (prev && prev !== j.status && !isActiveJobStatus(j.status)) justFinished = true;
+          prevStatusRef.current.set(j.id, j.status);
         }
-        initialized = true;
 
-        const hasActiveJobs = jobs.some((j) => j.status === "pending" || j.status === "running");
+        applyJobsDelta(jobs, batches);
+        sinceRef.current = now;
 
-        if (hasActiveJobs) {
-          // Envía seriesId en el body para que el tick procese solo este proyecto
-          await fetch("/api/jobs/tick", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ seriesId }),
-          });
-          if (!cancelled) await reloadGraph();
-        } else if (justFinished) {
-          // La cola acaba de drenar: refresca para traer el asset recién generado (p. ej. el clip de vídeo)
-          // sin que el usuario tenga que recargar la página.
-          if (!cancelled) await reloadGraph();
-        }
+        const hasActive = jobs.some((j) => isActiveJobStatus(j.status)) || batches.some((b) => b.status === "active");
+        if (hasActive) nextInterval = ACTIVE_INTERVAL_MS;
+        if (justFinished && !cancelled) await reloadGraph();
       } catch (error) {
         console.error("[useJobsPolling] Error:", error);
       } finally {
         inFlight = false;
+        if (!cancelled) timer = setTimeout(() => void poll(), nextInterval);
       }
     };
 
     void poll();
-    const interval = setInterval(() => void poll(), 4000);
-
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      if (timer) clearTimeout(timer);
     };
-  }, [seriesId, reloadGraph, setJobs]);
+  }, [seriesId, reloadGraph, applyJobsDelta]);
 }

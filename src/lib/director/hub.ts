@@ -26,6 +26,8 @@ export interface DirectorRun {
   finishedAt?: number;
   /** emisor que el runner usa; empuja al buffer y notifica a los suscriptores vivos. */
   emit: (ev: DirectorEvent) => void;
+  /** Permite cancelar el run (POST /api/director/cancel). El runner le pasa `controller.signal` al LLM. */
+  controller: AbortController;
 }
 
 const runs = new Map<string, DirectorRun>();
@@ -46,6 +48,7 @@ export function createRun(opts: { sessionId?: string | null; seriesId?: string |
     subscribers: new Set(),
     status: "running",
     startedAt: Date.now(),
+    controller: new AbortController(),
     emit: (ev) => {
       // Mantén actualizados los índices (sessionId/seriesId) con lo que descubra el run.
       if (ev.type === "session") {
@@ -85,6 +88,23 @@ export function findActiveRun(opts: { sessionId?: string | null; seriesId?: stri
     if (opts.seriesId && r.seriesId === opts.seriesId) return r;
   }
   return null;
+}
+
+/** Busca un run por su id, esté o no en curso (para cancelar por runId exacto). */
+export function findRun(runId: string): DirectorRun | null {
+  return runs.get(runId) ?? null;
+}
+
+/**
+ * Cancela un run en curso (por runId exacto, o por sessionId/seriesId si no se tiene el runId a
+ * mano). Aborta `run.controller`: el runner, que le pasa esa señal al LLM y la comprueba entre
+ * tools, para en cuanto puede y emite `cancelled` + `done`. Devuelve si encontró un run que cancelar.
+ */
+export function cancelRun(opts: { runId?: string | null; sessionId?: string | null; seriesId?: string | null }): boolean {
+  const run = (opts.runId && runs.get(opts.runId)) || findActiveRun(opts);
+  if (!run || run.status !== "running") return false;
+  run.controller.abort();
+  return true;
 }
 
 /**

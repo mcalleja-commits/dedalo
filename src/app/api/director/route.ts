@@ -11,11 +11,10 @@ export const dynamic = "force-dynamic";
  * así que si el cliente navega fuera y vuelve, el run sigue y se puede reenganchar con GET.
  */
 export async function POST(req: Request) {
-  const { sessionId, seriesId, text, initialType } = (await req.json()) as {
+  const { sessionId, seriesId, text } = (await req.json()) as {
     sessionId?: string | null;
     seriesId?: string | null;
     text?: string;
-    initialType?: string | null;
   };
 
   if (!text || !text.trim()) {
@@ -26,10 +25,11 @@ export async function POST(req: Request) {
 
   // Resolvemos el actor ANTES de desacoplar, para conservar el contexto de auditoría en el run.
   const actor = await getActor();
-  // Detached: NO pasamos req.signal, así que la desconexión del cliente no aborta el run.
+  // Detached: NO pasamos req.signal (la desconexión del cliente no aborta el run), sino
+  // run.controller.signal (solo POST /api/director/cancel lo aborta).
   void runWithActor(actor, async () => {
     try {
-      await runDirector({ sessionId, seriesId, userText: text, initialType, emit: run.emit });
+      await runDirector({ runId: run.id, sessionId, seriesId, userText: text, emit: run.emit, signal: run.controller.signal });
     } catch (e) {
       run.emit({ type: "error", message: (e as Error).message });
       run.emit({ type: "done", seriesId: run.seriesId });

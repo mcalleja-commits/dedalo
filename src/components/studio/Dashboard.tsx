@@ -10,7 +10,6 @@ import type { Series } from "@/lib/types";
 export function Dashboard() {
   const [projects, setProjects] = useState<Series[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showTypeSelector, setShowTypeSelector] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -52,59 +51,11 @@ export function Dashboard() {
                   : `${projects.length} proyecto${projects.length === 1 ? "" : "s"}`}
               </p>
             </div>
-            <div className="relative">
-              <Button
-                onClick={() => setShowTypeSelector(!showTypeSelector)}
-                className="gap-2"
-              >
+            <Link href="/studio/serie/new">
+              <Button className="gap-2">
                 <Plus className="size-4" /> Nueva creación
               </Button>
-
-              {/* Type selector dropdown */}
-              {showTypeSelector && (
-                <>
-                  <div
-                    className="fixed inset-0 z-10"
-                    onClick={() => setShowTypeSelector(false)}
-                  />
-                  <div className="absolute right-0 top-full z-20 mt-2 w-64 rounded-lg border border-border bg-card p-2 shadow-lg">
-                    <div className="mb-2 px-3 py-2 text-xs font-medium text-muted-foreground">
-                      Elige el tipo de proyecto
-                    </div>
-                    <Link
-                      href="/studio/serie/new"
-                      className="flex items-start gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted"
-                    >
-                      <div className="text-primary">📺</div>
-                      <div>
-                        <div className="font-medium">Serie vertical</div>
-                        <div className="text-xs text-muted-foreground">Microdrama 9:16 con múltiples planos</div>
-                      </div>
-                    </Link>
-                    <Link
-                      href="/studio/cuento/new"
-                      className="flex items-start gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted"
-                    >
-                      <div className="text-primary">📖</div>
-                      <div>
-                        <div className="font-medium">Cuento ilustrado</div>
-                        <div className="text-xs text-muted-foreground">Historia con ilustraciones y voz en off</div>
-                      </div>
-                    </Link>
-                    <Link
-                      href="/studio/audiolibro/new"
-                      className="flex items-start gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted"
-                    >
-                      <div className="text-primary">🎧</div>
-                      <div>
-                        <div className="font-medium">Audiolibro</div>
-                        <div className="text-xs text-muted-foreground">Solo audio, sin imagen ni vídeo</div>
-                      </div>
-                    </Link>
-                  </div>
-                </>
-              )}
-            </div>
+            </Link>
           </div>
 
           {/* Grid */}
@@ -113,7 +64,7 @@ export function Dashboard() {
               <Clapperboard className="mb-4 size-12 text-muted-foreground/40" />
               <p className="mb-2 font-medium">Aún no has creado ningún proyecto</p>
               <p className="mb-6 max-w-sm text-sm text-muted-foreground">
-                Haz clic en "Nueva creación" para empezar tu primera serie, cuento o audiolibro.
+                Haz clic en "Nueva creación" para empezar tu primera micro-serie.
               </p>
             </div>
           ) : (
