@@ -76,7 +76,10 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
 
   const nodes: SharePayload["nodes"] = {};
   const nodesWithoutClips: string[] = [];
-  let cover: string | null = graph.series?.cover_url ?? null;
+  // Solo aceptamos una portada con URL absoluta (la ruta `ensurePublicUrl` ya la subió a S3 si hacía
+  // falta). Si por lo que sea sigue siendo relativa, caerá al fotograma del nodo inicial.
+  const rawCover = graph.series?.cover_url ?? null;
+  let cover: string | null = rawCover && /^https?:\/\//i.test(rawCover) ? rawCover : null;
 
   for (const n of graph.nodes) {
     if (!reach.has(n.id)) continue; // solo lo alcanzable desde el inicio
@@ -89,8 +92,9 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
       .sort((a, b) => a.order_index - b.order_index)
       .map((c) => ({ to: c.to_node_id, effect: c.effect ?? null, label: c.label ?? "" }));
     if (!shots.some((s) => s.v)) nodesWithoutClips.push(n.code);
-    // Portada de reserva: primer fotograma del nodo inicial.
-    if (!cover && n.id === startId) cover = shots.find((s) => s.p)?.p ?? null;
+    // Portada de reserva: primer fotograma ABSOLUTO del nodo inicial (una ruta local no se vería
+    // en el HTML alojado en S3).
+    if (!cover && n.id === startId) cover = shots.find((s) => s.p && /^https?:\/\//i.test(s.p))?.p ?? null;
     nodes[n.id] = {
       code: n.code,
       title: n.title ?? null,

@@ -1,6 +1,6 @@
 import { getRepo } from "@/lib/repo";
 import { buildShareHtml } from "@/lib/share/export-html";
-import { putPublicObject, storageEnabled, s3Configured } from "@/lib/storage";
+import { putPublicObject, storageEnabled, s3Configured, ensurePublicUrl } from "@/lib/storage";
 import { randomUUID } from "crypto";
 
 export const runtime = "nodejs";
@@ -30,6 +30,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   // Token aleatorio inadivinable; la URL es pública pero no listable.
   const token = randomUUID().replace(/-/g, "").slice(0, 16);
   try {
+    // La portada puede ser una ruta local (/assets/…). Para que se vea en el HTML alojado en S3,
+    // la subimos al CDN y usamos la URL absoluta.
+    if (graph.series?.cover_url) {
+      graph.series.cover_url = (await ensurePublicUrl(graph.series.cover_url, "share-cover")) ?? graph.series.cover_url;
+    }
     built = buildShareHtml(graph);
     const key = `share/${id}/${token}/index.html`;
     url = await putPublicObject(key, built.html, "text/html; charset=utf-8");

@@ -21,7 +21,7 @@
 import { S3Client, PutObjectCommand, type ObjectCannedACL } from "@aws-sdk/client-s3";
 import { fromIni } from "@aws-sdk/credential-providers";
 import { randomUUID } from "crypto";
-import { writeFile, mkdir } from "fs/promises";
+import { writeFile, mkdir, readFile } from "fs/promises";
 import path from "path";
 
 // Backend de persistencia: "local" guarda en public/assets (permanente en disco del server),
@@ -82,6 +82,37 @@ function extFromContentType(ct: string): string | null {
 function extFromUrl(url: string): string | null {
   const m = url.split("?")[0].match(/\.([a-z0-9]{2,5})$/i);
   return m ? m[1].toLowerCase() : null;
+}
+
+function contentTypeFromExt(ext: string): string {
+  const map: Record<string, string> = {
+    jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+    gif: "image/gif", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav",
+  };
+  return map[ext.toLowerCase()] || "application/octet-stream";
+}
+
+/**
+ * Garantiza que una URL sea ABSOLUTA y accesible públicamente, para incrustarla en un HTML que vive
+ * fuera de este servidor (p. ej. el export en S3). Si ya es http(s) la devuelve tal cual. Si es una
+ * ruta local (`/assets/…`, servida desde public/) y hay S3 configurado, lee el fichero y lo sube,
+ * devolviendo la URL del CDN. Si S3 no está activo, la deja igual (en local se sirve bien). Nunca lanza.
+ */
+export async function ensurePublicUrl(url: string | null | undefined, kind = "share-asset"): Promise<string | null> {
+  if (!url) return url ?? null;
+  if (/^https?:\/\//i.test(url)) return url; // ya absoluta
+  if (!url.startsWith("/")) return url; // formato no reconocido: no tocar
+  if (!(STORE === "s3" && s3Configured())) return url; // dev local: la ruta relativa sirve bien aquí
+  try {
+    const rel = url.split("?")[0].replace(/^\/+/, "");
+    const buf = await readFile(path.join(process.cwd(), "public", rel));
+    const ext = extFromUrl(url) || "bin";
+    const safeKind = kind.replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "share-asset";
+    return await putPublicObject(`${safeKind}/${randomUUID()}.${ext}`, buf, contentTypeFromExt(ext));
+  } catch (e) {
+    console.error(`[storage] ensurePublicUrl no pudo subir ${url}:`, e);
+    return url; // nunca romper el export por esto
+  }
 }
 
 /**
