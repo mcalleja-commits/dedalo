@@ -1,8 +1,12 @@
 "use client";
+import { useRef } from "react";
 import { useStudio } from "@/lib/store";
 import { EditableText, EditableArea, FieldLabel } from "./fields";
-import { VOICES } from "@/lib/voices";
-import { Trash2 } from "lucide-react";
+import { voiceLabel } from "@/lib/voices";
+import { rankXaiVoices, type RankedXaiVoice } from "@/lib/voice-xai-match";
+import { findXaiVoice } from "@/lib/voices-xai";
+import { resolveCharacterGender } from "@/lib/character-gender";
+import { Trash2, Sparkles, Loader2, RefreshCw } from "lucide-react";
 import { ElementImageSlot } from "./elements/ElementImageSlot";
 import { ImproveWithAiButton } from "./elements/ImproveWithAiButton";
 import { WardrobeVariantsEditor, type WardrobeVariantInput } from "./elements/WardrobeVariantsEditor";
@@ -12,15 +16,20 @@ import type { Character } from "@/lib/types";
 /**
  * Ficha de un personaje ya creado: campos editables (guardan al salir del campo, `update_character`),
  * imágenes (retrato + hoja por defecto + una hoja por vestuario alternativo, con `runTool` y el
- * diálogo de confirmación de coste) y "Mejorar con IA". El selector de voz (`voice_id`, no está en el
- * schema de la tool) sigue por `/api/edit` (`mutate`).
+ * diálogo de confirmación de coste), "Mejorar con IA" y la voz: el botón «Generar/Regenerar voz» NO
+ * llama a `generate_character_voice` directamente — se lo pide al Director por chat (`send`, ver
+ * `references/03-personajes.md`), mismo camino que si el usuario lo pidiera escribiendo, para que
+ * elija sexo/voz/texto con criterio en vez de con los valores por defecto de la tool. La voz de Grok
+ * (catálogo propio) sí se elige desde aquí con `set_character_provider_voice`
+ * (ver `src/lib/voice-xai-match.ts`), porque es una elección mecánica sin texto que redactar.
  */
 export function CharacterCard({ c }: { c: Character }) {
   const jobs = useStudio((s) => s.jobs);
-  const mutate = useStudio((s) => s.mutate);
   const runTool = useStudio((s) => s.runTool);
   const askConfirm = useStudio((s) => s.askConfirm);
   const setLightbox = useStudio((s) => s.setLightbox);
+  const seriesLanguage = useStudio((s) => s.graph?.series.language ?? null);
+  const streaming = useStudio((s) => s.streaming);
 
   const update = (data: Record<string, unknown>) => runTool("update_character", { character_id: c.id, ...data });
   const updateChecked = async (data: Record<string, unknown>) => {
@@ -30,13 +39,48 @@ export function CharacterCard({ c }: { c: Character }) {
 
   const isNarrator = c.kind === "narrator";
   const voice = c.voice ?? null;
+  const voiceSampleUrl = voice?.sample_url ?? null;
   const updateVoice = (patch: Partial<NonNullable<Character["voice"]>>) => update({ voice: { ...(voice ?? {}), ...patch } });
-  const VOICE_PROVIDER_IDS = ["xai", "imagerouter", "wiro"] as const;
-  const updateVoiceId = (providerId: string, value: string) => {
-    const ids: Record<string, string> = { ...(voice?.voice_ids ?? {}) };
-    if (value.trim()) ids[providerId] = value.trim();
-    else delete ids[providerId];
-    return updateVoice({ voice_ids: ids });
+
+  // Voz de Grok (xai): catálogo propio (src/lib/voices-xai.ts), nunca audio del personaje. `gender`
+  // (o, si falta, el inferido de toda la ficha) filtra SIEMPRE las candidatas por sexo: nunca se
+  // mezclan voces de hombre y mujer en una sola lista salvo que el sexo sea desconocido de verdad.
+  const voiceDescription = voice?.description ?? c.description ?? null;
+  const xaiVoiceId = voice?.voice_ids?.xai ?? null;
+  const xaiCurrent = xaiVoiceId ? findXaiVoice(xaiVoiceId) : null;
+  const resolvedGender = resolveCharacterGender(c);
+  const xaiCandidates = resolvedGender
+    ? rankXaiVoices({ gender: resolvedGender, description: voiceDescription, language: seriesLanguage, topN: 5 })
+    : null;
+  const xaiFemaleCandidates = !resolvedGender ? rankXaiVoices({ gender: "female", description: voiceDescription, language: seriesLanguage, topN: 3 }) : null;
+  const xaiMaleCandidates = !resolvedGender ? rankXaiVoices({ gender: "male", description: voiceDescription, language: seriesLanguage, topN: 3 }) : null;
+  const chooseXaiVoice = (voiceId: string) => runTool("set_character_provider_voice", { character_id: c.id, provider: "xai", voice_id: voiceId });
+  const xaiPreviewsRef = useRef<HTMLDivElement>(null);
+  // Un solo audio sonando a la vez dentro de este bloque: al reproducir uno, se pausan los demás.
+  const pauseOtherPreviews = (playing: HTMLAudioElement) => {
+    xaiPreviewsRef.current?.querySelectorAll("audio").forEach((a) => { if (a !== playing) a.pause(); });
+  };
+  const renderXaiCandidate = ({ voice: v, reason }: RankedXaiVoice) => {
+    const preview = v.previewUrl(seriesLanguage);
+    const isCurrent = v.voice_id === xaiVoiceId;
+    return (
+      <div key={v.voice_id} className="flex items-center gap-1.5 rounded border border-border/40 px-1.5 py-1">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[10px] font-medium">{v.name}{isCurrent ? " · actual" : ""}</div>
+          <div className="truncate text-[9px] text-muted-foreground">
+            {reason}{preview.isSpanishFallback ? " Muestra en español (el idioma de la serie aún no tiene preview propia)." : ""}
+          </div>
+        </div>
+        <audio controls preload="none" className="h-6 w-28 shrink-0" src={preview.url} onPlay={(e) => pauseOtherPreviews(e.currentTarget)} />
+        <button
+          onClick={() => void chooseXaiVoice(v.voice_id)}
+          disabled={isCurrent}
+          className="shrink-0 rounded border border-primary/60 px-1.5 py-0.5 text-[9px] text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Elegir
+        </button>
+      </div>
+    );
   };
 
   const variants = c.wardrobe_variants ?? [];
@@ -48,6 +92,8 @@ export function CharacterCard({ c }: { c: Character }) {
   const portraitSecs = elementJobLastSecs(jobs, "character", c.id, "portrait_url");
   const sheetSince = elementJobBusySince(jobs, "character", c.id, "sheet_url");
   const sheetSecs = elementJobLastSecs(jobs, "character", c.id, "sheet_url");
+  const voiceSince = elementJobBusySince(jobs, "character", c.id, "voice_sample_url");
+  const voiceBusy = voiceSince != null;
 
   return (
     <div className="rounded-xl border border-border bg-card/40 p-3">
@@ -131,29 +177,63 @@ export function CharacterCard({ c }: { c: Character }) {
           </>
           )}
           <div><FieldLabel>Voz (descripción, para el guion)</FieldLabel><EditableText value={c.voice_description ?? ""} onSave={(v) => update({ voice_description: v })} className="text-xs" /></div>
-          <div>
-            <FieldLabel>Voz (ElevenLabs/TTS en español)</FieldLabel>
-            <select
-              value={c.voice_id ?? ""}
-              onChange={(e) => mutate("character", "update", { id: c.id, data: { voice_id: e.target.value || null } })}
-              className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs outline-none"
+          <div><FieldLabel>Voz (descripción estructurada, lo más detallada posible, con acento)</FieldLabel><EditableArea value={voice?.description ?? ""} onSave={(v) => updateVoice({ description: v || null })} rows={2} /></div>
+          <div className="space-y-1 rounded-md border border-border/60 bg-background/40 p-2">
+            <FieldLabel>Muestra de voz (ElevenLabs eleven_v3)</FieldLabel>
+            {voice?.voice_ids?.elevenlabs && <div className="text-[10px] text-muted-foreground">Voz: {voiceLabel(voice.voice_ids.elevenlabs)}</div>}
+            {voiceSampleUrl && <audio controls preload="none" src={voiceSampleUrl} className="h-8 w-full" />}
+            <button
+              onClick={() => void useStudio.getState().send(voiceSampleUrl ? `Regenera la muestra de voz de ${c.name}` : `Genera la muestra de voz de ${c.name}`)}
+              disabled={voiceBusy || streaming}
+              title="Se lo pide al Director en el chat"
+              className="flex w-full items-center justify-center gap-1 rounded-md border border-primary/60 px-1.5 py-1 text-[10px] text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <option value="">— sin voz —</option>
-              {VOICES.map((v) => <option key={v.id} value={v.id}>{v.label} · {v.note}</option>)}
-            </select>
+              {voiceBusy ? <Loader2 className="size-3 animate-spin" /> : voiceSampleUrl ? <RefreshCw className="size-3" /> : <Sparkles className="size-3" />}
+              {voiceBusy ? "Procesando…" : voiceSampleUrl ? "Regenerar voz" : "Generar voz"}
+            </button>
           </div>
-          <div><FieldLabel>Voz (descripción estructurada, referencia R2V)</FieldLabel><EditableText value={voice?.description ?? ""} onSave={(v) => updateVoice({ description: v || null })} className="text-xs" /></div>
-          <div><FieldLabel>Voz (muestra de audio, URL)</FieldLabel><EditableText value={voice?.sample_url ?? ""} onSave={(v) => updateVoice({ sample_url: v || null })} placeholder="https://…" className="text-xs" /></div>
-          <div>
-            <FieldLabel>Voz por proveedor (voice_id)</FieldLabel>
-            <div className="grid grid-cols-3 gap-1.5">
-              {VOICE_PROVIDER_IDS.map((pid) => (
-                <div key={pid}>
-                  <div className="text-[9px] uppercase tracking-wide text-muted-foreground">{pid}</div>
-                  <EditableText value={voice?.voice_ids?.[pid] ?? ""} onSave={(v) => updateVoiceId(pid, v)} className="text-xs" />
-                </div>
-              ))}
+          <div><FieldLabel>Voz (muestra de audio, URL manual)</FieldLabel><EditableText value={voice?.sample_url ?? ""} onSave={(v) => updateVoice({ sample_url: v || null })} placeholder="https://…" className="text-xs" /></div>
+          <div ref={xaiPreviewsRef} className="space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel>Voz en Grok (xai)</FieldLabel>
+              <select
+                value={c.gender ?? ""}
+                onChange={(e) => void update({ gender: e.target.value || null })}
+                title="Sexo del personaje: filtra las voces de Grok (y la de ElevenLabs al generarla)"
+                className="rounded border border-border bg-card px-1 py-0.5 text-[9px]"
+              >
+                <option value="">Sexo: —</option>
+                <option value="female">Sexo: Mujer</option>
+                <option value="male">Sexo: Hombre</option>
+              </select>
             </div>
+            {xaiCurrent ? (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-muted-foreground">
+                  Actual: <strong className="text-foreground">{xaiCurrent.name}</strong> · {xaiCurrent.pitch}, {xaiCurrent.pace}, {xaiCurrent.expressiveness}, {xaiCurrent.energy}
+                </span>
+                <audio
+                  controls preload="none" className="h-6 flex-1"
+                  src={xaiCurrent.previewUrl(seriesLanguage).url}
+                  onPlay={(e) => pauseOtherPreviews(e.currentTarget)}
+                />
+              </div>
+            ) : (
+              <div className="text-[10px] text-muted-foreground">Sin voz de Grok elegida todavía.</div>
+            )}
+            {xaiCandidates ? (
+              <div className="space-y-1">{xaiCandidates.map(renderXaiCandidate)}</div>
+            ) : (
+              <>
+                <div className="text-[9px] text-amber-600 dark:text-amber-400">
+                  Indica el sexo arriba para filtrar las voces; de momento se muestran mujeres y hombres por separado.
+                </div>
+                <div className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Mujeres</div>
+                <div className="space-y-1">{xaiFemaleCandidates!.map(renderXaiCandidate)}</div>
+                <div className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Hombres</div>
+                <div className="space-y-1">{xaiMaleCandidates!.map(renderXaiCandidate)}</div>
+              </>
+            )}
           </div>
           {!isNarrator && !!c.description && (
             <div><FieldLabel>Notas</FieldLabel><EditableArea value={c.description ?? ""} onSave={(v) => update({ description: v })} rows={2} /></div>

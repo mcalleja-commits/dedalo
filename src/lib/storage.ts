@@ -14,6 +14,7 @@
  *   - `clips`          fotogramas compuestos, fotogramas iniciales/finales extraídos, vídeos de
  *                       clip y el montaje del episodio (`episode-<código>.mp4`)
  *   - `cover`          portada de la serie
+ *   - `voices`         muestras de voz de personajes (ElevenLabs `eleven_v3`, ver `generate_character_voice`)
  * Fuera de `projects/` solo quedan `styles/` (catálogo de estilos, `scripts/visual-styles`) y
  * `share/` (exports públicos) — ninguno de los dos pasa por `persistAsset`/`buildAssetKey`.
  * `buildAssetKey` es la única función que debe construir estas rutas (pura, sin I/O: la prueba
@@ -60,7 +61,7 @@ function s3(): S3Client {
 }
 
 /** Carpetas válidas dentro de `projects/<project_id>/` (ver cabecera del fichero). */
-export type AssetFolder = "character" | "localizations" | "props" | "clips" | "cover";
+export type AssetFolder = "character" | "localizations" | "props" | "clips" | "cover" | "voices";
 
 /**
  * Construye la clave (key) de un asset de proyecto: `projects/<projectId>/<folder>/<filename>`.

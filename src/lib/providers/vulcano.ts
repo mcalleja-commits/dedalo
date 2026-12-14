@@ -405,6 +405,30 @@ export class VulcanoImageProvider implements ImageProvider {
   }
 }
 
+/**
+ * Cuerpo HTTP de `model/TextToSpeech` (ElevenLabs vía Vulcano). Pura (sin red) para poder probarla
+ * desde `scripts/r2v-tests/voice.test.ts`. El nombre de modelo del catálogo es `"elevenlabs"` (NO
+ * `"elevenlabs_tts"`: ese id no existe y hacía fallar la llamada real); el motor (p. ej. `"eleven_v3"`)
+ * viaja en `job.engine`, y el voice_id elegido en `job.voiceId` → `payload.id`.
+ */
+/** Etiquetas de interpretación de ElevenLabs v3 (`[Galician accent]`, `[whispers]`…). */
+const V3_TAG_RE = /\[[^\]\n]{1,80}\]\s*/g;
+
+/** Solo `eleven_v3` interpreta las etiquetas `[…]`; cualquier otro motor las LEE en voz alta. */
+export function ttsPromptForEngine(prompt: string, engine?: string | null): string {
+  return engine === "eleven_v3" ? prompt : prompt.replace(V3_TAG_RE, "").trim();
+}
+
+export function buildTtsBody(job: JobPayload): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    config: { provider: "elevenlabs", model: "elevenlabs" },
+    prompt: ttsPromptForEngine(job.prompt, job.engine),
+  };
+  if (job.voiceId) body.id = job.voiceId;
+  if (job.engine) body.engine = job.engine;
+  return body;
+}
+
 export class VulcanoAudioProvider implements AudioProvider {
   name = "vulcano";
 
@@ -414,37 +438,40 @@ export class VulcanoAudioProvider implements AudioProvider {
       display_name: "Vulcano (TTS)",
       models: [
         {
-          model: "elevenlabs_tts",
-          display_name: "ElevenLabs TTS",
+          model: "elevenlabs",
+          display_name: "ElevenLabs (eleven_v3)",
           resolutions: [],
           ratios: [],
           durations: { min: 1, max: 300 },
           generation_modes: ["t2v"],
-          cost_per_second: 0.015,
         },
       ],
     };
   }
 
   async submit(job: JobPayload): Promise<SubmitResult> {
-    const body: Record<string, unknown> = {
-      config: { provider: "elevenlabs", model: "elevenlabs_tts" },
-      prompt: job.prompt,
-    };
-    if (job.voiceId) body.id = job.voiceId;
+    const body = buildTtsBody(job);
 
-    // TTS es síncrono en Vulcano: URL directa en result.content.
+    // TTS es síncrono en Vulcano: URL directa en result.content, con el coste REAL en usage.total_cost.
     const result = await callVulcano("model/TextToSpeech", body);
     const url = result.content;
     if (typeof url !== "string" || !url.startsWith("http")) {
       throw new Error("Vulcano no devolvió la URL del audio");
     }
-    return { extId: `sync:${url}`, cost: 0.05 };
+    const cost = typeof result.usage?.total_cost === "number" ? result.usage.total_cost : undefined;
+    // El coste real (si llegó) viaja codificado en el extId: `poll()` nunca vuelve a llamar a Vulcano
+    // para un job síncrono, así que es la única forma de que `cost_real_usd` se guarde con el valor real.
+    return { extId: `sync:${cost ?? ""}:${url}`, cost };
   }
 
   async poll(extId: string): Promise<PollResult> {
     if (extId.startsWith("sync:")) {
-      return { status: "done", url: extId.slice("sync:".length), cost: 0.05 };
+      const rest = extId.slice("sync:".length);
+      const sep = rest.indexOf(":");
+      const costStr = sep >= 0 ? rest.slice(0, sep) : "";
+      const url = sep >= 0 ? rest.slice(sep + 1) : rest;
+      const cost = costStr !== "" && Number.isFinite(Number(costStr)) ? Number(costStr) : undefined;
+      return { status: "done", url, cost };
     }
     const result = await callVulcano("tool/get_async_response", {
       result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
@@ -453,7 +480,7 @@ export class VulcanoAudioProvider implements AudioProvider {
       return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
     }
     if (typeof result.content === "string" && result.content.startsWith("http")) {
-      return { status: "done", url: result.content, cost: 0.05 };
+      return { status: "done", url: result.content, cost: result.usage?.total_cost };
     }
     return { status: "running" };
   }

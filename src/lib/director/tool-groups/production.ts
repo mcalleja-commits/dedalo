@@ -4,9 +4,9 @@
 import { z } from "zod";
 import type { ModelLimits } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
-import { COVER_COST } from "@/lib/cover";
+import { buildCoverJob, COVER_COST_USD } from "@/lib/cover";
 import { estimateShotCost } from "@/lib/production";
-import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, type ToolDef } from "./shared";
+import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, isConfirmationMessage, type ToolDef } from "./shared";
 import { appendJobsMarker } from "../jobs-marker";
 
 type ProviderCaps = Awaited<ReturnType<typeof listAllProviderCapabilities>>;
@@ -222,58 +222,88 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
   def({
     name: "generate_cover",
     description:
-      "💰 Genera la PORTADA (key art vertical 9:16) de la serie activa a partir de un concepto (una " +
-      "frase que concentre el secreto sin revelar la verdad) y las hojas de referencia de los personajes " +
-      "que aparecen. Cuesta dinero real: pide aprobación con el importe antes de llamarla.",
+      "💰 Genera la PORTADA (key art vertical 9:16, 4K, con el título de la serie integrado como " +
+      "tipografía diseñada en la propia imagen) de la serie activa, siguiendo el método de " +
+      "`08-portada-prompt-maestro.md`: analiza guion + fichas, desarrolla internamente al menos 5 " +
+      "conceptos y elige el mejor. Pásale aquí el resultado de ese trabajo: título exacto, concepto, " +
+      "el PROMPT FINAL en inglés (exhaustivo, autónomo) y el NEGATIVE PROMPT, más los personajes/" +
+      "localizaciones/objetos cuyas hojas sirven de referencia. Cuesta dinero real: muéstrale antes al " +
+      "usuario TÍTULO, CONCEPTO CREATIVO, JUSTIFICACIÓN, REFERENCIAS y el coste, y llama a esta tool " +
+      "solo cuando el usuario confirme explícitamente en su último mensaje (si no, se bloquea).",
     schema: z.object({
-      concept: z.string().optional().describe("concepto de la portada en una frase (si se omite, se deduce del logline)"),
+      title_text: z.string().describe("título exacto de la serie, en su idioma original, tal cual debe leerse en la portada"),
+      concept_name: z.string().describe("nombre corto del concepto creativo elegido (de los ≥5 barajados)"),
+      prompt: z.string().min(1).describe("PROMPT FINAL en inglés: exhaustivo, preciso y autónomo, listo para usar junto a las referencias"),
+      negative_prompt: z.string().optional().describe("NEGATIVE PROMPT: qué evitar (caras alteradas, tipografía ilegible, errores ortográficos, collage, etc.)"),
+      character_refs: z
+        .array(z.object({
+          character_id: z.string(),
+          wardrobe_variant_name: z.string().optional().describe("nombre del vestuario de wardrobe_variants a usar; si se omite, la hoja por defecto"),
+        }))
+        .optional()
+        .describe("personajes cuyas hojas sirven de referencia, en el orden en que deben citarse"),
+      location_ids: z.array(z.string()).optional().describe("localizaciones cuyas hojas sirven de referencia"),
+      prop_ids: z.array(z.string()).optional().describe("objetos cuyas hojas sirven de referencia"),
       force: z.boolean().optional().describe("rehace la portada aunque ya exista una"),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      if (COVER_COST > budgetCap()) return `⚠️ Coste ($${COVER_COST.toFixed(3)}) supera el cap ($${budgetCap()}).`;
+      if (COVER_COST_USD > budgetCap()) return `⚠️ Coste ($${COVER_COST_USD.toFixed(3)}) supera el cap ($${budgetCap()}).`;
       const series = await ctx.repo.getSeries(sid);
       if (!series) return "No hay serie activa.";
       if (series.cover_url && !i.force) return "La serie ya tiene portada. Usa force:true para rehacerla.";
 
-      const characters = await ctx.repo.listCharacters(sid);
-      const isLead = (c: (typeof characters)[number]) => /protagon|lead/i.test(c.role ?? "");
-      const ordered = [...characters].sort((a, b) => (isLead(b) ? 1 : 0) - (isLead(a) ? 1 : 0));
-      const refUrls = ordered
-        .map((c) => c.sheet_url || c.portrait_url || c.base_image_url)
-        .filter((u): u is string => !!u && u.startsWith("https://"))
-        .slice(0, 4);
-      if (characters.length && refUrls.length === 0) {
-        return "⚠️ Ningún personaje tiene todavía retrato/hoja con URL pública: la portada saldría con caras inventadas. Genera antes sus hojas de referencia, o confirma si quieres continuar igualmente.";
+      // Confirmación fresca del gasto (mismo criterio que `runGenerateStructured` en shots.ts): el
+      // Director solo puede llamar a esta tool si el ÚLTIMO mensaje del usuario es de verdad una
+      // confirmación de ESTE coste, no una aprobación arrastrada de turnos atrás. La UI (actor "user")
+      // no pasa por aquí: cada clic en el botón es una llamada fresca.
+      if (ctx.actor === "director" && !isConfirmationMessage(ctx.lastUserText, COVER_COST_USD)) {
+        return (
+          `⚠️ No voy a generar la portada todavía: el último mensaje del usuario no es una confirmación ` +
+          `explícita de este gasto (~$${COVER_COST_USD.toFixed(3)}). Enséñale primero la propuesta completa ` +
+          `(TÍTULO, CONCEPTO CREATIVO, JUSTIFICACIÓN CREATIVA, REFERENCIAS UTILIZADAS y el coste) con ` +
+          `present_options y espera a que la confirme con claridad antes de volver a llamar a esta tool.`
+        );
       }
 
-      const concept = i.concept ?? series.logline ?? `${series.title}: una escena con conflicto visible, sin revelar la verdad final`;
-      const styleSuffix = series.visual_style ? ` Estilo visual: ${series.visual_style}.` : "";
-      const prompt =
-        `Vertical 9:16 cinematic key art poster for "${series.title}". ${concept}.${styleSuffix} ` +
-        "Protagonist(s) front and center, recognizable, one conflict visible, not a posed portrait, free space at top or bottom for the title, " +
-        "dramatic composition, bold cinematic lighting, rich color grading, photorealistic film still, no text, no watermark, 35mm.";
+      const [characters, locations, props] = await Promise.all([
+        ctx.repo.listCharacters(sid),
+        ctx.repo.listLocations(sid),
+        ctx.repo.listProps(sid),
+      ]);
+
+      const built = buildCoverJob({
+        seriesTitle: series.title,
+        titleText: i.title_text,
+        conceptName: i.concept_name,
+        prompt: i.prompt,
+        negativePrompt: i.negative_prompt,
+        characterRefs: i.character_refs ?? [],
+        locationIds: i.location_ids ?? [],
+        propIds: i.prop_ids ?? [],
+        characters,
+        locations,
+        props,
+      });
 
       const job = await ctx.repo.createJob({
         series_id: sid,
         kind: "image",
-        model: null,
-        label: `Portada de "${series.title}"`,
+        provider: "wiroai",
+        model: "wiroai_dynamic",
+        label: built.label,
         target: { entity: "cover" },
-        cost_usd: COVER_COST,
-        payload: {
-          prompt,
-          generation_mode: refUrls.length ? "i2v" : "t2v",
-          aspect_ratio: "9:16",
-          ...(refUrls.length ? { frame_image_url: refUrls[0], reference_image_urls: refUrls } : {}),
-          cover_series_id: sid,
-        },
+        cost_usd: built.cost_usd,
+        payload: built.payload,
       });
       const { getEngine } = await import("@/lib/jobs/engine");
       getEngine().kick();
       ctx.emit({ type: "patch", seriesId: sid });
+      const warnBlock = built.warnings.length ? `\n\n⚠️ Avisos:\n- ${built.warnings.join("\n- ")}` : "";
       return appendJobsMarker(
-        `✅ Portada encolada (job ${job.id}, coste ~$${COVER_COST.toFixed(3)}). Síguela con wait_for_jobs; muéstrasela al usuario cuando esté lista y pide confirmación antes de darla por buena.`,
+        `✅ Portada "${i.concept_name}" encolada (job ${job.id}, coste ~$${built.cost_usd.toFixed(3)}, ` +
+          `${built.references.length} referencia(s)). Síguela con wait_for_jobs; muéstrasela al usuario ` +
+          `cuando esté lista con \`![…](url)\` y pide confirmación antes de guardarla con set_cover.${warnBlock}`,
         { job_ids: [job.id] },
       );
     },

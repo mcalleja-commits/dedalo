@@ -55,6 +55,7 @@ const LABELS: Record<string, StepLabelEntry> = {
   update_series: entry("Actualizando la serie…", () => null, () => "Serie actualizada"),
   update_series_script: entry("Actualizando el guion…", () => null, () => "Guion actualizado"),
   save_series_script: entry("Guardando el guion…", () => null, () => "Guion guardado"),
+  set_series_format_and_language: entry("Guardando formato e idioma…", () => null, () => "Formato e idioma confirmados"),
   import_script: entry("Importando el guion…", () => null, () => "Guion importado"),
   set_age_rating: entry(
     "Fijando la clasificación por edad…",
@@ -80,6 +81,13 @@ const LABELS: Record<string, StepLabelEntry> = {
   delete_character: entry("Eliminando un personaje…", () => null, () => "Personaje eliminado"),
   generate_character_portrait: entry("Generando el retrato del personaje…", () => null, () => "Retrato del personaje encolado"),
   generate_character_sheet: entry("Generando la hoja de referencia del personaje…", () => null, () => "Hoja de referencia del personaje encolada"),
+  generate_character_voice: entry("Generando la muestra de voz del personaje…", () => null, () => "Muestra de voz del personaje encolada"),
+  list_provider_voices: entry("Consultando las voces de Grok…", () => null, () => "Voces de Grok consultadas"),
+  set_character_provider_voice: entry(
+    "Fijando la voz de Grok del personaje…",
+    (i) => (name(i) ? `Fijando la voz de Grok de ${name(i)}` : null),
+    (i) => (name(i) ? `Voz de Grok de ${name(i)} fijada` : "Voz de Grok fijada"),
+  ),
 
   // ──────────────────────────── Localizaciones ───────────────────────────
   create_location: entry(
@@ -199,6 +207,7 @@ const MODEL_ONLY_RESULTS = new Set([
   "compose_scene_from_shots",
   "analyze_visual_style",
   "list_video_models",
+  "list_provider_voices",
   "get_visual_styles",
   "import_script",
 ]);

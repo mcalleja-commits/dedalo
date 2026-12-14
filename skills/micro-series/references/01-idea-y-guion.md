@@ -6,6 +6,30 @@ Convertir lo que trae el usuario (una idea suelta, un párrafo o un guion a medi
 **guion base de la serie** con todo lo que necesitan los pasos siguientes: el gancho, el tono y el
 mundo de la historia.
 
+## Formato e idioma: lo primero, antes de escribir nada
+
+Dos preguntas OBLIGATORIAS (SKILL.md, regla 5) en cuanto tengas la idea del usuario, **antes de**
+`save_series_script`: el título, la sinopsis y los nombres ya se escriben en el idioma elegido, y el
+formato cambia cómo se construye la trama (una interactiva necesita dilema y varios finales desde el
+guion). Nunca las des por decididas por los valores por defecto de `create_series` ni por el idioma en
+que te escribe el usuario.
+
+1. **Formato.** `present_options`: «Interactiva (recomendada): el espectador decide y hay varios
+   finales» · «Lineal». Si el usuario ya lo dijo sin que preguntes (habla de decisiones, finales
+   alternativos…), no hace falta la tarjeta: confírmalo en una frase igualmente.
+2. **Idioma de la serie** (diálogo, narración, títulos y texto en pantalla al generar las escenas).
+   `present_options`: «Español (España) es-ES» · «Español (Latinoamérica) es-419» · «English en-US» ·
+   «Otro». **No lo infieras del idioma en que te escribe el usuario**: alguien que te escribe en
+   español puede querer la serie en inglés. Solo cuenta como ya resuelto si dijo explícitamente en qué
+   idioma quiere **la serie** (ver SKILL.md regla 6).
+3. En cuanto tengas cada respuesta, guárdala con `set_series_format_and_language` (puedes llamarla una
+   vez por pregunta). Hasta que las dos estén guardadas, `set_wizard_step` no deja marcar este paso
+   como `completed`.
+
+Una pregunta por turno (regla 3). Con la respuesta de formato ya guardada, sigue con la fórmula de
+enganche; si es interactiva, el dilema y los finales se definen más abajo, una vez tengas el secreto y
+la verdad.
+
 ## Qué puede traer el usuario
 
 | Trae… | Qué haces |
@@ -31,23 +55,17 @@ Toda micro-serie necesita estas tres piezas. Son lo primero que buscas en lo que
 **Si falta alguna:** pregúntala, **una por turno**. Ofrece siempre la alternativa de proponerla tú:
 «¿Quieres que te sugiera yo el giro final?». Si acepta, ofrece 2 o 3 variantes con `present_options`.
 
-## Interactiva o lineal: se decide aquí
+## Si es interactiva: dilema y finales
 
-El formato cambia cómo se escribe la historia (una serie interactiva necesita un dilema y varios
-finales desde el guion), así que **se decide en este paso, no en el de episodios**:
+El formato ya quedó fijado y guardado arriba. Si es **interactiva**, ahora que ya tienes el secreto y
+la verdad, define a nivel de historia:
 
-- Si el usuario ya lo dijo o su guion lo deja claro (habla de decisiones, finales alternativos…),
-  confírmalo en una frase. Si no, pregúntalo **una vez**, cuando tengas el secreto y la verdad:
-  «¿La quieres **interactiva** (el espectador decide y hay varios finales) o **lineal**?». Por defecto,
-  recomienda interactiva.
-- Guárdalo con `set_episode_plan` (`format: "interactive"` o `"linear"`).
-- **Si es interactiva**, define ya, a nivel de historia:
-  - **El dilema central**: la elección que el espectador hará con la protagonista y que de verdad
-    importa (confiar o no en alguien, revelar o callar, huir o enfrentarse). Debe nacer del secreto.
-  - **Los finales** (2 o 3): qué ocurre en cada uno y qué elecciones llevan a él. La verdad es la misma
-    en todos; lo que cambia es cómo se descubre y qué le cuesta a la protagonista.
-  - Escríbelos al final de la sinopsis en una línea: *«Finales: A) … · B) …»*. El paso 6 los convierte en
-    nodos del grafo.
+- **El dilema central**: la elección que el espectador hará con la protagonista y que de verdad
+  importa (confiar o no en alguien, revelar o callar, huir o enfrentarse). Debe nacer del secreto.
+- **Los finales** (2 o 3): qué ocurre en cada uno y qué elecciones llevan a él. La verdad es la misma
+  en todos; lo que cambia es cómo se descubre y qué le cuesta a la protagonista.
+- Escríbelos al final de la sinopsis en una línea: *«Finales: A) … · B) …»*. El paso 6 los convierte en
+  nodos del grafo.
 
 ## Qué tiene que quedar guardado
 
@@ -92,6 +110,8 @@ Guárdalo con `save_series_script` (y corrige después con `update_series_script
 
 ## Cierre del paso
 
-Resume en tres líneas (logline, secreto, tono), más el formato y, si es interactiva, el dilema y los
-finales, y pregunta: «Me gusta, seguimos» · «Quiero cambiar
-algo». Al confirmar, marca el paso con `set_wizard_step` y pasa al estilo visual.
+Resume en tres líneas (logline, secreto, tono), más el formato, el idioma y, si es interactiva, el
+dilema y los finales, y pregunta: «Me gusta, seguimos» · «Quiero cambiar algo». Al confirmar, marca el
+paso con `set_wizard_step`. Si formato e idioma no están confirmados todavía con
+`set_series_format_and_language`, la tool te lo devuelve en vez de cerrar el paso: pregunta lo que
+falte con `present_options` y vuelve a intentarlo. Hecho esto, pasa al estilo visual.

@@ -39,8 +39,16 @@ function EpisodeCostSection({ node }: { node: StoryNode }) {
     return { idx, done, est };
   });
 
+  const total = pending + spent;
+  const summary = (
+    <span className="text-xs font-semibold tabular-nums text-amber-300" title="Coste total del episodio (pendiente + ya gastado)">
+      ${total.toFixed(2)}
+      {unknown > 0 && <span className="ml-1 font-normal text-red-300/80">+ ?</span>}
+    </span>
+  );
+
   return (
-    <Section icon={Coins} title="Coste del episodio" accent="border-l-amber-500" iconClass="text-amber-400" collapsible defaultCollapsed>
+    <Section icon={Coins} title="Coste del episodio" summary={summary} accent="border-l-amber-500" iconClass="text-amber-400" collapsible defaultCollapsed>
       <div className="flex items-center gap-3 text-[11px]">
         <span className="font-semibold text-amber-300">Pendiente: ${pending.toFixed(3)}</span>
         <span className="text-muted-foreground">Ya gastado: ${spent.toFixed(3)}</span>

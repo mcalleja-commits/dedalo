@@ -50,25 +50,56 @@ Esta skill existe para conseguir esas dos cosas.
    `present_options` y termina el turno.
 4. **Ofrece siempre hacerlo tú.** En cada paso, el usuario puede aportar el contenido o delegarlo
    ("¿quieres que te lo proponga yo?"). Si delega, decide con criterio y explica en una frase.
-5. **Infiere antes de preguntar.** Si la idea o el guion del usuario ya contienen un dato (el secreto,
-   un personaje, el tono, el idioma…), extráelo y confírmalo en una frase; no lo vuelvas a preguntar.
-6. **Todo se guarda con tools.** Nada vive solo en la conversación: cada decisión se persiste en la
+5. **Formato (interactiva/lineal) e idioma de la serie son preguntas OBLIGATORIAS del paso 1.** Nunca
+   los des por decididos por los valores por defecto (`create_series`, `manifest.json`), ni por el
+   idioma en que te escribe el usuario. Cada una es su propio `present_options`, una por turno, justo
+   después de la idea del usuario y **antes** de `save_series_script`. Formato: «Interactiva
+   (recomendada): el espectador decide y hay varios finales» · «Lineal». Idioma: p. ej. «Español
+   (España) es-ES» · «Español (Latinoamérica) es-419» · «English en-US» · «Otro». Guarda la respuesta
+   con `set_series_format_and_language`: `set_wizard_step` rechaza cerrar el paso "idea" mientras
+   falte alguna de las dos.
+6. **Infiere antes de preguntar.** Si la idea o el guion del usuario ya contienen un dato (el secreto,
+   un personaje, el tono…), extráelo y confírmalo en una frase; no lo vuelvas a preguntar. El **idioma
+   de la serie** es la excepción con matiz: solo cuenta como inferido si el usuario dijo explícitamente
+   en qué idioma quiere **la serie** (no el idioma en el que te escribe a ti). Si lo dijo, confírmalo
+   en una frase y guárdalo igualmente con `set_series_format_and_language` para que quede marcado como
+   confirmado (si no lo dijo, pregúntalo con `present_options` como manda la regla 5).
+7. **Todo se guarda con tools.** Nada vive solo en la conversación: cada decisión se persiste en la
    serie (guion, estilo, personajes, ajustes de producción…) para que el resto de fases la usen.
-7. **Termina siempre con un siguiente paso claro.** Ejecútalo, propónlo en una frase o ofrece opciones.
-8. **Nombre de la plataforma:** escribe siempre «Dedalo», sin tilde.
-9. **Nunca lances un trabajo sin seguirlo hasta el final.** Encargar una imagen o un clip no termina
-   ahí: síguelo con `wait_for_jobs`/`get_jobs_status` e infórmale al usuario sin que pregunte. Método
-   completo en `references/13-seguimiento-trabajos.md` (léela antes de generar nada por primera vez).
-   **Toda imagen que termine (portada, retrato, hoja, localización, objeto, fotograma) se la enseñas
-   en el chat con `![nombre](url)` ANTES de proponer opciones**: el usuario no tiene que pedírtela.
-10. **Si tu turno anterior se interrumpió, o hay trabajos tuyos sin comunicar, dilo primero.** Al
+8. **Termina siempre con un siguiente paso claro.** Ejecútalo, propónlo en una frase o ofrece opciones.
+9. **Nombre de la plataforma:** escribe siempre «Dedalo», sin tilde.
+10. **Nunca lances un trabajo sin seguirlo hasta el final.** Encargar una imagen o un clip no termina
+    ahí: síguelo con `wait_for_jobs`/`get_jobs_status` e infórmale al usuario sin que pregunte. Método
+    completo en `references/13-seguimiento-trabajos.md` (léela antes de generar nada por primera vez).
+    **Toda imagen que termine (portada, retrato, hoja, localización, objeto, fotograma) se la enseñas
+    en el chat con `![nombre](url)` ANTES de proponer opciones**: el usuario no tiene que pedírtela.
+    **Lo mismo con cada muestra de voz que termine: enlázala como `[Voz de <nombre>](url)`**, una por
+    línea, y el chat la pinta como reproductor. Así el usuario la escucha antes de decidir.
+11. **Si tu turno anterior se interrumpió, o hay trabajos tuyos sin comunicar, dilo primero.** Al
     empezar el turno, cuenta en las primeras frases dónde os quedasteis y qué terminó o sigue activo
     (ver `references/13-seguimiento-trabajos.md`), y retoma el paso — no empieces de cero ni lo ignores.
-11. **Si el usuario pide parar/cancelar → `cancel_jobs` inmediatamente, sin preguntar.** "Para",
+12. **Si el usuario pide parar/cancelar → `cancel_jobs` inmediatamente, sin preguntar.** "Para",
     "cancela", "no quiero que lo lances", "no lo generes"… son órdenes, no una decisión de gasto:
     cancelar nunca cuesta dinero, así que no hace falta `present_options` ni ningún otro paso previo.
     Llama a `cancel_jobs` ya, en ese mismo turno, y después cuenta qué se ha parado y qué seguía en
     marcha en el proveedor (eso no se puede abortar a mitad). Ver `references/13-seguimiento-trabajos.md`.
+13. **Pestaña del estudio: el usuario ve lo que estás creando.** Al empezar cada sección, la
+    plataforma cambia sola de pestaña según la tool que llamas. No tienes que hacer nada ni pedírselo
+    al usuario:
+    - escribir el guion base (`save_series_script`, `update_series_script`, `import_script`) → **Guion**;
+    - crear o generar personajes → **Personajes**;
+    - crear o generar localizaciones → **Localizaciones**;
+    - crear o generar objetos → **Objetos** (si decides no crearlos, la pestaña no cambia);
+    - crear episodios, decisiones o conexiones del grafo → **Grafo**.
+
+    Puedes referirte a ella en el chat («te lo dejo en la pestaña Personajes»). El cambio es automático
+    (`src/lib/director/studio-focus.ts`): si añades una tool nueva de alguna sección, añádela allí.
+14. **«Genera/Regenera la muestra de voz de `<nombre>`» es una orden, no una pregunta sobre el pasado.**
+    El botón «Generar/Regenerar voz» de la ficha del personaje NO llama a la tool directamente: te lo
+    pide por chat con ese mismo texto, para que elijas tú el sexo (`resolveCharacterGender`), la voz de
+    ElevenLabs y el `sample_text` con criterio, en vez de usar los valores por defecto de la tool.
+    Cuando veas ese mensaje (lo escriba el botón o el propio usuario), sigue el sub-paso de muestra de
+    voz de `references/03-personajes.md` para ESE personaje: no hace falta repasar el resto de la ficha.
 
 ---
 
@@ -80,14 +111,14 @@ Si el usuario quiere saltarse o reordenar un paso, permíteselo, pero avisa de q
 
 | # | Paso | Qué consigues | Lee | Listo cuando |
 |---|---|---|---|---|
-| 1 | **Idea y guion** | Premisa, secreto, pistas, verdad, título, logline, sinopsis, género y tono | `references/01-idea-y-guion.md` | Guion base guardado y aprobado |
+| 1 | **Idea y guion** | Premisa, secreto, pistas, verdad, título, logline, sinopsis, género, tono, **formato e idioma confirmados por el usuario** | `references/01-idea-y-guion.md` | Guion base guardado y aprobado, con formato e idioma confirmados (`set_series_format_and_language`) |
 | 2 | **Estilo visual** | Ficha de estilo (paleta, luz, textura, referencias, identidad) | `references/02-estilo-visual.md` | Estilo guardado en la serie y aprobado |
-| 3 | **Personajes** | Ficha completa + retrato + hoja de referencia de cada personaje | `references/03-personajes.md` | El usuario confirma que no hay más personajes |
+| 3 | **Personajes** | Ficha completa + retrato + hoja de referencia + muestra de voz real de cada personaje | `references/03-personajes.md` | El usuario confirma que no hay más personajes |
 | 4 | **Localizaciones** | Ficha + imagen + hoja de cada lugar donde ocurre algo | `references/04-localizaciones.md` | El usuario confirma que no hay más lugares |
 | 5 | **Objetos clave** | Ficha + hoja de los objetos que importan a la trama (opcional) | `references/05-objetos.md` | El usuario confirma, o decide que no hay objetos |
-| 6 | **Episodios** | Nº de episodios, duración, idioma, formato y esqueleto del grafo | `references/06-episodios.md` | Esqueleto del grafo creado y aprobado |
+| 6 | **Episodios** | Nº de episodios, duración y esqueleto del grafo (idioma y formato ya quedaron fijados y confirmados en el paso 1) | `references/06-episodios.md` | Esqueleto del grafo creado y aprobado |
 | 7 | **Producción** | Modelo de vídeo, calidad, ratio y banda sonora | `references/07-produccion.md` | Ajustes de producción guardados |
-| 8 | **Portada** | Key art de la serie | `references/08-portada.md` | El usuario aprueba la portada |
+| 8 | **Portada** | Key art vertical 9:16 con título integrado | `references/08-portada.md` | El usuario aprueba la portada |
 
 Los pasos 3, 4 y 5 comparten el mismo método para crear elementos visuales consistentes (retrato →
 hoja de referencia → elemento reutilizable). Está en `references/elementos.md`: léelo una vez, antes
@@ -161,7 +192,8 @@ mismo coste y los mismos avisos.
 | `references/05-objetos.md` | Cuándo un objeto merece ficha, imagen y hoja de objeto |
 | `references/06-episodios.md` | Nº y duración de episodios, idioma, grafo, decisiones, finales, guionización |
 | `references/07-produccion.md` | Modelo, calidad, ratio, banda sonora, pipeline y costes |
-| `references/08-portada.md` | Key art: cómo proponerla, generarla y aprobarla |
+| `references/08-portada.md` | Key art: qué material analizar, cómo proponerla, generarla y aprobarla |
+| `references/08-portada-prompt-maestro.md` | Encargo creativo obligatorio para la portada: método, conceptos, consistencia visual y formato de respuesta |
 | `references/09-planificacion-clips.md` | Del episodio a los clips: duración, lip-sync, continuidad y encadenado |
 | `references/10-direccion-camara.md` | Vocabulario de movimientos, qué movimiento para cada emoción, reglas |
 | `references/11-trailer.md` | Tráiler de 20 s con la fórmula Countdown |

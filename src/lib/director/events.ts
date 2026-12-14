@@ -11,6 +11,7 @@
  *
  * Los eventos `patch` y `options` los emiten también las tools (`ctx.emit`); no cambian.
  */
+import type { FocusView } from "./studio-focus";
 
 /** Estado global del turno, para el indicador del chat. */
 export type DirectorStatus =
@@ -39,6 +40,8 @@ export type DirectorEvent =
    * etiqueta final en pasado ("Personaje Valeria creado").
    */
   | { type: "step_end"; id: string; ok: boolean; label: string; detail?: string; durationMs: number }
+  /** El Director empieza a trabajar en una sección: el cliente cambia a esa pestaña (`studio-focus.ts`). */
+  | { type: "focus"; view: FocusView }
   /** El grafo o la serie cambiaron: el cliente refresca (sin bloquear la lectura del stream). */
   | { type: "patch"; seriesId: string }
   /**

@@ -8,6 +8,7 @@ import type { ToolDef } from "./tool-groups/shared";
 import { CORE_TOOLS } from "./tool-groups/core";
 import { VISUAL_STYLE_TOOLS } from "./tool-groups/visual-style";
 import { CHARACTER_TOOLS, LOCATION_TOOLS, PROP_TOOLS, RELIGHT_TOOLS } from "./tool-groups/elements";
+import { VOICE_TOOLS } from "./tool-groups/voice";
 import { EPISODE_TOOLS } from "./tool-groups/episodes";
 import { PRODUCTION_TOOLS } from "./tool-groups/production";
 import { SHOT_TOOLS } from "./tool-groups/shots";
@@ -24,6 +25,7 @@ export const TOOLS: ToolDef[] = [
   ...LOCATION_TOOLS,
   ...PROP_TOOLS,
   ...RELIGHT_TOOLS,
+  ...VOICE_TOOLS,
   ...EPISODE_TOOLS,
   ...PRODUCTION_TOOLS,
   ...SHOT_TOOLS,

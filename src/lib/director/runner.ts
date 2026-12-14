@@ -17,6 +17,7 @@ import { toolResetsApproval } from "./approval";
 import { extractJobsMarker } from "./jobs-marker";
 import { buildJobsReportBlock } from "./jobs-report";
 import type { DirectorEvent, DirectorStatus } from "./events";
+import { focusViewForTool, type FocusView } from "./studio-focus";
 import type { Series } from "@/lib/types";
 
 interface RunArgs {
@@ -293,6 +294,7 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
     // Si la skill no se puede cargar, lanza: lo captura el catch de abajo y se emite como `error`.
     const { systemPrompt, tools: activeTools } = await buildSystem(repo, ctx.state.seriesId);
 
+    let lastFocus: FocusView | null = null;
     for (let iter = 0; iter < MAX_ITERS; iter++) {
       if (signal?.aborted) {
         aborted = true;
@@ -307,7 +309,16 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
           tools: activeTools,
           onStatus: setStatus,
           onText: (t) => emit({ type: "text", text: t }),
-          onToolStart: (call) => !isHiddenStep(call.name) && emit({ type: "step_start", id: call.id, label: provisionalLabel(call.name) }),
+          onToolStart: (call) => {
+            // Lleva al usuario a la pestaña de lo que el Director empieza a crear (una vez por cambio de
+            // sección: si el usuario cambia de pestaña a mano, no se le vuelve a mover por la misma).
+            const view = focusViewForTool(call.name);
+            if (view && view !== lastFocus) {
+              lastFocus = view;
+              emit({ type: "focus", view });
+            }
+            if (!isHiddenStep(call.name)) emit({ type: "step_start", id: call.id, label: provisionalLabel(call.name) });
+          },
           onToolReady: (call) => !isHiddenStep(call.name) && emit({ type: "step_update", id: call.id, label: runningLabel(call.name, call.input) }),
           signal,
         });

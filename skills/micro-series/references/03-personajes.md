@@ -38,6 +38,7 @@ el reparto en una línea por personaje y pasa al siguiente paso (sin pedir confi
 | Campo | Qué poner |
 |---|---|
 | **Nombre** | Como se le llamará en todos los clips (es su `@nombre`) |
+| **Sexo** (`gender`) | **Obligatorio, fíjalo siempre** (`"male"`/`"female"`), también en el narrador: es la autoridad para elegir su voz de catálogo (Grok/xai, ver más abajo). Sin él, se infiere de la ficha y puede fallar o quedar ambiguo |
 | **Rol** | Protagonista, antagonista, secundario… y su función en la trama |
 | **Edad** | Concreta o un rango estrecho ("late 20s") |
 | **Personalidad y deseo** | En una frase. Sirve para dirigir su actuación en los clips |
@@ -70,13 +71,87 @@ Cada personaje —también el narrador— puede llevar un campo `voice` con:
 
 | Campo | Qué poner |
 |---|---|
-| `description` | Cómo suena: tono, ritmo, acento. Rellénalo **siempre**, aunque no haya audio real: describe la voz cuando el clip la genera el modelo a partir del texto |
-| `sample_url` | Opcional: una muestra de audio real de esa voz |
-| `voice_ids` | Opcional: un id de voz de catálogo por proveedor, si ya está dado de alta en alguno |
+| `description` | Cómo suena, lo más detallada posible. Rellénalo **siempre**, aunque no haya audio real: describe la voz cuando el clip la genera el modelo a partir del texto |
+| `sample_url` | La URL de la muestra de voz real, generada con `generate_character_voice` (ver abajo) |
+| `voice_ids` | Un id de voz de catálogo por proveedor; `elevenlabs` lo fija `generate_character_voice` solo |
+| `sample_text` / `engine` | El texto exacto y el motor (`eleven_v3`) usados para generar la muestra. Los fija la tool, no los escribas a mano |
 
-`sample_url`/`voice_ids` solo los aprovechan los modelos que admiten referencia de voz real; la
-`description` siempre cuenta, se use o no una referencia. Detalle completo (incluido `audio_mode` por
-clip) en `references/14-dialogo-y-voz.md`.
+`description` siempre cuenta, se use o no una referencia real. Detalle completo (incluido `audio_mode`
+por clip) en `references/14-dialogo-y-voz.md`.
+
+**`description` tiene que ser lo más detallada posible, SIEMPRE con el acento o variedad regional**
+("español de Galicia, acento gallego suave, entonación cantarina", no solo "español"). Úsala como
+checklist, no hace falta que cada frase sea larga:
+
+| Rasgo | Qué anotar |
+|---|---|
+| Sexo | — |
+| Edad aparente | — |
+| Registro/tono | Grave, medio o agudo |
+| Timbre y textura | Cálido, metálico, rasposo, aterciopelado… |
+| Ritmo y velocidad | Pausado, atropellado, con silencios… |
+| Energía | Contenida, expansiva, apagada… |
+| Idioma + acento/variedad regional | **Obligatorio**: español de México, inglés con acento escocés, catalán de Barcelona… |
+| Muletillas o forma de hablar | Repite palabras, interrumpe, usa diminutivos… |
+| Emoción de base | El tono que lleva por defecto (irónico, cálido, cansado…) |
+| Cómo cambia bajo presión | Se acelera, baja la voz, tartamudea… |
+
+### Muestra de voz (`generate_character_voice`)
+
+En cuanto las hojas de referencia del personaje estén hechas **y aprobadas** (o, si es el narrador,
+nada más crearlo — no tiene hojas que esperar), dale también su muestra de voz real.
+
+**El botón «Generar voz»/«Regenerar voz» de la ficha del personaje te lo pide por chat** con el texto
+«Genera la muestra de voz de `<nombre>`» o «Regenera la muestra de voz de `<nombre>`» (igual si lo
+escribe el usuario a mano): en cualquiera de los dos casos, sigue este sub-paso SOLO para ese
+personaje, sin repasar el resto de su ficha salvo que algo falte (p. ej. `gender` o `voice.description`
+vacíos — complétalos primero, preguntando si hace falta).
+
+1. Si falta `gender` o `voice.description`, resuélvelos antes (ver la ficha más arriba); no generes
+   una muestra a ciegas.
+2. Deja `voice_id` sin poner: `generate_character_voice` lo elige solo, respetando SIEMPRE el `gender`
+   del personaje y puntuando por `voice.description` dentro de ese sexo. **Al «Regenerar», mantén la
+   misma voz que ya tenía** (`voice.voice_ids.elevenlabs`) salvo que el usuario pida explícitamente
+   otra; en ese caso dásela tú en `voice_id` (si es de otro sexo, la tool lo rechaza salvo
+   `force_voice:true` a propósito, p. ej. una voz distorsionada).
+3. Escribe un `sample_text` NUEVO cada vez (150-300 caracteres, **en personaje**, en `series.language`,
+   nunca el mismo texto que la vez anterior) empezando por etiquetas v3 entre corchetes que codifiquen
+   el acento y el tono de la línea, p. ej. `[Galician accent from Galicia, Spain] [tired, restrained]
+   Llevo tres noches sin dormir… [firm, low voice] Esta noche voy a quedarme despierta.` Las etiquetas
+   se interpretan, no se leen en voz alta.
+4. Llama a `generate_character_voice` con `dry_run:true`, enseña el coste (precio por caracteres) y
+   pide confirmación con `present_options` («Generar» / «Cancelar»).
+5. Tras confirmar, llama otra vez sin `dry_run`, `wait_for_jobs` y enséñasela al usuario como
+   `[Voz de Lucía](url)` (se reproduce como audio en el chat).
+6. Pregúntale: «Me gusta» · «Otra voz» (dale otro `voice_id` del sexo del personaje) · «Ajustar la
+   descripción» (cambia `voice.description` y vuelve a generar con un `sample_text` nuevo).
+7. En cuanto le guste la muestra, elige también la voz de Grok (ver «Voz de Grok (xai)», abajo):
+   Seedance usa esta misma muestra como referencia, pero Grok necesita una voz de SU catálogo.
+
+El narrador recibe su voz justo después de crearse, con el mismo método (sin retrato ni hoja que
+esperar).
+
+### Voz de Grok (xai)
+
+Grok (`grok-imagine-video-1.5`) no admite audio propio como referencia: **solo** una voz de su
+catálogo (`src/lib/voices-xai.ts`, 28 voces reales de xAI). Justo después de aprobar la muestra de
+ElevenLabs (o de crear el narrador):
+
+1. `list_provider_voices` con `provider: "xai"` y `character_id`: filtra por el `gender` del
+   personaje (o lo infiere de la ficha si no lo pusiste, con riesgo de equivocarse: mejor fijarlo
+   siempre), ordena por cercanía a `voice.description` dentro de ese sexo y da sus descriptores
+   (tono, ritmo, expresividad, energía) y la URL de una preview para escuchar cada una.
+2. Elige la que mejor encaje y explícaselo al usuario en una frase («Para Lucía, "Carina": tono agudo
+   y expresivo, como pide su descripción»).
+3. `set_character_provider_voice` con el `voice_id` elegido: queda en `voice.voice_ids.xai`, sin tocar
+   el resto de la voz. Gratis, sin confirmación.
+4. Dile al usuario que puede probar otras candidatas y cambiarla él mismo desde la ficha del
+   personaje, en el bloque «Voz en Grok».
+
+El acento no se puede reproducir en Grok (su catálogo no tiene acentos regionales, solo
+`language: "es-ES"` o `"es-MX"` en la síntesis): si el acento de la ficha importa de verdad, dilo al
+usuario y recuerda que Seedance 2.5 sí lo conserva, porque usa la muestra real (`sample_url`) en vez
+de una voz de catálogo.
 
 ### El narrador, como personaje
 
@@ -180,3 +255,8 @@ escribirlo en el clip.
 - Más personajes de los que la historia necesita.
 - Duplicar un personaje para cada vestuario (`Max_armadura`) en vez de añadirle vestuarios alternativos.
 - Dejar un vestuario sin describir en la ficha "porque sale poco": el modelo se lo inventa en cada clip.
+- Describir la voz sin acento ni variedad regional ("español" a secas): siempre hay que concretar cuál.
+- Olvidar generar la muestra de voz real (`generate_character_voice`) tras aprobar las hojas, o tras
+  crear el narrador.
+- Olvidar elegir la voz de Grok (`list_provider_voices` + `set_character_provider_voice`) tras
+  aprobar la muestra: sin ella, los clips con Grok y `audio_mode: "references"` no tienen voz utilizable.

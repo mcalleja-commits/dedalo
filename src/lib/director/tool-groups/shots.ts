@@ -870,7 +870,8 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
           code: "voice_reference_missing",
           message:
             `Sin voz utilizable para el modelo elegido en: ${detail}. Pregunta al usuario si quiere añadir la voz ` +
-            `a esos personajes (update_character, campo voice), generar describiendo la voz por texto, o cambiar ` +
+            `a esos personajes (para Grok/xai: list_provider_voices + set_character_provider_voice; para otros ` +
+            `proveedores, update_character, campo voice), generar describiendo la voz por texto, o cambiar ` +
             `esos clips a audio_mode:"model".`,
         };
       }

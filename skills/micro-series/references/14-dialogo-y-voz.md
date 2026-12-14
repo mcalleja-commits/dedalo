@@ -89,7 +89,8 @@ Un personaje `narrator`:
 - **Nunca se adjunta como referencia visual** en ningún clip (no va en `characters` del plano salvo
   que, excepcionalmente, también aparezca en pantalla como personaje con cuerpo).
 - Sí tiene **nombre**, **personalidad/descripción** (opcional, pero ayuda a dirigir el tono: irónico,
-  nostálgico, clínico…) y, sobre todo, **voz** (punto 6).
+  nostálgico, clínico…) y, sobre todo, **voz** (punto 6). Recibe su muestra de voz real
+  (`generate_character_voice`) justo después de crearse, sin esperar a nada más (no tiene hojas).
 
 Si la serie no lleva voz en off, no hace falta crear ningún narrador.
 
@@ -100,13 +101,29 @@ No hay una voz a nivel de serie. **Todo** personaje —incluido el narrador— p
 
 | Campo | Qué poner |
 |---|---|
-| `description` | Cómo suena: tono, ritmo, acento, edad vocal, algún matiz ("grave y pausada, un poso de acento del norte"). **Rellénalo siempre**, aunque no haya ninguna referencia de audio real: es lo que describe la voz cuando el clip se genera en modo `"model"` (punto 7) |
-| `sample_url` | Opcional. Una muestra de audio real de esa voz, si existe |
-| `voice_ids` | Opcional. Un identificador de voz de catálogo por proveedor (`{ "elevenlabs": "...", "wiro": "..." }`), si el personaje ya tiene una voz dada de alta en alguno |
+| `description` | Cómo suena, lo más detallado posible: sexo, edad, tono, timbre, ritmo, energía, **idioma + acento/variedad regional** (siempre), muletillas, emoción de base y cómo cambia bajo presión. **Rellénalo siempre**, aunque no haya ninguna referencia de audio real: es lo que describe la voz cuando el clip se genera en modo `"model"` (punto 7). Checklist completa en `03-personajes.md` |
+| `sample_url` | La muestra de audio real de esa voz, generada con `generate_character_voice` (ElevenLabs `eleven_v3` vía Vulcano) a partir de un `sample_text` con etiquetas v3 de acento/tono. Ver `03-personajes.md` |
+| `voice_ids` | Un identificador de voz de catálogo por proveedor (`{ "elevenlabs": "...", "xai": "...", "wiro": "..." }`); `elevenlabs` lo fija `generate_character_voice` al generar la muestra, `xai` lo fijas tú con `set_character_provider_voice` (ver abajo) |
 
-`sample_url`/`voice_ids` solo sirven si el modelo elegido para ese clip sabe usar una referencia de voz
-real; `description` siempre es útil, porque el modelo la lee como parte del prompt compilado aunque no
-soporte referencias.
+`sample_url` sirve si el modelo elegido para ese clip sabe usar una referencia de voz real por URL
+(p. ej. Seedance 2.5); `description` siempre es útil, porque el modelo la lee como parte del prompt
+compilado aunque no soporte referencias.
+
+**Grok (xAI) es distinto: NO acepta `sample_url` ni audio propio como referencia, solo una voz de SU
+catálogo** (`src/lib/voices-xai.ts`, 28 voces reales), en `voice_ids.xai`. Justo después de aprobar la
+muestra de ElevenLabs de un personaje (o de crear el narrador), elige también su voz de Grok:
+
+1. `list_provider_voices` (`provider: "xai"`, `character_id`): filtra por `Character.gender`
+   (ponlo siempre al crear el personaje, ver `03-personajes.md`) y ordena por cercanía a
+   `voice.description` dentro de ese sexo, con descriptores (tono, ritmo, expresividad, energía) y
+   preview para escuchar.
+2. Elige la más parecida y dile al usuario en una frase por qué.
+3. `set_character_provider_voice` (`provider: "xai"`, `voice_id`): la guarda en `voice_ids.xai`.
+4. El usuario puede probar otras candidatas y cambiarla desde la ficha del personaje («Voz en Grok»).
+
+El catálogo de Grok no tiene acentos regionales: su síntesis solo distingue `es-ES`/`es-MX`, así que
+un acento como "gallego" o "andaluz" no se puede reproducir con Grok (sí con Seedance 2.5, que usa la
+muestra real). Dilo al usuario si el acento de la ficha es importante para la serie.
 
 Describe la voz del personaje **con las mismas palabras** en todos los clips en los que habla, igual
 que su rostro o su vestuario (ver `03-personajes.md`).
@@ -150,9 +167,10 @@ Ver también `checklists/antes-de-generar-episodio.md`.
 ## 9. Idioma del diálogo
 
 El diálogo y la narración se escriben y se generan siempre en **el idioma de la serie**
-(`series.language`), que se fija **solo** en el paso 6 (`06-episodios.md`, con `set_episode_plan`) y se
-puede cambiar más tarde con `update_series`. No asumas español ni ningún otro idioma por defecto en
-esta fase: usa siempre el que tenga guardado la serie. Si todavía no está fijado, resuélvelo antes de
+(`series.language`), que el usuario confirma de forma explícita en el paso 1 (`01-idea-y-guion.md`, con
+`set_series_format_and_language`) y el paso 6 (`06-episodios.md`) solo recuerda; se puede cambiar más
+tarde con `update_series`. No asumas español ni ningún otro idioma por defecto en esta fase: usa
+siempre el que tenga guardado la serie. Si todavía no está fijado/confirmado, resuélvelo antes de
 escribir ninguna línea.
 
 ## 10. Qué escribes tú y qué monta el compilador

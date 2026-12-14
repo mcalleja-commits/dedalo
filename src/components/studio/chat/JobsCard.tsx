@@ -56,6 +56,9 @@ export function JobsCard({ part }: { part: JobsPart }) {
   const total = jobs.length || batch?.total_jobs || 0;
   const allTerminal = active === 0;
   const hasError = failed > 0;
+  // Muestras de voz terminadas: reproductor siempre visible en la tarjeta, sin depender de que el
+  // Director escriba el enlace `[Voz de …](url)` en su texto (a veces salta directo a las opciones).
+  const audioDone = jobs.filter((j) => j.kind === "audio" && j.status === "done" && !!j.result_url && /^https?:\/\//i.test(j.result_url));
 
   const summary = batch
     ? `${batch.label}: ${batch.done_jobs} de ${batch.total_jobs}${batch.failed_jobs ? ` · ${batch.failed_jobs} fallido(s)` : ""}`
@@ -77,6 +80,18 @@ export function JobsCard({ part }: { part: JobsPart }) {
         <span>{summary}</span>
       </button>
       {expanded && jobs.length > 0 && <div className="pb-1">{jobs.map((j) => <JobRow key={j.id} job={j} />)}</div>}
+      {audioDone.length > 0 && (
+        <div className="space-y-1.5 pb-2">
+          {audioDone.map((j) => (
+            <div key={j.id} className="flex flex-wrap items-center gap-2">
+              <audio controls preload="none" src={j.result_url!} className="h-9 max-w-full" />
+              <a href={j.result_url!} target="_blank" rel="noreferrer" className="text-[11px] text-primary underline underline-offset-2 hover:opacity-80">
+                {j.label ?? "Audio"} · abrir
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

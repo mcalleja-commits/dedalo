@@ -115,6 +115,14 @@ export type WizardStepStatus = "pending" | "in_progress" | "completed" | "skippe
 /** Estado del asistente (wizard) del Director para una serie. */
 export interface WizardState {
   steps: Partial<Record<WizardStepId, WizardStepStatus>>;
+  /**
+   * Confirmación EXPLÍCITA del usuario (no inferida, no el valor por defecto) de las dos preguntas
+   * obligatorias del paso 1: formato (interactiva/lineal) e idioma de la serie. Las fija
+   * `set_series_format_and_language`; mientras falte alguna, `set_wizard_step` rechaza cerrar el paso
+   * "idea" (ver `tool-groups/core.ts`). Series creadas antes de este campo no llevan `confirmed`, pero
+   * si su paso "idea" ya estaba `completed` no se bloquean: solo se guarda la transición a completed.
+   */
+  confirmed?: { format?: boolean; language?: boolean };
 }
 
 /**
@@ -125,10 +133,19 @@ export interface WizardState {
  * cada modelo).
  */
 export interface CharacterVoice {
+  /** Descripción libre y canónica de la voz (tono, ritmo, acento/variedad regional…). Texto que guía al
+   * modelo cuando no hay referencia real, y base para escribir `sample_text`. Ver `generate_character_voice`. */
   description?: string | null;
+  /** URL permanente (S3) de la muestra de voz generada con ElevenLabs/`eleven_v3` vía Vulcano. */
   sample_url?: string | null;
-  /** Clave = id de proveedor ("xai", "imagerouter", "wiro"...), valor = voice_id de catálogo. */
+  /** Clave = id de proveedor ("xai", "imagerouter", "wiro", "elevenlabs"...), valor = voice_id de catálogo. */
   voice_ids?: Record<string, string> | null;
+  /** Texto EXACTO enviado a ElevenLabs para generar `sample_url` (con las etiquetas v3 de acento/tono). */
+  sample_text?: string | null;
+  /** Motor TTS usado para generar `sample_url` (hoy siempre `"eleven_v3"`). */
+  engine?: string | null;
+  /** Cuándo se generó `sample_url` (ISO 8601). */
+  generated_at?: string | null;
 }
 
 /** "narrator" = voz en off de la serie, modelada como personaje (sin retrato/hoja; ver alias.ts). */
@@ -146,6 +163,13 @@ export interface Character {
   alias?: string | null;
   /** "narrator" excluye al personaje de los huecos de retrato/hoja y de las referencias visuales. */
   kind?: CharacterKind | null;
+  /**
+   * Sexo del personaje: la AUTORIDAD para elegir su voz de catálogo (p. ej. Grok/xai, ver
+   * `src/lib/character-gender.ts`). Rellénalo siempre al crear el personaje (`create_character`); si
+   * falta (personajes antiguos), se infiere de la ficha (descripción de voz, rol, descripción, prompt
+   * bloqueado, personalidad), pero esa inferencia puede fallar o quedar ambigua.
+   */
+  gender?: "male" | "female" | null;
   age?: number | null;
   role?: string | null;
   description?: string | null;
@@ -461,7 +485,7 @@ export interface JobTarget {
   entity: "character" | "location" | "prop" | "shot_frame" | "shot_clip" | "node_clip" | "cover" | "episode_merge";
   /** Id de la entidad (character/location/prop/shot/node); null para "cover" (usa series_id del job). */
   id?: string | null;
-  field?: "portrait_url" | "sheet_url" | "image_url" | null;
+  field?: "portrait_url" | "sheet_url" | "image_url" | "voice_sample_url" | null;
   /** Hoja de un vestuario alternativo del personaje (`field: "sheet_url"`). */
   wardrobe_variant?: string | null;
 }

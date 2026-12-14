@@ -2,9 +2,9 @@
 
 ## Objetivo
 
-Decidir la **forma de la serie** (cuántos episodios, cuánto dura cada uno, en qué idioma, lineal o
-interactiva) y construir el **esqueleto del grafo**: un nodo por episodio, con su resumen, su gancho
-final, su localización dominante y su continuidad.
+Decidir la **forma de la serie** (cuántos episodios y cuánto dura cada uno — el idioma y si es lineal
+o interactiva ya se fijaron en el paso 1) y construir el **esqueleto del grafo**: un nodo por episodio,
+con su resumen, su gancho final, su localización dominante y su continuidad.
 
 En Dedalo, **un episodio es un nodo del grafo**. En una serie interactiva, las ramas son episodios
 alternativos y las decisiones son las flechas entre ellos.
@@ -15,18 +15,19 @@ alternativos y las decisiones son las flechas entre ellos.
    historia cerrada, 10-12 si tiene muchas pistas. Recuerda que cada episodio multiplica el coste.
 2. **Duración aproximada por episodio.** Lo habitual en microdrama vertical es **60-120 segundos**.
    La duración decide cuántos clips tendrá cada episodio (ver `09-planificacion-clips.md`).
-3. **Idioma de la serie** (el de los diálogos y la narración): se fija **solo aquí**, en
-   `series.language`. Por defecto `es-ES` (el valor por defecto del `manifest.json` de la skill). Si
-   el usuario quiere otro idioma, guárdalo en ese campo: a partir de ahí, todos los diálogos y la
-   narración de la serie se escriben y se generan en ese idioma (nunca asumas español ni ningún otro
-   por defecto fuera de este paso). Se puede cambiar más tarde con `update_series`, aunque cambiarlo
-   a mitad de producción deja los clips ya generados en el idioma anterior. Ver
-   `references/14-dialogo-y-voz.md` para cómo se usa este idioma al escribir el diálogo de cada clip.
-El **formato** (interactiva o lineal) ya se decidió en el paso 1: no lo vuelvas a preguntar. Si quedó
-sin fijar, pregúntalo ahora antes que nada.
 
-Guárdalo todo (episodios, duración e idioma) con `set_episode_plan`; para cambiar el idioma más
-adelante, sin tocar el resto del plan, usa `update_series`.
+El **idioma** de la serie (`series.language`: diálogos, narración, títulos y texto en pantalla) y el
+**formato** (interactiva o lineal) ya quedaron fijados y confirmados por el usuario en el paso 1
+(`references/01-idea-y-guion.md`, con `set_series_format_and_language`): **no los vuelvas a preguntar
+aquí**. Al cerrar este paso, menciona de pasada en qué idioma se va a escribir todo (ver
+`references/14-dialogo-y-voz.md` para cómo se usa al escribir el diálogo de cada clip). Si, por lo que
+sea, llegas a este paso y alguno de los dos sigue sin confirmar (una serie antigua, el paso 1
+saltado…), pregúntalo **ahora, antes que nada**, igual que en el paso 1 (`present_options`, una
+pregunta por turno) y guárdalo con `set_series_format_and_language`.
+
+Guarda el número de episodios y la duración con `set_episode_plan`; para cambiar el idioma más
+adelante, sin tocar el resto del plan, usa `update_series` (eso ya no pide confirmación: la pregunta
+obligatoria es cosa del paso 1).
 
 Da al usuario un **orden de magnitud** en cuanto sepas episodios y duración: p. ej. 8 episodios × 90 s
 = 12 minutos de vídeo (más los episodios alternativos si es interactiva). El importe exacto llega en la

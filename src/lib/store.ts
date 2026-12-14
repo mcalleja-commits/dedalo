@@ -480,6 +480,8 @@ async function consumeDirectorStream(res: Response, assistantId: string, userTex
           step.durationMs = ev.durationMs;
         }
         commit();
+      } else if (ev.type === "focus") {
+        get().setView(ev.view);
       } else if (ev.type === "patch") {
         set({ seriesId: ev.seriesId });
         scheduleGraphRefresh(get);

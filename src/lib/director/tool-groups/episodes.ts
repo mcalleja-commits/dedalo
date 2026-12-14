@@ -9,8 +9,10 @@ export const EPISODE_TOOLS: ToolDef[] = [
   def({
     name: "set_episode_plan",
     description:
-      "Guarda la forma de la serie: número de episodios, duración aproximada por episodio (segundos), " +
-      "idioma y formato (interactive/linear). Cierra la primera mitad del paso 6, antes de construir el esqueleto del grafo.",
+      "Guarda la forma de la serie: número de episodios y duración aproximada por episodio (segundos). " +
+      "Cierra la primera mitad del paso 6, antes de construir el esqueleto del grafo. `language`/`format` " +
+      "son solo para corregirlos: la confirmación del usuario se hace en el paso 1 con " +
+      "set_series_format_and_language, no aquí.",
     schema: z.object({
       episode_count: z.number().int().optional(),
       episode_duration_seconds: z.number().optional(),

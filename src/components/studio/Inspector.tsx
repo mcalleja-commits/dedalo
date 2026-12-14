@@ -1,6 +1,6 @@
 "use client";
 import { useStudio } from "@/lib/store";
-import { Variable as VarIcon, Clapperboard, Plus, Trash2 } from "lucide-react";
+import { Variable as VarIcon, Clapperboard, Plus, Trash2, Image as ImageIcon } from "lucide-react";
 import { EditableText, EditableArea, FieldLabel } from "./fields";
 
 export function Inspector() {
@@ -45,6 +45,25 @@ export function Inspector() {
           >
             {["draft", "writing", "producing", "ready", "published"].map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
+        </div>
+        {/* Portada (key art): clic para abrirla a tamaño completo en una pestaña nueva. */}
+        <div className="mt-3">
+          <FieldLabel>Portada</FieldLabel>
+          {s.cover_url ? (
+            <a href={s.cover_url} target="_blank" rel="noreferrer" title="Abrir la portada en una pestaña nueva" className="block">
+              {/* eslint-disable-next-line @next/next/no-img-element -- URL externa del CDN */}
+              <img
+                src={s.cover_url}
+                alt={`Portada de «${s.title}»`}
+                loading="lazy"
+                className="max-h-80 w-full rounded-lg border border-border bg-black/30 object-contain transition-opacity hover:opacity-90"
+              />
+            </a>
+          ) : (
+            <div className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+              <ImageIcon className="size-4 shrink-0" /> Sin portada todavía. Pídesela al Director (paso «Portada»).
+            </div>
+          )}
         </div>
       </div>
 

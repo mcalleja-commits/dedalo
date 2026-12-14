@@ -1,30 +1,264 @@
 /**
  * Portada (key art) de una serie.
  *
- * Se construye a partir del guion (título, logline, género, tono) y de los PERSONAJES,
- * haciendo hincapié en los protagonistas. Si ya hay assets de personaje (imágenes base),
- * la portada se genera por **ImageToImage** usando el asset del protagonista como referencia,
- * para que la cara/estética coincida con los personajes reales. Si no hay assets todavía,
- * cae a TextToImage (solo guion).
+ * Dos flujos, deliberadamente separados:
  *
- * Nota: Vulcano ImageToImage admite UNA sola imagen de entrada y exige URL `https://` pública,
- * así que usamos el asset del protagonista (los assets locales `/generated/*` no sirven para i2v).
+ * 1. **`generate_cover` del Director** (paso 8, ver `skills/micro-series/references/08-portada.md` y
+ *    su prompt maestro `08-portada-prompt-maestro.md`): el Director hace de director creativo, analiza
+ *    guion + fichas, decide concepto, título y referencias, y manda TODO eso (prompt final, negative
+ *    prompt, título exacto) a `buildCoverJob` de este módulo. Vertical 9:16, 4K, Nano Banana 3 (Wiro),
+ *    con el título integrado como tipografía en la propia imagen. Funciones puras (sin tocar el Repo
+ *    ni el motor de jobs) para que `tool-groups/production.ts` arme el job y
+ *    `scripts/r2v-tests/*.test.ts` las pueda probar sin importar `jobs/engine.ts`.
+ *
+ * 2. **`enqueueCover`/`buildCoverPrompt` (legacy)**: fallback de UNA frase sin dirección creativa,
+ *    pensado solo para `POST /api/assets/maintenance` (acción "regenerate", admin, explícita) cuando
+ *    hay que rescatar una portada con el asset del protagonista ya muerto. Ya NO se dispara en
+ *    automático al generar la imagen base de un personaje (lo hacía antes desde `jobs/targets.ts`):
+ *    chocaba con el flujo nuevo, que es un paso explícito y con coste que el usuario aprueba.
  */
 import type { Repo } from "@/lib/repo";
-import type { Character, Series } from "@/lib/types";
+import type { Character, Prop, Series, SeriesLocation } from "@/lib/types";
 import { isActiveJobStatus } from "@/lib/types";
-import { getEngine } from "@/lib/jobs/engine";
+import {
+  NANO_BANANA_3_4K_CATALOG_COST_USD,
+  NANO_BANANA_3_4K_ESTIMATED_COST_USD,
+  NANO_BANANA_3_MAX_REFERENCE_IMAGES,
+} from "@/lib/pricing/vulcano-prices";
 
-export const COVER_COST = 0.075;
+const isHttps = (u?: string | null): u is string => !!u && u.startsWith("https://");
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1) Portada del Director (`generate_cover`): modelo, referencias y payload final.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Modelo de imagen de la portada: Nano Banana 3 vía Wiro, 4K, vertical 9:16 (póster de microdrama,
+ * pensado para móvil — ver §6 del prompt maestro). Mismo patrón que `ELEMENT_IMAGE_MODEL`/
+ * `FRAME_IMAGE_MODEL` (tool-groups/shared.ts, production.ts), con su propia resolución y coste.
+ */
+export const COVER_IMAGE_MODEL = {
+  vulcano_provider: "wiroai",
+  model: "wiroai_dynamic",
+  router_model: "google/nano-banana-3",
+  resolution: "4K",
+  catalog_cost: NANO_BANANA_3_4K_CATALOG_COST_USD,
+} as const;
+
+/** Coste mostrado al usuario y usado para el cap de presupuesto: ver nota de ESTIMADO en pricing/vulcano-prices.ts. */
+export const COVER_COST_USD = NANO_BANANA_3_4K_ESTIMATED_COST_USD;
+
+/** Máximo real de imágenes de referencia que admite el modelo (ver pricing/vulcano-prices.ts). */
+export const COVER_MAX_REFERENCES = NANO_BANANA_3_MAX_REFERENCE_IMAGES;
+
+export interface CoverCharacterRefInput {
+  character_id: string;
+  wardrobe_variant_name?: string | null;
+}
+
+export interface CoverReference {
+  url: string;
+  label: string;
+  note: string;
+}
+
+export interface CoverReferenceResult {
+  references: CoverReference[];
+  warnings: string[];
+}
+
+/**
+ * Resuelve, en orden (personajes → localizaciones → objetos), la lista de imágenes de referencia
+ * https para la portada. Personaje: hoja del vestuario elegido si se indica, si no la hoja por
+ * defecto, si no el retrato. Localización/objeto: hoja, si no la imagen maestra. Solo https. Si un
+ * elemento elegido no tiene ninguna imagen utilizable, se omite y se avisa (no se inventa). Si se
+ * supera `COVER_MAX_REFERENCES`, se recorta por el final y también se avisa.
+ */
+export function resolveCoverReferences(opts: {
+  characterRefs: CoverCharacterRefInput[];
+  locationIds: string[];
+  propIds: string[];
+  characters: Character[];
+  locations: SeriesLocation[];
+  props: Prop[];
+}): CoverReferenceResult {
+  const references: CoverReference[] = [];
+  const warnings: string[] = [];
+
+  for (const ref of opts.characterRefs) {
+    const c = opts.characters.find((x) => x.id === ref.character_id);
+    if (!c) {
+      warnings.push(`Personaje ${ref.character_id} no existe en esta serie: se omite.`);
+      continue;
+    }
+    let url: string | null | undefined;
+    let wardrobeLabel: string | null = null;
+    if (ref.wardrobe_variant_name) {
+      const n = ref.wardrobe_variant_name.trim().toLowerCase();
+      const variant = (c.wardrobe_variants ?? []).find((v) => v.name.trim().toLowerCase() === n);
+      if (variant && isHttps(variant.sheet_url)) {
+        url = variant.sheet_url;
+        wardrobeLabel = variant.name;
+      }
+    }
+    if (!isHttps(url)) url = c.sheet_url;
+    if (!isHttps(url)) url = c.portrait_url;
+    if (!isHttps(url)) {
+      warnings.push(`${c.name}: sin hoja ni retrato con URL pública (https); se omite como referencia.`);
+      continue;
+    }
+    const wardrobeNote = wardrobeLabel ?? c.wardrobe ?? null;
+    references.push({
+      url,
+      label: `character sheet of ${c.name}${wardrobeNote ? ` (${wardrobeNote})` : ""}`,
+      note: "keep facial identity, body proportions and wardrobe exact",
+    });
+  }
+
+  for (const id of opts.locationIds) {
+    const l = opts.locations.find((x) => x.id === id);
+    if (!l) {
+      warnings.push(`Localización ${id} no existe en esta serie: se omite.`);
+      continue;
+    }
+    const url = isHttps(l.sheet_url) ? l.sheet_url : isHttps(l.image_url) ? l.image_url : null;
+    if (!url) {
+      warnings.push(`${l.name}: sin hoja ni imagen con URL pública (https); se omite como referencia.`);
+      continue;
+    }
+    references.push({ url, label: `location sheet of ${l.name}`, note: "keep architecture, atmosphere and layout exact" });
+  }
+
+  for (const id of opts.propIds) {
+    const p = opts.props.find((x) => x.id === id);
+    if (!p) {
+      warnings.push(`Objeto ${id} no existe en esta serie: se omite.`);
+      continue;
+    }
+    const url = isHttps(p.sheet_url) ? p.sheet_url : isHttps(p.image_url) ? p.image_url : null;
+    if (!url) {
+      warnings.push(`${p.name}: sin hoja ni imagen con URL pública (https); se omite como referencia.`);
+      continue;
+    }
+    references.push({ url, label: `object sheet of ${p.name}`, note: "keep shape, materials and design exact" });
+  }
+
+  if (references.length > COVER_MAX_REFERENCES) {
+    const dropped = references.splice(COVER_MAX_REFERENCES);
+    warnings.push(
+      `Se han descartado ${dropped.length} referencia(s) por superar el máximo de ${COVER_MAX_REFERENCES} ` +
+        `imágenes de este modelo: ${dropped.map((r) => r.label).join(", ")}.`,
+    );
+  }
+
+  return { references, warnings };
+}
+
+/**
+ * Prompt final que se manda al modelo: el PROMPT FINAL del Director + un mapa de referencias (mismo
+ * orden que las URLs, para que sepa qué imagen es cada una) + la instrucción exacta del título (citado
+ * tal cual, mayúsculas/acentos/signos incluidos) + el NEGATIVE PROMPT como bloque "Avoid:" — Vulcano
+ * ImageToImage no tiene un campo `negative_prompt` propio (ver `providers/vulcano.ts`,
+ * `applyImageProviderParams`), así que va dentro del prompt.
+ */
+export function buildCoverFinalPrompt(opts: {
+  prompt: string;
+  titleText: string;
+  negativePrompt?: string | null;
+  references: CoverReference[];
+}): string {
+  const refMap = opts.references.length
+    ? `\n\nReference images, in order:\n${opts.references
+        .map((r, i) => `Reference image ${i + 1}: ${r.label} — ${r.note}.`)
+        .join("\n")}`
+    : "";
+  const titleBlock =
+    `\n\nTitle typography: integrate the exact title text "${opts.titleText}" into the cover as designed, ` +
+    "custom cinematic typography (not a generic caption). Reproduce it letter for letter as written, " +
+    "preserving uppercase/lowercase, accents and punctuation exactly — do not translate, abbreviate or alter it.";
+  const negBlock = opts.negativePrompt ? `\n\nAvoid: ${opts.negativePrompt}` : "";
+  return `${opts.prompt}${refMap}${titleBlock}${negBlock}`;
+}
+
+export interface BuildCoverJobInput {
+  seriesTitle: string;
+  titleText: string;
+  conceptName: string;
+  prompt: string;
+  negativePrompt?: string | null;
+  characterRefs: CoverCharacterRefInput[];
+  locationIds: string[];
+  propIds: string[];
+  characters: Character[];
+  locations: SeriesLocation[];
+  props: Prop[];
+}
+
+export interface BuildCoverJobResult {
+  payload: Record<string, unknown>;
+  cost_usd: number;
+  warnings: string[];
+  label: string;
+  references: CoverReference[];
+}
+
+/**
+ * Arma el payload REAL del job de portada (función pura, sin Repo ni motor): la usa
+ * `generate_cover` (tool-groups/production.ts) para crear el job, y la prueba de
+ * `scripts/r2v-tests/` para comprobar orden de referencias, tope, 9:16/4K y los bloques añadidos al
+ * prompt sin tener que importar `jobs/engine.ts`.
+ */
+export function buildCoverJob(input: BuildCoverJobInput): BuildCoverJobResult {
+  const { references, warnings } = resolveCoverReferences(input);
+  const finalPrompt = buildCoverFinalPrompt({
+    prompt: input.prompt,
+    titleText: input.titleText,
+    negativePrompt: input.negativePrompt,
+    references,
+  });
+  const refUrls = references.map((r) => r.url);
+
+  const payload: Record<string, unknown> = {
+    prompt: finalPrompt,
+    generation_mode: refUrls.length ? "i2v" : "t2v",
+    aspect_ratio: "9:16",
+    resolution: COVER_IMAGE_MODEL.resolution,
+    model: COVER_IMAGE_MODEL.model,
+    vulcano_provider: COVER_IMAGE_MODEL.vulcano_provider,
+    router_model: COVER_IMAGE_MODEL.router_model,
+    catalog_cost: COVER_IMAGE_MODEL.catalog_cost,
+    // Solo para visibilidad en request_debug (el Director/usuario puede inspeccionarlos); el
+    // gateway de Vulcano los ignora si no los reconoce (no rompe el envío).
+    title_text: input.titleText,
+    concept_name: input.conceptName,
+    negative_prompt: input.negativePrompt ?? null,
+    ...(refUrls.length ? { reference_image_urls: refUrls } : {}),
+  };
+
+  return {
+    payload,
+    cost_usd: COVER_COST_USD,
+    warnings,
+    label: `Portada de "${input.seriesTitle}" — ${input.conceptName}`,
+    references,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2) Fallback legacy (solo `POST /api/assets/maintenance`, acción "regenerate", admin explícito).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Coste de catálogo de este fallback (Grok, sin router): distinto del de `generate_cover`. */
+export const LEGACY_COVER_FALLBACK_COST_USD = 0.075;
 
 const isLead = (c: Character) => /protagon|lead/i.test(c.role ?? "");
-const isHttps = (u?: string | null): u is string => !!u && u.startsWith("https://");
 
 /** Primer fragmento de la biblia física, para describir al personaje en una línea. */
 function oneLine(desc?: string | null): string {
   return (desc ?? "").replace(/,/g, ".").split(".")[0]?.trim() ?? "";
 }
 
+/** Prompt de una frase, sin dirección creativa: solo para el rescate de emergencia (ver cabecera). */
 export function buildCoverPrompt(
   series: Pick<Series, "title" | "logline" | "genre" | "tone">,
   characters: Character[],
@@ -49,10 +283,8 @@ export function buildCoverPrompt(
 }
 
 /**
- * Encola la portada de la serie si procede. Devuelve true si encoló una.
- * - No duplica (si ya hay portada —salvo force— o un job de portada activo, no hace nada).
- * - Si hay protagonistas definidos pero ninguno tiene aún imagen https, espera (salvo force),
- *   para que la portada se arme con el asset del protagonista y no de un secundario.
+ * Encola la portada de la serie si procede (rescate de emergencia, acción admin explícita). Devuelve
+ * true si encoló una. No se dispara en automático: ver cabecera del módulo.
  */
 export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?: boolean }): Promise<boolean> {
   const series = await repo.getSeries(seriesId);
@@ -75,10 +307,6 @@ export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?
 
   const leadsDefined = ordered.some(isLead);
   const leadHasAsset = ordered.some((c) => isLead(c) && isHttps(c.base_image_url));
-  // Espera al protagonista SOLO si ya están llegando assets https pero el del líder aún no (así la
-  // portada se arma con su cara por i2v). Si NO hay ningún asset https (p. ej. almacenamiento
-  // local, sin permiso de S3 todavía), no bloquees: cae a TextToImage (solo guion) para que el
-  // preview de «Mis creaciones» se cree igualmente. TODO: con S3 público, volverá a usar i2v.
   if (!opts?.force && leadsDefined && !leadHasAsset && hasRef) return false;
 
   const payload: Record<string, unknown> = {
@@ -88,8 +316,8 @@ export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?
     cover_series_id: seriesId,
   };
   if (hasRef) {
-    payload.frame_image_url = assetUrls[0]; // Vulcano ImageToImage usa una sola imagen → el protagonista
-    payload.reference_image_urls = assetUrls.slice(0, 4); // por si un proveedor soporta varias
+    payload.frame_image_url = assetUrls[0];
+    payload.reference_image_urls = assetUrls.slice(0, 4);
   }
 
   await repo.createJob({
@@ -97,9 +325,14 @@ export async function enqueueCover(repo: Repo, seriesId: string, opts?: { force?
     kind: "image",
     model: null,
     payload,
-    label: `Portada de "${series.title}"`,
+    cost_usd: LEGACY_COVER_FALLBACK_COST_USD,
+    label: `Portada de "${series.title}" (rescate)`,
     target: { entity: "cover" },
   });
-  getEngine().kick(); // acción directa: el motor la procesa de inmediato
+  // Import perezoso: evita que CUALQUIER importador de este módulo (p. ej. los tests puros de
+  // `scripts/r2v-tests/`) arrastre `jobs/engine.ts` solo por `enqueueCover`/`buildCoverPrompt`
+  // (legacy, ver cabecera) — el resto del módulo es funciones puras sin dependencias de motor.
+  const { getEngine } = await import("@/lib/jobs/engine");
+  getEngine().kick();
   return true;
 }

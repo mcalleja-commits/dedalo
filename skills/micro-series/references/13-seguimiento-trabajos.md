@@ -48,7 +48,17 @@ Siempre en este orden, en el MISMO turno:
    El chat la pinta como miniatura y, al hacer clic, se abre a tamaño completo en una pestaña nueva.
    Usa `![…](url)` tal cual: no la metas dentro de un enlace `[…](…)` ni pegues la URL suelta en su
    lugar.
-4. **Después** de las imágenes, comenta brevemente el resultado y pide su aprobación o propón las
+
+   **Muestras de voz** (`generate_character_voice`): igual, pero como enlace normal, una por línea:
+
+   ```
+   [Voz de Lucía](https://cdn…/voices/3f1a….mp3)
+   ```
+
+   El chat lo pinta como **reproductor** para escucharla ahí mismo. Espera siempre con
+   `wait_for_jobs` (tarda segundos) y enséñala antes de proponer «Me gusta» · «Otra voz» · «Ajustar
+   la descripción». Si generas varias, pon un reproductor por personaje.
+4. **Después** de las imágenes o los audios, comenta brevemente el resultado y pide su aprobación o propón las
    opciones (`present_options`). Si alguno falló, dilo con el motivo y ofrece reintentarlo.
 
 Nunca termines el turno diciendo "se están generando las imágenes": para imágenes, siempre esperas.

@@ -1,0 +1,226 @@
+[
+ {
+  "voice_id": "liora",
+  "gender": "female",
+  "f0_median": 174,
+  "f0_range": 132,
+  "duration_s": 9.96,
+  "energy": 0.081
+ },
+ {
+  "voice_id": "luna",
+  "gender": "female",
+  "f0_median": 176,
+  "f0_range": 92,
+  "duration_s": 9.34,
+  "energy": 0.065
+ },
+ {
+  "voice_id": "eve",
+  "gender": "female",
+  "f0_median": 184,
+  "f0_range": 110,
+  "duration_s": 9.65,
+  "energy": 0.086
+ },
+ {
+  "voice_id": "aurora",
+  "gender": "female",
+  "f0_median": 186,
+  "f0_range": 91,
+  "duration_s": 9.34,
+  "energy": 0.067
+ },
+ {
+  "voice_id": "celeste",
+  "gender": "female",
+  "f0_median": 211,
+  "f0_range": 132,
+  "duration_s": 9,
+  "energy": 0.067
+ },
+ {
+  "voice_id": "ursa",
+  "gender": "female",
+  "f0_median": 211,
+  "f0_range": 151,
+  "duration_s": 9.96,
+  "energy": 0.085
+ },
+ {
+  "voice_id": "ara",
+  "gender": "female",
+  "f0_median": 216,
+  "f0_range": 88,
+  "duration_s": 9.65,
+  "energy": 0.076
+ },
+ {
+  "voice_id": "iris",
+  "gender": "female",
+  "f0_median": 222,
+  "f0_range": 100,
+  "duration_s": 9,
+  "energy": 0.068
+ },
+ {
+  "voice_id": "carina",
+  "gender": "female",
+  "f0_median": 225,
+  "f0_range": 171,
+  "duration_s": 9,
+  "energy": 0.065
+ },
+ {
+  "voice_id": "helios",
+  "gender": "male",
+  "f0_median": 94,
+  "f0_range": 44,
+  "duration_s": 9,
+  "energy": 0.068
+ },
+ {
+  "voice_id": "orion",
+  "gender": "male",
+  "f0_median": 102,
+  "f0_range": 88,
+  "duration_s": 9.96,
+  "energy": 0.061
+ },
+ {
+  "voice_id": "zenith",
+  "gender": "male",
+  "f0_median": 105,
+  "f0_range": 51,
+  "duration_s": 8.69,
+  "energy": 0.056
+ },
+ {
+  "voice_id": "rex",
+  "gender": "male",
+  "f0_median": 109,
+  "f0_range": 66,
+  "duration_s": 9.34,
+  "energy": 0.08
+ },
+ {
+  "voice_id": "perseus",
+  "gender": "male",
+  "f0_median": 110,
+  "f0_range": 65,
+  "duration_s": 9,
+  "energy": 0.075
+ },
+ {
+  "voice_id": "altair",
+  "gender": "male",
+  "f0_median": 112,
+  "f0_range": 43,
+  "duration_s": 9.65,
+  "energy": 0.076
+ },
+ {
+  "voice_id": "lux",
+  "gender": "male",
+  "f0_median": 117,
+  "f0_range": 43,
+  "duration_s": 9.34,
+  "energy": 0.072
+ },
+ {
+  "voice_id": "castor",
+  "gender": "male",
+  "f0_median": 119,
+  "f0_range": 61,
+  "duration_s": 8.69,
+  "energy": 0.066
+ },
+ {
+  "voice_id": "kepler",
+  "gender": "male",
+  "f0_median": 119,
+  "f0_range": 85,
+  "duration_s": 9,
+  "energy": 0.068
+ },
+ {
+  "voice_id": "zagan",
+  "gender": "male",
+  "f0_median": 119,
+  "f0_range": 64,
+  "duration_s": 10.92,
+  "energy": 0.077
+ },
+ {
+  "voice_id": "cosmo",
+  "gender": "male",
+  "f0_median": 120,
+  "f0_range": 64,
+  "duration_s": 9.34,
+  "energy": 0.066
+ },
+ {
+  "voice_id": "rigel",
+  "gender": "male",
+  "f0_median": 121,
+  "f0_range": 68,
+  "duration_s": 9.65,
+  "energy": 0.067
+ },
+ {
+  "voice_id": "naksh",
+  "gender": "male",
+  "f0_median": 128,
+  "f0_range": 88,
+  "duration_s": 9.34,
+  "energy": 0.081
+ },
+ {
+  "voice_id": "leo",
+  "gender": "male",
+  "f0_median": 130,
+  "f0_range": 56,
+  "duration_s": 9.96,
+  "energy": 0.073
+ },
+ {
+  "voice_id": "sirius",
+  "gender": "male",
+  "f0_median": 134,
+  "f0_range": 73,
+  "duration_s": 8.69,
+  "energy": 0.068
+ },
+ {
+  "voice_id": "sal",
+  "gender": "male",
+  "f0_median": 136,
+  "f0_range": 87,
+  "duration_s": 9.34,
+  "energy": 0.074
+ },
+ {
+  "voice_id": "lumen",
+  "gender": "male",
+  "f0_median": 138,
+  "f0_range": 66,
+  "duration_s": 8.69,
+  "energy": 0.064
+ },
+ {
+  "voice_id": "atlas",
+  "gender": "male",
+  "f0_median": 152,
+  "f0_range": 74,
+  "duration_s": 9.65,
+  "energy": 0.076
+ },
+ {
+  "voice_id": "helix",
+  "gender": "male",
+  "f0_median": 157,
+  "f0_range": 82,
+  "duration_s": 9,
+  "energy": 0.074
+ }
+]

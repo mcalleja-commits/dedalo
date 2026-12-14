@@ -26,11 +26,11 @@ import type { Series } from "@/lib/types";
 import type { SkillUi } from "@/lib/skills/loader";
 
 const TABS: { id: StudioView; label: string; icon: React.ReactNode }[] = [
-  { id: "graph", label: "Grafo", icon: <Network className="size-4" /> },
   { id: "script", label: "Guion", icon: <FileText className="size-4" /> },
   { id: "characters", label: "Personajes", icon: <Users className="size-4" /> },
   { id: "locations", label: "Localizaciones", icon: <MapPin className="size-4" /> },
   { id: "props", label: "Objetos", icon: <Package className="size-4" /> },
+  { id: "graph", label: "Grafo", icon: <Network className="size-4" /> },
   { id: "player", label: "Reproducir", icon: <Play className="size-4" /> },
 ];
 

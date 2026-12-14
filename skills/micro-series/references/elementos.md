@@ -4,6 +4,9 @@ Vale para **personajes, localizaciones y objetos clave**. Léelo antes de crear 
 Las particularidades de cada tipo (qué preguntar, qué prompt de hoja usar) están en
 `03-personajes.md`, `04-localizaciones.md` y `05-objetos.md`.
 
+> La **voz** de un personaje (incluido el narrador) NO sigue este método: no tiene maestra ni hoja.
+> Se genera aparte con `generate_character_voice` (ElevenLabs `eleven_v3`), ver `03-personajes.md`.
+
 > El usuario también puede crear, editar y generar estos elementos a mano desde las pestañas
 > "Personajes", "Localizaciones" y "Objetos" del estudio (incluido "Completar con IA" para que tú
 > mismo propongas una ficha a partir de una descripción libre). Usan las MISMAS tools que tú: si el

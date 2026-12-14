@@ -3,15 +3,21 @@
  * entidad correspondiente (personaje/localización/objeto/plano/portada). Soporta el contrato nuevo
  * (`Job.target`) y, por compatibilidad, los payloads antiguos (`character_id`/`location_id`/
  * `cover_series_id`) que todavía usa `src/app/api/assets/maintenance/route.ts`.
+ *
+ * NO encola portada en automático al llegar la imagen base de un personaje (sí lo hacía antes, vía
+ * `enqueueCover`): la portada es ahora un paso explícito del Director (`generate_cover`, dirección
+ * creativa + coste que el usuario aprueba), no un efecto colateral silencioso. `enqueueCover` sigue
+ * existiendo en `@/lib/cover` para el rescate admin explícito (`POST /api/assets/maintenance`).
  */
 import type { Repo } from "@/lib/repo";
 import type { Job, Character, SeriesLocation, Prop } from "@/lib/types";
 import type { AssetFolder } from "@/lib/storage";
-import { enqueueCover } from "@/lib/cover";
+import { mergeVoiceSample } from "@/lib/voice-sample";
 
 /** Carpeta S3 del asset que produce este job, a partir de `target` (o del kind/shot como fallback). */
 export function folderForJob(job: Job): AssetFolder {
   const entity = job.target?.entity;
+  if (entity === "character" && job.target?.field === "voice_sample_url") return "voices";
   if (entity === "character") return "character";
   if (entity === "location") return "localizations";
   if (entity === "prop") return "props";
@@ -43,7 +49,6 @@ export async function applyJobResult(repo: Repo, job: Job, url: string): Promise
     await applyTarget(repo, job, target, url);
   } else if (legacy.character_id) {
     await repo.updateCharacter(String(legacy.character_id), { base_image_url: url });
-    await enqueueCover(repo, job.series_id);
   } else if (legacy.location_id) {
     await repo.updateLocation(String(legacy.location_id), { image_url: url });
   } else if (legacy.cover_series_id) {
@@ -62,6 +67,16 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
   switch (entity) {
     case "character": {
       if (!id) return;
+      if (field === "voice_sample_url") {
+        const c = (await repo.listCharacters(job.series_id)).find((x) => x.id === id);
+        const payload = (job.payload ?? {}) as Record<string, unknown>;
+        const voiceId = typeof payload.voiceId === "string" ? payload.voiceId : undefined;
+        const sampleText = typeof payload.prompt === "string" ? payload.prompt : undefined;
+        const engine = typeof payload.engine === "string" ? payload.engine : undefined;
+        const voice = mergeVoiceSample(c?.voice, url, { voiceId, sampleText, engine, generatedAt: new Date().toISOString() });
+        await repo.updateCharacter(id, { voice } satisfies Partial<Character>);
+        return;
+      }
       const variantName = target.wardrobe_variant ?? null;
       if (field === "sheet_url" && variantName) {
         const c = (await repo.listCharacters(job.series_id)).find((x) => x.id === id);
@@ -77,7 +92,6 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
       }
       if (field === "sheet_url") {
         await repo.updateCharacter(id, { sheet_url: url, base_image_url: url } satisfies Partial<Character>);
-        await enqueueCover(repo, job.series_id);
       } else if (field === "portrait_url") {
         await repo.updateCharacter(id, { portrait_url: url } satisfies Partial<Character>);
       } else {

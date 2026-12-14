@@ -23,6 +23,7 @@ Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie 
 | `create_series` | Crea la serie (título provisional) |
 | `import_script` | Extrae el texto de un guion adjunto: admite una URL pública de un `.txt`/`.md`, o texto ya pegado por el usuario. Para PDF o DOCX no hay extractor: pide al usuario que pegue el texto directamente en el chat |
 | `save_series_script` | Guarda el guion base completo: título, logline, sinopsis, protagonista y deseo, secreto, pistas, verdad, género, tono, época |
+| `set_series_format_and_language` | Registra la respuesta EXPLÍCITA del usuario a las dos preguntas obligatorias del paso 1 (formato interactiva/lineal, idioma de la serie). `set_wizard_step` no deja cerrar "idea" sin esto |
 | `update_series_script` | Modifica campos sueltos del guion base |
 | `update_series` | Modifica campos generales de la serie |
 | `set_age_rating` | Fija la clasificación por edad |
@@ -49,6 +50,9 @@ hecho desde ahí.
 | `delete_character` | Elimina un personaje |
 | `generate_character_portrait` 💰 | Retrato con el prompt bloqueado. Nano Banana, 2K, TextToImage. No se usa con personajes `kind: "narrator"` (sin retrato) |
 | `generate_character_sheet` 💰 | Hoja de referencia con el retrato como imagen de entrada. Nano Banana, 2K, ImageToImage. Sin `wardrobe_variant_name`, la del vestuario por defecto; con él, la de ese vestuario alternativo, que se guarda aparte. Una llamada por vestuario. No se usa con el narrador (sin hoja) |
+| `generate_character_voice` 💰 | Muestra de voz del personaje (o del narrador) con ElevenLabs `eleven_v3` vía Vulcano: `voice_id` OPCIONAL (se elige solo respetando siempre el `gender` del personaje; si lo das tú de otro sexo, se rechaza salvo `force_voice:true`) + `sample_text` (150-300 caracteres, en personaje, con etiquetas v3 de acento/tono al principio). Coste por caracteres (0,08 $/1000). Guarda el resultado en `voice.sample_url` (y `voice_ids.elevenlabs`): referencia real de voz para R2V (ver `14-dialogo-y-voz.md`) |
+| `list_provider_voices` | Candidatas del catálogo de voces de un proveedor R2V (hoy solo `xai`/Grok, que SOLO acepta voces de su propio catálogo, nunca audio propio). Con `character_id`, las ordena por cercanía a `voice.description` del personaje (sexo inferido o dado en `gender`) con sus descriptores (tono/ritmo/expresividad/energía) y la URL de su preview. Gratis |
+| `set_character_provider_voice` | Fija la voz de catálogo de un proveedor (hoy `xai`) para un personaje: valida contra el catálogo y la guarda en `voice.voice_ids.xai`, sin tocar el resto de `voice`. Gratis, sin confirmación |
 | `create_location` · `update_location` | Ficha de la localización: `alias` (slug único, ver `elementos.md`), tipo, descripción, época y estado, luz, atmósfera, elementos fijos, prompt bloqueado |
 | `delete_location` | Elimina una localización |
 | `generate_location_image` 💰 | Imagen maestra del lugar. Nano Banana, 2K |
@@ -65,7 +69,7 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `set_episode_plan` | Nº de episodios, duración aproximada por episodio, idioma y formato (interactivo o lineal) |
+| `set_episode_plan` | Nº de episodios y duración aproximada por episodio. También admite `language`/`format` para corregirlos, pero la confirmación del usuario (idioma y formato) ya se hizo en el paso 1 con `set_series_format_and_language`: no se vuelve a pedir aquí |
 | `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, continuidad, inicio o final. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
 | `delete_episode` | Elimina un episodio y sus conexiones |
 | `add_choice` · `update_choice` · `delete_choice` | Decisiones entre episodios, con su texto y su efecto sobre variables |
@@ -87,7 +91,7 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `generate_cover` 💰 | Genera la portada 9:16 desde un concepto, con las hojas de referencia de los personajes que aparecen |
+| `generate_cover` 💰 | Genera la portada (key art vertical 9:16, 4K, con el título integrado como tipografía diseñada): título exacto, concepto, PROMPT FINAL y NEGATIVE PROMPT (ver `08-portada-prompt-maestro.md`), más los personajes/localizaciones/objetos cuyas hojas sirven de referencia. Bloquea si el último mensaje del usuario no confirma el coste |
 | `set_cover` | Guarda como portada la variante aprobada por el usuario |
 
 ## Fase B · Storyboard, validación y producción

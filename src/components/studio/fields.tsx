@@ -86,6 +86,7 @@ export function Section({
   title,
   count,
   action,
+  summary,
   accent = "border-l-primary",
   iconClass = "text-primary",
   bodyClassName = "p-3",
@@ -97,6 +98,9 @@ export function Section({
   title: string;
   count?: number | string;
   action?: React.ReactNode;
+  /** Resumen siempre visible a la derecha de la cabecera (p. ej. un total). Si la sección es
+   * plegable, al hacer clic abre/cierra el cuerpo. */
+  summary?: React.ReactNode;
   accent?: string;
   iconClass?: string;
   bodyClassName?: string;
@@ -119,9 +123,23 @@ export function Section({
           </button>
         )}
         <Icon className={`size-4 shrink-0 ${iconClass}`} />
-        <span className="text-xs font-semibold uppercase tracking-wider text-foreground/90">{title}</span>
+        <span
+          onClick={collapsible ? () => setOpen((o) => !o) : undefined}
+          className={`text-xs font-semibold uppercase tracking-wider text-foreground/90 ${collapsible ? "cursor-pointer select-none" : ""}`}
+        >
+          {title}
+        </span>
         {count != null && <span className="text-[10px] text-muted-foreground">({count})</span>}
-        {action && <div className="ml-auto flex items-center gap-2">{action}</div>}
+        {summary != null && (
+          <button
+            onClick={collapsible ? () => setOpen((o) => !o) : undefined}
+            title={collapsible ? (open ? "Ocultar desglose" : "Ver desglose") : undefined}
+            className={`ml-auto shrink-0 ${collapsible ? "cursor-pointer" : "cursor-default"}`}
+          >
+            {summary}
+          </button>
+        )}
+        {action && <div className={`${summary != null ? "" : "ml-auto "}flex items-center gap-2`}>{action}</div>}
       </header>
       {showBody && <div className={bodyClassName}>{children}</div>}
     </section>

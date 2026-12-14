@@ -12,6 +12,13 @@ function hasClass(className: unknown, name: string): boolean {
   return false;
 }
 
+/** ¿`href` es una URL http(s) a un archivo de audio (por extensión, ignorando la query)? Lo usa el
+ * Director para enseñar una muestra de voz como `[Voz de Lucía](url)` (ver `generate_character_voice`). */
+function isAudioUrl(href: unknown): href is string {
+  if (typeof href !== "string" || !/^https?:\/\//i.test(href)) return false;
+  return /\.(mp3|wav|m4a|ogg)$/i.test(href.split("?")[0]);
+}
+
 /**
  * Busca el `<input type="checkbox">` que remark-gfm mete al principio de un `<li>` de tarea: directo
  * (lista "tight", lo habitual en un checklist de una línea por tarea) o dentro de un `<p>` (lista
@@ -40,11 +47,25 @@ function findTaskCheckbox(children: Element["children"]): Element | null {
  */
 const components: Components = {
   p: ({ children }) => <p className="mb-3 leading-relaxed last:mb-0">{children}</p>,
-  a: ({ children, ...props }) => (
-    <a {...props} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 hover:opacity-80">
-      {children}
-    </a>
-  ),
+  // Enlaces normales se quedan igual; un enlace a un archivo de audio (muestra de voz, `[Voz de
+  // Lucía](url)`) se pinta como un reproductor inline, con una etiqueta pequeña para abrirlo aparte.
+  a: ({ children, href, ...props }) => {
+    if (isAudioUrl(href)) {
+      return (
+        <span className="my-2 block max-w-full">
+          <audio controls preload="none" src={href} className="h-9 max-w-full align-middle" />
+          <a href={href} target="_blank" rel="noreferrer" className="ml-2 text-[11px] text-primary underline underline-offset-2 hover:opacity-80">
+            {children} · abrir
+          </a>
+        </span>
+      );
+    }
+    return (
+      <a {...props} href={href} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 hover:opacity-80">
+        {children}
+      </a>
+    );
+  },
   ul: ({ children, className }) => (
     <ul className={cn("mb-3 space-y-1 last:mb-0", hasClass(className, "contains-task-list") ? "list-none pl-0" : "ml-5 list-disc")}>
       {children}

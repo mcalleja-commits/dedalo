@@ -119,14 +119,24 @@ const CHARACTER_FIELDS = z.object({
     .enum(["character", "narrator"])
     .optional()
     .describe('"narrator" = voz en off de la serie, SIN retrato ni hoja; úsalo para crear el narrador si la serie lo necesita'),
+  gender: z
+    .enum(["male", "female"])
+    .optional()
+    .describe(
+      "Sexo del personaje (también del narrador): fíjalo SIEMPRE al crearlo, es la autoridad para elegir su voz de " +
+        "catálogo (p. ej. Grok/xai, ver list_provider_voices). Sin esto, se infiere de la ficha y puede fallar o quedar ambiguo.",
+    ),
   voice: z
     .object({
-      description: z.string().optional(),
-      sample_url: z.string().optional(),
+      description: z.string().optional().describe("checklist completa en references/03-personajes.md: sexo, edad, tono, timbre, ritmo, energía, idioma+acento regional (siempre), muletillas, emoción base y bajo presión"),
+      sample_url: z.string().optional().describe("la fija generate_character_voice; no la escribas a mano salvo corrección puntual"),
       voice_ids: z.record(z.string(), z.string()).optional(),
+      sample_text: z.string().optional().describe("texto exacto usado para generar sample_url; lo fija generate_character_voice"),
+      engine: z.string().optional().describe('motor TTS usado (hoy siempre "eleven_v3"); lo fija generate_character_voice'),
+      generated_at: z.string().optional().describe("fecha ISO de generación de sample_url; lo fija generate_character_voice"),
     })
     .optional()
-    .describe("voz del personaje: descripción libre + opcional muestra de audio o IDs de voz por proveedor"),
+    .describe("voz del personaje: descripción libre (canónica) + muestra/IDs reales, que normalmente fija generate_character_voice"),
   age: z.number().optional(),
   role: z.string().optional().describe("protagonista, antagonista, secundario… y su función en la trama"),
   personality: z.string().optional().describe("personalidad y deseo, en una frase"),

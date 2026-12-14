@@ -35,7 +35,10 @@ export const CORE_TOOLS: ToolDef[] = [
     name: "create_series",
     description:
       "Crea una microserie nueva y la deja como serie activa. Llámala al empezar una obra nueva, " +
-      "cuando el usuario describe la idea. Pon un título provisional si no lo ha dado.",
+      "cuando el usuario describe la idea. Pon un título provisional si no lo ha dado. `format` y " +
+      "`language` quedan con un valor por defecto solo para poder guardar algo: NO los des por " +
+      "decididos. Confírmalos con el usuario en el paso 1 (dos preguntas, una por turno, con " +
+      "present_options) y regístralos con set_series_format_and_language antes de cerrar ese paso.",
     schema: z.object({
       title: z.string().describe("Título de la serie"),
       logline: z.string().optional().describe("Una frase gancho"),
@@ -58,7 +61,12 @@ export const CORE_TOOLS: ToolDef[] = [
       });
       ctx.state.seriesId = s.id;
       ctx.emit({ type: "patch", seriesId: s.id });
-      return `Serie creada: "${s.title}" (id ${s.id}, formato ${s.format}). Es ahora la serie activa.`;
+      return (
+        `Serie creada: "${s.title}" (id ${s.id}). Es ahora la serie activa. Formato (${s.format}) e ` +
+        `idioma (${s.language}) son valores por defecto, PENDIENTES de confirmar con el usuario: ` +
+        "pregúntaselos en el paso 1, uno por turno con present_options, y guarda su respuesta con " +
+        "set_series_format_and_language antes de marcar el paso \"idea\" como completed."
+      );
     },
   }),
 
@@ -127,6 +135,42 @@ export const CORE_TOOLS: ToolDef[] = [
       });
       ctx.emit({ type: "patch", seriesId: sid });
       return `Guion base guardado: "${s.title}". Protagonista: ${s.protagonist ?? "(sin fijar)"}. Secreto: ${s.secret ? "fijado" : "(sin fijar)"}.`;
+    },
+  }),
+
+  def({
+    name: "set_series_format_and_language",
+    description:
+      "Registra la respuesta EXPLÍCITA del usuario a las dos preguntas obligatorias del paso 1: si la " +
+      "serie es interactiva o lineal, y en qué idioma está (diálogo, narración, títulos y texto en " +
+      "pantalla). Llama a esta tool ÚNICAMENTE después de que el usuario haya respondido de verdad " +
+      "(tras un present_options, o porque lo dijo con sus palabras) — nunca con un valor supuesto, " +
+      "inferido del idioma en que te escribe, o el por defecto de create_series. Fija series.format " +
+      "y/o series.language y marca cada uno como confirmado: set_wizard_step no deja cerrar el paso " +
+      "\"idea\" mientras falte alguno.",
+    schema: z.object({
+      format: z.enum(["interactive", "linear"]).optional().describe("Respuesta explícita del usuario"),
+      language: z.string().optional().describe("código, p.ej. es-ES, es-419, en-US — el que el usuario haya elegido"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      if (i.format === undefined && i.language === undefined) {
+        return "⚠️ Pasa `format` y/o `language` con la respuesta real del usuario: esta tool no tiene valores por defecto.";
+      }
+      const series = await ctx.repo.getSeries(sid);
+      const confirmed = { ...(series?.wizard?.confirmed ?? {}) };
+      if (i.format !== undefined) confirmed.format = true;
+      if (i.language !== undefined) confirmed.language = true;
+      const s = await ctx.repo.updateSeries(sid, {
+        ...(i.format !== undefined ? { format: i.format } : {}),
+        ...(i.language !== undefined ? { language: i.language } : {}),
+        wizard: { steps: series?.wizard?.steps ?? {}, confirmed },
+      });
+      ctx.emit({ type: "patch", seriesId: sid });
+      const parts: string[] = [];
+      if (i.format !== undefined) parts.push(`formato ${s.format}`);
+      if (i.language !== undefined) parts.push(`idioma ${s.language}`);
+      return `Confirmado por el usuario: ${parts.join(" y ")}.`;
     },
   }),
 
@@ -202,7 +246,8 @@ export const CORE_TOOLS: ToolDef[] = [
     description:
       "Marca un paso del asistente (idea, visual_style, characters, locations, props, episodes, " +
       "production, cover) como in_progress, completed o skipped. Marca completed solo cuando el usuario " +
-      "lo confirme (o te lo haya delegado explícitamente).",
+      "lo confirme (o te lo haya delegado explícitamente). El paso \"idea\" no se puede cerrar como " +
+      "completed hasta que el usuario haya confirmado formato e idioma con set_series_format_and_language.",
     schema: z.object({
       step: z.enum(WIZARD_STEPS),
       status: z.enum(WIZARD_STATUSES),
@@ -210,8 +255,25 @@ export const CORE_TOOLS: ToolDef[] = [
     async run(i, ctx) {
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
+      // Guarda de las preguntas obligatorias del paso 1 (formato e idioma, ver SKILL.md regla
+      // nueva): solo se comprueba al TRANSICIONAR a completed, no si ya estaba completed (series
+      // legacy, creadas antes de este campo, no se bloquean retroactivamente).
+      const wasAlreadyCompleted = series?.wizard?.steps?.idea === "completed";
+      if (i.step === "idea" && i.status === "completed" && !wasAlreadyCompleted) {
+        const confirmed = series?.wizard?.confirmed ?? {};
+        const missing: string[] = [];
+        if (!confirmed.format) missing.push("el formato (interactiva o lineal)");
+        if (!confirmed.language) missing.push("el idioma de la serie");
+        if (missing.length) {
+          return (
+            `⚠️ Todavía no se puede cerrar el paso "idea": falta confirmar con el usuario ${missing.join(" y ")}. ` +
+            "Pregúntaselo con present_options (una pregunta por turno) y guarda su respuesta con " +
+            "set_series_format_and_language antes de volver a marcar este paso como completed."
+          );
+        }
+      }
       const steps = { ...(series?.wizard?.steps ?? {}), [i.step]: i.status };
-      await ctx.repo.updateSeries(sid, { wizard: { steps } });
+      await ctx.repo.updateSeries(sid, { wizard: { steps, confirmed: series?.wizard?.confirmed } });
       ctx.emit({ type: "patch", seriesId: sid });
       return `Paso "${i.step}" → ${i.status}.`;
     },
@@ -297,6 +359,14 @@ export const CORE_TOOLS: ToolDef[] = [
 
       const report = {
         asistente: g.series.wizard?.steps ?? {},
+        // Solo mientras el paso 1 siga abierto: las series antiguas (paso ya cerrado) no lo arrastran.
+        paso1_pendiente_confirmar:
+          g.series.wizard?.steps?.idea === "completed"
+            ? []
+            : [
+                ...(!g.series.wizard?.confirmed?.format ? ["formato (interactiva o lineal)"] : []),
+                ...(!g.series.wizard?.confirmed?.language ? ["idioma de la serie"] : []),
+              ],
         guion_base: {
           protagonista: g.series.protagonist ?? null,
           secreto: g.series.secret ?? null,

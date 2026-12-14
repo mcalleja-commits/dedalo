@@ -22,6 +22,26 @@ export const BASE_VIDEO_COST_PER_SECOND: Record<string, number> = {
 export const FRAME_IMAGE_COST_USD = 0.0336;
 
 /**
+ * Precio de catálogo de Nano Banana 3 (Wiro, `google/nano-banana-3`) por resolución. Verificado con
+ * `POST /Tool/Detail` real (solo lectura, gratis, sin generar nada) el 2026-12-14 → campo
+ * `dynamicprice`: 1K 0.0336, 2K 0.0504, 4K 0.1134, 8K 0.3402 USD/imagen (`priceMethod:"per-run"`).
+ * OJO: el coste REAL observado en 2K (ver un job real vía Vulcano) fue 0.0504 USD, 1.5× el precio de
+ * catálogo de 2K (0.0336, el mismo número que `FRAME_IMAGE_COST_USD` de arriba) — el catálogo
+ * infravalora el coste real de este modelo. No hay ninguna llamada de pago hecha en 4K todavía, así
+ * que `NANO_BANANA_3_4K_ESTIMATED_COST_USD` aplica ese mismo factor ~1.5× al catálogo de 4K como
+ * ESTIMACIÓN conservadora (no un coste observado): 0.1134 × 1.5 ≈ 0.17.
+ */
+export const NANO_BANANA_3_4K_CATALOG_COST_USD = 0.1134;
+/** ESTIMADO (no observado en una llamada real): ver nota de `NANO_BANANA_3_4K_CATALOG_COST_USD`. */
+export const NANO_BANANA_3_4K_ESTIMATED_COST_USD = 0.17;
+/**
+ * Máximo de imágenes de referencia de Nano Banana 3, verificado en el mismo `Tool/Detail`
+ * (`inputImage.maxinputlength`): 14 en total — hasta 10 de objetos + hasta 4 de personajes para
+ * mantener su identidad consistente (ver `readme` del modelo). No es una estimación.
+ */
+export const NANO_BANANA_3_MAX_REFERENCE_IMAGES = 14;
+
+/**
  * Precio por segundo (USD) de los modelos del registro R2V (`src/lib/r2v/registry.ts`), para que
  * `estimateShotCost` pueda sumarlo igual que hace hoy con `BASE_VIDEO_COST_PER_SECOND`. `null` =
  * precio no confirmado contra una fuente pública/fiable (ver `verified`/`notes` de cada entrada del
