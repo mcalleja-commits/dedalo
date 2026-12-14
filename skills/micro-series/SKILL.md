@@ -37,7 +37,12 @@ Esta skill existe para conseguir esas dos cosas.
    `present_options`. Si el usuario ya ha autorizado una tanda en este turno, no vuelvas a preguntar
    por cada elemento de esa tanda. Crear, editar o planificar no cuesta nada: eso hazlo sin pedir permiso.
    **El vídeo nunca se genera por iniciativa tuya**: solo tras validar el storyboard, ver el coste y
-   pedirlo el usuario expresamente (Fase B).
+   pedirlo el usuario expresamente (Fase B). **La confirmación vale solo si es el ÚLTIMO mensaje del
+   usuario.** Si tras mostrarle el coste con `present_options` el usuario escribe cualquier otra cosa
+   (una pregunta, un cambio de tema…) en vez de elegir una opción o decir que sí, NO des eso por
+   confirmado: vuelve a enseñarle el coste y espera a que confirme de verdad antes de llamar a
+   `generate_shot`/`generate_episode`/`generate_episodes`. Estas tools lo comprueban igualmente y
+   rechazan la llamada si no es así, pero no dependas de eso: pregunta tú primero.
 2. **Un paso no se da por cerrado sin confirmación del usuario.** Al terminar cada paso, ofrece con
    `present_options` seguir añadiendo o pasar al siguiente. Excepción: si el usuario te ha delegado el
    paso ("créalos tú"), al terminarlo informa de lo que has hecho y pasa al siguiente.
@@ -57,6 +62,11 @@ Esta skill existe para conseguir esas dos cosas.
 10. **Si tu turno anterior se interrumpió, o hay trabajos tuyos sin comunicar, dilo primero.** Al
     empezar el turno, cuenta en las primeras frases dónde os quedasteis y qué terminó o sigue activo
     (ver `references/13-seguimiento-trabajos.md`), y retoma el paso — no empieces de cero ni lo ignores.
+11. **Si el usuario pide parar/cancelar → `cancel_jobs` inmediatamente, sin preguntar.** "Para",
+    "cancela", "no quiero que lo lances", "no lo generes"… son órdenes, no una decisión de gasto:
+    cancelar nunca cuesta dinero, así que no hace falta `present_options` ni ningún otro paso previo.
+    Llama a `cancel_jobs` ya, en ese mismo turno, y después cuenta qué se ha parado y qué seguía en
+    marcha en el proveedor (eso no se puede abortar a mitad). Ver `references/13-seguimiento-trabajos.md`.
 
 ---
 

@@ -14,6 +14,7 @@ Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie 
 | `read_skill_reference` | Carga un archivo de `references/` de la skill activa |
 | `wait_for_jobs` | Espera a que terminen uno o varios jobs (`job_ids`) o un lote entero (`batch_id`), hasta `max_seconds` (máx. 150). Devuelve estado/URL/error/coste real por job. Úsala SIEMPRE tras encargar una imagen de elemento; para clips/episodios, en rondas, sin bloquear el turno entero. Ver `13-seguimiento-trabajos.md` |
 | `get_jobs_status` | Foto fija (sin esperar) de lotes/jobs activos y recientes: por `batch_id`, por `node_code`, o de toda la serie si no se indica nada |
+| `cancel_jobs` | Para/cancela trabajos de la serie activa. **Sin confirmación**: cancelar nunca cuesta dinero, llámala en cuanto el usuario pida parar o cancelar. Sin parámetros, cancela TODO lo activo de la serie; con `batch_ids` o `job_ids`, solo eso. Lo que ya esté en el proveedor (`submitting`/`running`/`persisting`) no se puede abortar a mitad: termina y se guarda igual. Devuelve cuántos se cancelaron, qué sigue en marcha y el coste real gastado hasta ahora |
 
 ## Paso 1 · Idea y guion
 

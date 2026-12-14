@@ -141,6 +141,7 @@ const LABELS: Record<string, StepLabelEntry> = {
   ),
   wait_for_jobs: entry("Esperando a que terminen unos trabajos…", () => null, () => "Espera de trabajos terminada"),
   get_jobs_status: entry("Consultando cómo van los trabajos…", () => null, () => "Estado de los trabajos consultado"),
+  cancel_jobs: entry("Cancelando trabajos…", () => null, () => "Trabajos cancelados"),
   export_share: entry("Preparando el enlace para compartir…", () => null, () => "Enlace para compartir listo"),
 
   // ──────────────────────────────── Tráiler ────────────────────────────────

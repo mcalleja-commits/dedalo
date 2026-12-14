@@ -274,6 +274,8 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
     emit,
     actor: "director",
     signal,
+    // Mensaje de usuario que ha disparado este turno: ver doc de `lastUserText` en `./tool-groups/shared.ts`.
+    lastUserText: userText,
   };
 
   let totalCost = 0;

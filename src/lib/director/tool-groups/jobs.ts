@@ -1,8 +1,9 @@
 /**
- * Seguimiento de trabajos (jobs/lotes) para el Director: `wait_for_jobs` (esperar activamente a que
- * terminen, con progreso) y `get_jobs_status` (foto fija para responder "¿cómo va?"). Ver
+ * Seguimiento y control de trabajos (jobs/lotes) para el Director: `wait_for_jobs` (esperar
+ * activamente a que terminen, con progreso), `get_jobs_status` (foto fija para responder "¿cómo
+ * va?") y `cancel_jobs` (pararlos: sin confirmación, nunca cuesta dinero). Ver
  * `skills/micro-series/references/13-seguimiento-trabajos.md` para el método completo (cuándo
- * esperar y cuándo solo informar del lote).
+ * esperar, cuándo solo informar, y cuándo cancelar).
  */
 import { z } from "zod";
 import type { Job, JobBatch } from "@/lib/types";
@@ -135,6 +136,60 @@ export const JOBS_TOOLS: ToolDef[] = [
         parts.push(`Acciones directas en marcha: ${directActive.map((j) => j.label ?? j.id).join(", ")}.`);
       }
       return parts.join("\n");
+    },
+  }),
+
+  def({
+    name: "cancel_jobs",
+    description:
+      "Para/cancela trabajos de la serie activa. SIN confirmación: cancelar nunca cuesta dinero, llámala " +
+      "de inmediato en cuanto el usuario pida parar, cancelar, o diga que no lance la producción (incluso a " +
+      "mitad de otra cosa). Sin parámetros, cancela TODO lo activo de la serie (lotes + acciones directas). " +
+      "Con `batch_ids`, solo esos lotes. Con `job_ids`, solo esos jobs sueltos (los que no estén `queued` " +
+      "se ignoran: ya están en el proveedor o terminados, y eso no se puede parar). Lo que ya esté " +
+      "`submitting`/`running`/`persisting` en el proveedor TERMINA igual (no se puede abortar a mitad): se " +
+      "guarda su resultado y su coste real cuando acabe.",
+    schema: z.object({
+      batch_ids: z.array(z.string()).optional().describe("ids de lote concretos a cancelar"),
+      job_ids: z.array(z.string()).optional().describe("ids de job concretos a cancelar (solo si siguen en cola)"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const { getEngine } = await import("@/lib/jobs/engine");
+      const engine = getEngine();
+
+      let batchIds = i.batch_ids ?? [];
+      let jobIds = i.job_ids ?? [];
+      const scopeAll = batchIds.length === 0 && jobIds.length === 0;
+      if (scopeAll) {
+        batchIds = (await ctx.repo.listJobBatches(sid)).filter((b) => b.status === "active").map((b) => b.id);
+        jobIds = (await ctx.repo.listJobs(sid)).filter((j) => !j.batch_id && isActiveJobStatus(j.status)).map((j) => j.id);
+      }
+      if (batchIds.length === 0 && jobIds.length === 0) return "No hay nada activo en esta serie que cancelar.";
+
+      for (const batchId of batchIds) await engine.cancelBatch(batchId);
+      if (jobIds.length) await engine.cancelJobs(jobIds);
+
+      // Estado final del alcance tocado, para el resumen: todos los jobs de los lotes cancelados + los
+      // jobs sueltos pedidos (cancelados o no, para poder avisar de los que siguen en marcha).
+      const batchJobs = (await Promise.all(batchIds.map((id) => ctx.repo.listJobsByBatch(id)))).flat();
+      const directJobs = (await Promise.all(jobIds.map((id) => ctx.repo.getJob(id)))).filter((j): j is Job => !!j);
+      const touched = [...batchJobs, ...directJobs.filter((j) => !batchJobs.some((b) => b.id === j.id))];
+
+      const canceledNow = touched.filter((j) => j.status === "canceled").length;
+      const stillAtProvider = touched.filter((j) => j.status === "submitting" || j.status === "running" || j.status === "persisting");
+      const costReal = touched.reduce((s, j) => s + (j.cost_real_usd ?? 0), 0);
+
+      const lines = [
+        `🛑 Cancelado(s) ${canceledNow} job(s)${batchIds.length ? ` de ${batchIds.length} lote(s)` : ""}.`,
+      ];
+      if (stillAtProvider.length) {
+        lines.push(
+          `Ya estaban en el proveedor y no se pueden parar: ${stillAtProvider.map((j) => j.label ?? j.id).join(", ")} (terminarán y se guardarán igual).`,
+        );
+      }
+      lines.push(`Coste real gastado hasta ahora en lo tocado: $${costReal.toFixed(3)}.`);
+      return lines.join(" ");
     },
   }),
 ];

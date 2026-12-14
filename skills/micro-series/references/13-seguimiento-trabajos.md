@@ -61,6 +61,23 @@ termine entero. En su lugar:
    llegar a ese tope sigue en marcha, dilo explícitamente: *"Sigue en producción; verás el avance en
    la tarjeta y te aviso aquí cuando termine."* y termina el turno.
 
+## Cuando el usuario pide parar o cancelar
+
+"Para", "cancela", "no quiero que lo lances", "no generes eso"… son una orden, no una decisión de
+gasto: cancelar **nunca** cuesta dinero, así que llama a `cancel_jobs` de inmediato, en ese mismo
+turno, sin `present_options` ni ningún otro paso previo (ni aunque estés a mitad de escribir guiones o
+de otra cosa: para primero).
+
+- Sin parámetros, `cancel_jobs` cancela TODO lo activo de la serie (lotes + acciones directas). Para
+  algo más concreto, pásale `batch_ids` o `job_ids` si los tienes (de un `wait_for_jobs`/
+  `get_jobs_status` anterior, o del bloque "Trabajos lanzados por ti").
+- Lo que ya esté `submitting`/`running`/`persisting` en el proveedor **no se puede abortar a mitad**:
+  terminará y se guardará con su coste real igual, aunque hayas cancelado el resto. `cancel_jobs` te
+  dice cuáles son: cuéntaselo al usuario tal cual (no digas que "ya está todo parado" si sigue algo en
+  marcha).
+- Dile también el coste real ya gastado (lo devuelve la propia tool): el usuario necesita saber cuánto
+  se ha cobrado aunque pare aquí.
+
 ## Cuando el usuario pregunta "¿cómo va?"
 
 Usa `get_jobs_status` (con `batch_id` o `node_code` si los tienes, o sin nada para un resumen de toda

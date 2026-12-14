@@ -23,6 +23,13 @@ export interface ToolContext {
   /** Señal de cancelación del turno (solo Director): `wait_for_jobs` la respeta para no quedarse
    * esperando si el usuario pulsa "detener". Ausente en las llamadas desde la UI (actor "user"). */
   signal?: AbortSignal;
+  /**
+   * Texto literal del ÚLTIMO mensaje del usuario de este turno (solo Director; ausente en las
+   * llamadas desde la UI, actor "user"). Lo usan las tools de generación con coste para comprobar que
+   * `user_confirmed_cost:true` corresponde a una confirmación de verdad y no a una aprobación de hace
+   * varios turnos que el modelo sigue arrastrando (ver `isConfirmationMessage` en `shots.ts`).
+   */
+  lastUserText?: string | null;
 }
 
 /**
@@ -198,3 +205,47 @@ export async function createElementImageJob(
 
 /** Coste estimado (USD) de una imagen de elemento (maestra u hoja) con Nano Banana 2K. */
 export const ELEMENT_IMAGE_COST = ELEMENT_IMAGE_MODEL.catalog_cost;
+
+/**
+ * Palabras afirmativas que, al principio del último mensaje del usuario, cuentan como confirmación
+ * explícita de un gasto ya enseñado (ver `isConfirmationMessage`).
+ */
+const AFFIRMATIVE_WORDS = [
+  "si", "sí", "vale", "ok", "okay", "dale", "adelante", "confirmo", "confirmado", "procede",
+  "hazlo", "genera", "lanza", "lánzalo", "lanzalo", "venga", "perfecto", "correcto", "de acuerdo",
+  "claro", "afirmativo", "produce", "sigue",
+];
+
+function normalizeForConfirm(s: string): string {
+  // Quita diacríticos (forma NFD + rango Unicode de marcas combinantes) para que "Sí," case con "si":
+  // sin esto, "Sí, adelante" no se reconocería como afirmación.
+  return s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * ¿El ÚLTIMO mensaje del usuario es de verdad una confirmación de ESTE coste, y no otra cosa (una
+ * pregunta, un cambio de tema…) que el modelo arrastra como si lo fuera? Incidente real: el Director
+ * llamó a `generate_episodes` con `user_confirmed_cost:true` heredado de varios turnos atrás, mientras
+ * el mensaje más reciente del usuario era solo una pregunta ("¿qué duración tiene la serie?"). Pasa si
+ * el mensaje empieza por una palabra afirmativa, o si contiene el importe que se le mostró (como al
+ * elegir una opción de `present_options`, p. ej. "Toda la serie (~$107.79)"). Lo usan `generate_shot`/
+ * `generate_episode`/`generate_episodes` (`shots.ts`) solo para el Director (`ctx.actor ===
+ * "director"`): la UI (botones) no arrastra historial, cada clic es una llamada fresca.
+ */
+export function isConfirmationMessage(lastUserText: string | null | undefined, estimatedCostUsd: number | undefined): boolean {
+  const text = normalizeForConfirm(lastUserText ?? "");
+  if (!text) return false;
+  const startsAffirmative = AFFIRMATIVE_WORDS.some(
+    (w) => text === w || text.startsWith(`${w} `) || text.startsWith(`${w},`) || text.startsWith(`${w}.`) || text.startsWith(`${w}!`),
+  );
+  if (startsAffirmative) return true;
+  if (typeof estimatedCostUsd === "number") {
+    const amounts = [estimatedCostUsd.toFixed(2), estimatedCostUsd.toFixed(3), String(Math.round(estimatedCostUsd))];
+    if (amounts.some((a) => text.includes(a))) return true;
+  }
+  return false;
+}

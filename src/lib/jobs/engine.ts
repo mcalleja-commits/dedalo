@@ -203,6 +203,35 @@ export class JobsEngine {
     this.kick();
     return repo.getJobBatch(batchId);
   }
+
+  /**
+   * Cancela jobs sueltos por id (acciones directas, o planos concretos dentro de un lote): solo los
+   * que siguen `queued` cambian de estado (mismo patrón que `cancelBatch`); el resto (ya en el
+   * proveedor, o ya terminales) se ignora tal cual. Si alguno pertenecía a un lote, refresca sus
+   * estadísticas. Devuelve los jobs que SÍ se cancelaron.
+   */
+  async cancelJobs(jobIds: string[]): Promise<Job[]> {
+    const repo = this.deps.repo;
+    const canceled: Job[] = [];
+    const batchIdsTouched = new Set<string>();
+    for (const id of jobIds) {
+      const job = await repo.getJob(id);
+      if (!job || job.status !== "queued") continue;
+      const updated = await repo.updateJob(id, {
+        status: "canceled",
+        error: "Cancelado por el usuario.",
+        error_code: "canceled_by_user",
+        finished_at: nowIso(),
+      });
+      canceled.push(updated);
+      if (job.batch_id) batchIdsTouched.add(job.batch_id);
+    }
+    for (const batchId of batchIdsTouched) {
+      await refreshBatchStats(repo, batchId, this.deps.onBatchCompleted);
+    }
+    this.kick();
+    return canceled;
+  }
 }
 
 declare global {

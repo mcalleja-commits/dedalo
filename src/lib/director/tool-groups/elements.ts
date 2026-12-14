@@ -53,10 +53,12 @@ const ELEMENT_IMAGE_CONFIRM_SCHEMA = {
 /**
  * Comprueba el coste/bloqueos de una generación de imagen de elemento (coste fijo
  * `ELEMENT_IMAGE_COST`) y devuelve el `ToolOutcome` a devolver si hay que parar (confirmación o
- * bloqueo por cap de presupuesto); `null` si toca generar ya. El Director (actor "director") ya pide
- * aprobación por chat antes de llamar a la tool: genera directo, salvo que el cap lo impida. La UI
- * (actor "user") pasa siempre por `dry_run` (ver `ToolConfirmDialog`): sin coste confirmado, o con
- * `dry_run:true`, se devuelve `needs_confirmation` con la opción de generar.
+ * bloqueo por cap de presupuesto); `null` si toca generar ya. `dry_run:true` SIEMPRE para la
+ * generación, lo pida quien lo pida (antes solo se respetaba para la UI; el Director podía pasarlo y
+ * el job se encolaba y cobraba igual). Sin `dry_run`: el Director (actor "director") ya pide
+ * aprobación por chat antes de llamar a la tool, así que genera directo salvo que el cap lo impida; la
+ * UI (actor "user") pasa siempre por `dry_run` primero (ver `ToolConfirmDialog`) y, si no, exige
+ * `user_confirmed_cost:true`.
  */
 function elementImageGate(
   ctx: ToolContext,
@@ -67,7 +69,7 @@ function elementImageGate(
   if (ELEMENT_IMAGE_COST > budgetCap()) {
     return { status: "blocked", code: "budget_cap", message: `Coste ($${ELEMENT_IMAGE_COST.toFixed(3)}) supera el cap de presupuesto ($${budgetCap()}).` };
   }
-  if (ctx.actor === "user" && (input.dry_run || input.user_confirmed_cost !== true)) {
+  if (input.dry_run || (ctx.actor === "user" && input.user_confirmed_cost !== true)) {
     return {
       status: "needs_confirmation",
       code: "ready",

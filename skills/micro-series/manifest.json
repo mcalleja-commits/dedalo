@@ -173,6 +173,7 @@
     "generate_episodes",
     "wait_for_jobs",
     "get_jobs_status",
+    "cancel_jobs",
     "export_share"
   ]
 }

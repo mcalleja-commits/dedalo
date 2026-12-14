@@ -9,7 +9,10 @@ import {
 } from "@/lib/production";
 import type { Character, Shot, SeriesLocation, Prop, SeriesGraph } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
-import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, outcomeToText, type ToolContext, type ToolDef, type ToolOutcome } from "./shared";
+import {
+  def, needSeries, budgetCap, BUZZY_AUTH_LINK, outcomeToText, isConfirmationMessage,
+  type ToolContext, type ToolDef, type ToolOutcome,
+} from "./shared";
 import { resolveMentions } from "@/lib/elements/alias";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
@@ -885,6 +888,23 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
 
   const hasConfirmedCost = input.user_confirmed_cost === true && typeof input.estimated_cost_usd === "number";
   const scopeLabel = isSingleShot ? `el plano #${targetShots[0].order_index + 1} de ${input.node_code}` : `${targetShots.length} plano(s) de ${input.node_code}`;
+
+  // El Director puede arrastrar `user_confirmed_cost:true` de varios turnos atrás (p. ej. el usuario
+  // eligió una opción y luego, antes de confirmar de verdad, hizo una pregunta): solo se acepta si el
+  // ÚLTIMO mensaje del usuario es la confirmación en sí (ver `isConfirmationMessage`). La UI (botones,
+  // actor "user") no pasa por aquí: cada clic es una llamada fresca, sin historial que arrastrar.
+  if (ctx.actor === "director" && hasConfirmedCost && !isConfirmationMessage(ctx.lastUserText, input.estimated_cost_usd)) {
+    return {
+      status: "blocked",
+      code: "confirmation_not_in_last_message",
+      message:
+        `No voy a generar ${scopeLabel} todavía: el último mensaje del usuario no es una confirmación ` +
+        `explícita de este gasto (~$${(input.estimated_cost_usd as number).toFixed(3)}). Enséñale otra vez ` +
+        "el coste y espera a que lo confirme con claridad (un sí/adelante, o eligiendo la opción) antes de " +
+        "volver a llamar a esta tool.",
+      cost_usd: input.estimated_cost_usd,
+    };
+  }
 
   if (!series.storyboard_approved_at) {
     if (ctx.actor === "director") {

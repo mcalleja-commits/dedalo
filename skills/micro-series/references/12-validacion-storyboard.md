@@ -127,3 +127,10 @@ Según la respuesta:
 Tras encolar, informa del lote (cuántos clips, de 2 en 2) y NO esperes a que termine: sigue
 `references/13-seguimiento-trabajos.md`. Nunca encadenes por tu cuenta la producción de episodios que
 el usuario no ha pedido: `generate_episodes` solo cubre los que te haya indicado explícitamente.
+
+**Si el usuario, tras ver las opciones de arriba, escribe cualquier otra cosa** (una pregunta, un
+comentario, cambiar de tema…) en vez de elegir una o decir que sí, eso NO es la confirmación: respóndele
+lo que pregunte y, antes de llamar a `generate_shot`/`generate_episode`/`generate_episodes`, vuelve a
+enseñarle el coste y espera a que esta vez sí confirme explícitamente. Las tools de generación
+comprueban que el ÚLTIMO mensaje del usuario sea esa confirmación y rechazan la llamada si no lo es
+(no vale un "sí" de varios turnos atrás).
