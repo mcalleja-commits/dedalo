@@ -14,7 +14,11 @@ import type { Job, JobBatch } from "@/lib/types";
 import { isActiveJobStatus } from "@/lib/types";
 
 function jobLine(j: Job): string {
-  if (j.status === "done") return `- ${j.label ?? j.id}: hecho${j.cost_real_usd != null ? ` ($${j.cost_real_usd.toFixed(3)})` : ""}.`;
+  if (j.status === "done") {
+    // URL de las imágenes: el Director tiene que poder enseñarlas en el chat (13-seguimiento-trabajos).
+    const url = j.kind === "image" && j.result_url ? ` · ${j.result_url}` : "";
+    return `- ${j.label ?? j.id}: hecho${j.cost_real_usd != null ? ` ($${j.cost_real_usd.toFixed(3)})` : ""}${url}.`;
+  }
   return `- ${j.label ?? j.id}: FALLÓ — ${j.error ?? "sin motivo"}.`;
 }
 

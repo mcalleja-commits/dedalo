@@ -77,6 +77,24 @@ const components: Components = {
       </span>
     );
   },
+  // Imágenes que enseña el Director (portadas, hojas, fotogramas…): miniatura que abre la imagen a
+  // tamaño completo en una pestaña nueva. Solo http(s): nunca `javascript:` ni `data:`.
+  img: ({ src, alt }) => {
+    const url = typeof src === "string" && /^https?:\/\//i.test(src) ? src : null;
+    if (!url) return null;
+    return (
+      <a href={url} target="_blank" rel="noreferrer" title="Abrir en una pestaña nueva" className="my-2 inline-block">
+        {/* eslint-disable-next-line @next/next/no-img-element -- URL externa del CDN, tamaño libre */}
+        <img
+          src={url}
+          alt={alt ?? ""}
+          loading="lazy"
+          className="max-h-72 max-w-full rounded-lg border border-border object-contain transition-opacity hover:opacity-90"
+        />
+        {alt && <span className="mt-1 block text-[11.5px] text-muted-foreground">{alt}</span>}
+      </a>
+    );
+  },
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
   blockquote: ({ children }) => (

@@ -59,6 +59,8 @@ Esta skill existe para conseguir esas dos cosas.
 9. **Nunca lances un trabajo sin seguirlo hasta el final.** Encargar una imagen o un clip no termina
    ahí: síguelo con `wait_for_jobs`/`get_jobs_status` e infórmale al usuario sin que pregunte. Método
    completo en `references/13-seguimiento-trabajos.md` (léela antes de generar nada por primera vez).
+   **Toda imagen que termine (portada, retrato, hoja, localización, objeto, fotograma) se la enseñas
+   en el chat con `![nombre](url)` ANTES de proponer opciones**: el usuario no tiene que pedírtela.
 10. **Si tu turno anterior se interrumpió, o hay trabajos tuyos sin comunicar, dilo primero.** Al
     empezar el turno, cuenta en las primeras frases dónde os quedasteis y qué terminó o sigue activo
     (ver `references/13-seguimiento-trabajos.md`), y retoma el paso — no empieces de cero ni lo ignores.
