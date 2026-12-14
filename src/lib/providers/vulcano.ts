@@ -46,7 +46,7 @@ interface VulcanoResult {
   status?: string;
   reason?: string;
   detail?: string;
-  async_job_struct?: { id?: string };
+  async_job_struct?: { id?: string | number };
   /** Id de auditoría de Vulcano (distinto del id del job), presente al completar. */
   execution_id?: string;
   /** Coste REAL de la ejecución (p. ej. `{ total_cost: 0.02 }`), presente al completar. */
@@ -118,7 +118,16 @@ function stripInternalFields(d: { result?: VulcanoResult }): void {
   const r = d.result as (VulcanoResult & { raw_driver_response?: unknown }) | undefined;
   if (!r) return;
   delete r.raw_driver_response;
-  if (r.async_job_struct) r.async_job_struct = { id: r.async_job_struct.id };
+  // Wiro (y otros) devuelven el id como número; Dedalo lo guarda siempre como texto.
+  if (r.async_job_struct) {
+    const id = r.async_job_struct.id;
+    r.async_job_struct = { id: id === undefined || id === null || id === "" ? undefined : String(id) };
+  }
+}
+
+/** Id del job asíncrono tal como lo espera Vulcano al sondear: los ids numéricos vuelven a número. */
+function vulcanoAsyncId(extId: string): string | number {
+  return /^\d+$/.test(extId) ? Number(extId) : extId;
 }
 
 /** Normaliza el ratio a los que acepta Vulcano; cae a 9:16 (vertical, por defecto en Dedalo). */
@@ -297,7 +306,7 @@ export class VulcanoVideoProvider implements VideoProvider {
     applyVideoProviderParams(provider, body, job, duration);
 
     const result = await callVulcano(base ? "model/ImageToVideo" : "model/TextToVideo", body);
-    const extId = result.async_job_struct?.id;
+    const extId = result.async_job_struct?.id != null ? String(result.async_job_struct.id) : undefined;
     if (!extId) throw new Error("Vulcano no devolvió async_job_struct.id para el vídeo");
 
     // Coste estimado para el presupuesto: modelos base por su $/s (tabla única); routers, precio de catálogo.
@@ -309,7 +318,7 @@ export class VulcanoVideoProvider implements VideoProvider {
 
   async poll(extId: string): Promise<PollResult> {
     const result = await callVulcano("tool/get_async_response", {
-      result: { async_job_struct: { id: extId } },
+      result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
     });
     return pollResultFromVulcano(result);
   }
@@ -372,7 +381,7 @@ export class VulcanoImageProvider implements ImageProvider {
     const result = await callVulcano(hasImage ? "model/ImageToImage" : "model/TextToImage", body);
     const catalog = typeof job.catalog_cost === "number" ? (job.catalog_cost as number) : 0.075;
 
-    const extId = result.async_job_struct?.id;
+    const extId = result.async_job_struct?.id != null ? String(result.async_job_struct.id) : undefined;
     if (extId) return { extId, cost: catalog };
     // Defensivo: si el proveedor respondiera igualmente con la URL directa pese a pedir asíncrono,
     // se trata como hecho al instante (no es el camino normal, pero no debe romper el job).
@@ -390,7 +399,7 @@ export class VulcanoImageProvider implements ImageProvider {
       return { status: "done", url: extId.slice("sync:".length) };
     }
     const result = await callVulcano("tool/get_async_response", {
-      result: { async_job_struct: { id: extId } },
+      result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
     });
     return pollResultFromVulcano(result);
   }
@@ -438,7 +447,7 @@ export class VulcanoAudioProvider implements AudioProvider {
       return { status: "done", url: extId.slice("sync:".length), cost: 0.05 };
     }
     const result = await callVulcano("tool/get_async_response", {
-      result: { async_job_struct: { id: extId } },
+      result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
     });
     if (result.status === "error") {
       return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };

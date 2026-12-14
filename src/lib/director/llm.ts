@@ -90,8 +90,15 @@ function withCacheControlOnMessage(m: RawMsg): RawMsg {
     return { ...m, content: [{ type: "text", text: m.content, cache_control: EPHEMERAL_CACHE }] };
   }
   if (Array.isArray(m.content) && m.content.length > 0) {
+    // La API no admite `cache_control` en bloques de razonamiento: se pone en el último que no lo sea.
+    let last = m.content.length - 1;
+    while (last >= 0) {
+      const t = (m.content[last] as Record<string, unknown> | null)?.type;
+      if (t !== "thinking" && t !== "redacted_thinking") break;
+      last--;
+    }
+    if (last < 0) return m;
     const content = m.content.slice();
-    const last = content.length - 1;
     content[last] = { ...(content[last] as Record<string, unknown>), cache_control: EPHEMERAL_CACHE };
     return { ...m, content };
   }
@@ -121,7 +128,9 @@ async function runWithClient(
 ): Promise<LlmTurnResult> {
   const params = {
     model,
-    max_tokens: 8000,
+    // Holgado: con thinking adaptativo, planificar varios episodios llegó a gastar 8000 solo pensando
+    // (respuesta vacía). Solo se paga lo que se genera; el stream evita timeouts.
+    max_tokens: 32000,
     thinking: { type: "adaptive" },
     output_config: { effort },
     system: toAnthropicSystem(opts.system),

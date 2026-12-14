@@ -77,7 +77,8 @@ export async function pollJob(repo: Repo, providers: ProviderGetters, job: Job):
   try {
     const modelId = await resolveModelId(repo, job);
     const provider = await providerFor(providers, job, modelId);
-    const result = await provider.poll(job.ext_job_id);
+    // String(): jobs antiguos guardaron el id de Vulcano como número (Wiro).
+    const result = await provider.poll(String(job.ext_job_id));
     transientErrors.delete(job.id);
 
     if (result.status === "running") {

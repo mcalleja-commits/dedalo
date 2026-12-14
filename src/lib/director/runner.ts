@@ -41,6 +41,76 @@ type Msg = HistoryMsg;
  * inyectamos los `tool_result` sintéticos que falten, para que el prompt del usuario se procese igual.
  */
 export function sanitizeHistory(msgs: Msg[]): Msg[] {
+  return mergeConsecutiveUserMessages(dropOrphanToolResults(fillMissingToolResults(dropThinkingOnlyAssistant(msgs))));
+}
+
+const isThinkingBlock = (b: unknown) => {
+  const t = (b as Record<string, unknown> | null)?.type;
+  return t === "thinking" || t === "redacted_thinking";
+};
+
+/** ¿El mensaje del asistente no tiene nada salvo razonamiento (o está vacío)? Pasa cuando la respuesta
+ * agotó `max_tokens` pensando: no aporta nada al historial y la API no admite `cache_control` sobre él. */
+export function isThinkingOnly(content: unknown): boolean {
+  if (typeof content === "string") return content.trim() === "";
+  return Array.isArray(content) && content.every(isThinkingBlock);
+}
+
+/** Quita los mensajes del asistente que solo contienen bloques `thinking` (ver `isThinkingOnly`). */
+function dropThinkingOnlyAssistant(msgs: Msg[]): Msg[] {
+  return msgs.filter((m) => m.role !== "assistant" || !isThinkingOnly(m.content));
+}
+
+/** Fusiona turnos de usuario seguidos (quedan así al quitar un mensaje del asistente intermedio). */
+function mergeConsecutiveUserMessages(msgs: Msg[]): Msg[] {
+  const toBlocks = (c: unknown): unknown[] => (Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }]);
+  const out: Msg[] = [];
+  for (const m of msgs) {
+    const prev = out[out.length - 1];
+    if (prev && prev.role === "user" && m.role === "user") {
+      out[out.length - 1] = { ...prev, content: [...toBlocks(prev.content), ...toBlocks(m.content)] } as Msg;
+    } else {
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+/**
+ * Caso inverso: un `tool_result` cuyo `tool_use` no está en el mensaje del asistente inmediatamente
+ * anterior (p. ej. se perdió ese mensaje al guardar) → la API devuelve 400 «unexpected tool_use_id».
+ * Se convierte en texto (conserva la información para el Director) y, si el mensaje de usuario
+ * resultante sigue a otro de usuario, se fusionan para no dejar dos turnos de usuario seguidos.
+ */
+function dropOrphanToolResults(msgs: Msg[]): Msg[] {
+  const out: Msg[] = [];
+  for (const m of msgs) {
+    const prev = out[out.length - 1];
+    if (m.role !== "user" || !Array.isArray(m.content)) {
+      out.push(m);
+      continue;
+    }
+    const allowed = new Set(
+      prev?.role === "assistant" && Array.isArray(prev.content)
+        ? (prev.content as Array<Record<string, unknown>>).filter((b) => b?.type === "tool_use").map((b) => b.id as string)
+        : [],
+    );
+    const blocks = (m.content as Array<Record<string, unknown>>).map((b) => {
+      if (b?.type !== "tool_result" || allowed.has(b.tool_use_id as string)) return b;
+      const text = typeof b.content === "string" ? b.content : JSON.stringify(b.content ?? "");
+      return { type: "text", text: `[Resultado de una herramienta de un turno anterior]\n${text}` };
+    });
+    if (prev?.role === "user" && !blocks.some((b) => b?.type === "tool_result")) {
+      const prevBlocks = Array.isArray(prev.content) ? (prev.content as unknown[]) : [{ type: "text", text: String(prev.content) }];
+      out[out.length - 1] = { ...prev, content: [...prevBlocks, ...blocks] } as Msg;
+    } else {
+      out.push({ ...m, content: blocks });
+    }
+  }
+  return out;
+}
+
+function fillMissingToolResults(msgs: Msg[]): Msg[] {
   const out: Msg[] = [];
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
@@ -248,6 +318,20 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
       }
 
       totalCost += result.costUsd;
+
+      // Respuesta que agotó `max_tokens` solo razonando: no hay texto ni tools que guardar. No se
+      // persiste (rompería el historial) y se avisa al usuario en vez de quedarse callado.
+      if (isThinkingOnly(result.content)) {
+        console.warn(`[director] respuesta sin contenido (stop_reason=${result.stopReason}): se descarta`);
+        emit({
+          type: "text",
+          text:
+            result.stopReason === "max_tokens"
+              ? "Me he quedado sin espacio de respuesta mientras lo pensaba. Pídemelo por partes (p. ej. un episodio cada vez) y sigo."
+              : "No he llegado a responder. ¿Me lo repites?",
+        });
+        break;
+      }
 
       // Guarda el turno del asistente (bloques crudos: preserva thinking para continuidad)
       messages.push({ role: "assistant", content: result.content });

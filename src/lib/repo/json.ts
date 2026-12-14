@@ -51,8 +51,25 @@ function migrateLegacyJobStatus(db: DB): void {
   }
 }
 
-let cache: DB | null = null;
-let cacheMtimeMs = 0; // mtime del fichero que corresponde a la caché actual
+// Estado del repo COMPARTIDO por todo el proceso vía globalThis. Next compila este módulo más de una
+// vez en el mismo proceso (bundle de instrumentation/motor de jobs vs. bundles de rutas, y en dev cada
+// recarga en caliente): con estado por módulo cada copia tenía su propia caché y su propio volcado
+// diferido, y la última en escribir pisaba los cambios de la otra (p. ej. se perdía el mensaje del
+// asistente con un tool_use mientras el motor actualizaba jobs → tool_result huérfano → 400).
+interface JsonRepoState {
+  cache: DB | null;
+  cacheMtimeMs: number; // mtime del fichero que corresponde a la caché actual
+  writeTimer: ReturnType<typeof setTimeout> | null;
+  dirty: boolean;
+  flushChain: Promise<void>;
+  tmpSeq: number;
+  exitHookInstalled: boolean;
+}
+const G = globalThis as typeof globalThis & { __dedaloJsonRepo?: JsonRepoState };
+const S: JsonRepoState = (G.__dedaloJsonRepo ??= {
+  cache: null, cacheMtimeMs: 0, writeTimer: null, dirty: false,
+  flushChain: Promise.resolve(), tmpSeq: 0, exitHookInstalled: false,
+});
 
 // Escrituras: la caché en memoria es la fuente de verdad (persist() la actualiza al instante y
 // devuelve enseguida); el volcado a disco se COALESCE con un debounce corto, para que una ráfaga de
@@ -61,37 +78,35 @@ let cacheMtimeMs = 0; // mtime del fichero que corresponde a la caché actual
 // indentar) y de forma atómica (fichero temporal + rename), para no corromperlo si el proceso muere
 // a mitad de escritura. Se fuerza un volcado final al salir del proceso (`beforeExit`).
 const WRITE_DEBOUNCE_MS = 150;
-let writeTimer: ReturnType<typeof setTimeout> | null = null;
-let dirty = false;
-let flushChain: Promise<void> = Promise.resolve();
-let tmpSeq = 0;
 
 async function load(): Promise<DB> {
   try {
     const stat = await fs.stat(DB_FILE);
     // Invalida la caché si el fichero cambió por fuera (seeds, otro proceso, edición manual).
     // Sin esto, el server arranca con un snapshot y nunca ve series creadas externamente → 404 fantasma.
-    if (cache && stat.mtimeMs === cacheMtimeMs) return cache;
+    if (S.cache && stat.mtimeMs === S.cacheMtimeMs) return S.cache;
+    // Con cambios en memoria aún sin volcar, la memoria manda: recargar del disco los perdería.
+    if (S.cache && S.dirty) return S.cache;
     const raw = await fs.readFile(DB_FILE, "utf8");
     const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
     migrateLegacyJobStatus(parsed);
-    cache = parsed;
-    cacheMtimeMs = stat.mtimeMs;
+    S.cache = parsed;
+    S.cacheMtimeMs = stat.mtimeMs;
   } catch {
-    if (!cache) cache = structuredClone(EMPTY);
+    if (!S.cache) S.cache = structuredClone(EMPTY);
   }
-  return cache!;
+  return S.cache!;
 }
 
-/** Vuelca `cache` a disco: compacto, atómico (temp + rename). Serializado con `flushChain`. */
+/** Vuelca `S.cache` a disco: compacto, atómico (temp + rename). Serializado con `S.flushChain`. */
 async function writeToDisk(db: DB): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${DB_FILE}.${process.pid}.${tmpSeq++}.tmp`;
+  const tmp = `${DB_FILE}.${process.pid}.${S.tmpSeq++}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(db), "utf8");
   await fs.rename(tmp, DB_FILE);
   // Sella el mtime de nuestra propia escritura para no recargar innecesariamente en el próximo load().
   try {
-    cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs;
+    S.cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs;
   } catch {
     /* noop */
   }
@@ -99,31 +114,30 @@ async function writeToDisk(db: DB): Promise<void> {
 
 /** Vuelca ya mismo si hay cambios pendientes (debounce o no). Usado por el timer y por el flush de salida. */
 async function flushNow(): Promise<void> {
-  if (writeTimer) {
-    clearTimeout(writeTimer);
-    writeTimer = null;
+  if (S.writeTimer) {
+    clearTimeout(S.writeTimer);
+    S.writeTimer = null;
   }
-  if (!dirty || !cache) return;
-  dirty = false;
-  const db = cache;
-  flushChain = flushChain.then(() => writeToDisk(db));
-  await flushChain;
+  if (!S.dirty || !S.cache) return;
+  S.dirty = false;
+  const db = S.cache;
+  S.flushChain = S.flushChain.then(() => writeToDisk(db));
+  await S.flushChain;
 }
 
 function scheduleFlush(): void {
-  dirty = true;
-  if (writeTimer) return;
-  writeTimer = setTimeout(() => {
-    writeTimer = null;
+  S.dirty = true;
+  if (S.writeTimer) return;
+  S.writeTimer = setTimeout(() => {
+    S.writeTimer = null;
     void flushNow().catch((err) => console.error("[repo/json] error al escribir db.json:", err));
   }, WRITE_DEBOUNCE_MS);
-  writeTimer.unref?.();
+  S.writeTimer.unref?.();
 }
 
-let exitHookInstalled = false;
 function installExitHook(): void {
-  if (exitHookInstalled || typeof process === "undefined") return;
-  exitHookInstalled = true;
+  if (S.exitHookInstalled || typeof process === "undefined") return;
+  S.exitHookInstalled = true;
   // beforeExit permite trabajo async antes de que el proceso termine (a diferencia de "exit").
   process.on("beforeExit", () => {
     void flushNow().catch((err) => console.error("[repo/json] error al volcar db.json al salir:", err));
@@ -135,7 +149,7 @@ function installExitHook(): void {
  * programa el volcado a disco (coalescido). No espera a que el fichero quede escrito.
  */
 async function persist(db: DB): Promise<void> {
-  cache = db;
+  S.cache = db;
   installExitHook();
   scheduleFlush();
 }
