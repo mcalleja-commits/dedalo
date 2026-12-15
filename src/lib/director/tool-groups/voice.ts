@@ -10,6 +10,7 @@ import { z } from "zod";
 import { randomUUID } from "crypto";
 import { def, needSeries, outcomeToText, type ToolDef, type ToolContext, type ToolOutcome } from "./shared";
 import { buildAssetKey, putPublicObject } from "@/lib/storage";
+import { buildVoiceReference } from "@/lib/voice-reference";
 import {
   validateVoicePrompt,
   validateVoiceSampleText,
@@ -139,7 +140,14 @@ async function runChooseCharacterVoice(
   const key = buildAssetKey(sid, "voices", `${randomUUID()}.mp3`);
   const url = await putPublicObject(key, buf, "audio/mpeg");
 
-  const voice = mergeVoiceChoice(c.voice, { preview: i.preview, sampleUrl: url, generatedAt: new Date().toISOString() });
+  let voice = mergeVoiceChoice(c.voice, { preview: i.preview, sampleUrl: url, generatedAt: new Date().toISOString() });
+  // Recorte de ≤ 8 s para usarlo como referencia en vídeo (Seedance suma como mucho ~30 s de audio por
+  // plano). Si falla, se rellena más tarde al generar el clip (ensureVoiceReference en jobs/submit).
+  try {
+    voice = { ...voice, ...(await buildVoiceReference(sid, url, buf)) };
+  } catch (err) {
+    console.error(`[voice] no se pudo recortar la muestra de ${c.name}:`, err);
+  }
   await ctx.repo.updateCharacter(c.id, { voice });
   ctx.emit({ type: "patch", seriesId: sid });
 
@@ -172,8 +180,15 @@ async function runListProviderVoices(
   let currentVoiceId: string | null = null;
   let characterLabel = "";
   let resolvedGender: "male" | "female" | null = i.gender ?? null;
+  // Voces ya asignadas a OTROS personajes de la serie: se marcan para no repetirlas (dos personajes
+  // con la misma voz no se distinguen en un plano compartido).
+  const usedBy = new Map<string, string>();
+  const chars = await ctx.repo.listCharacters(sid);
+  for (const other of chars) {
+    const vid = other.id !== i.character_id ? other.voice?.voice_ids?.[i.provider] : null;
+    if (vid && !usedBy.has(vid)) usedBy.set(vid, other.name);
+  }
   if (i.character_id) {
-    const chars = await ctx.repo.listCharacters(sid);
     const c = chars.find((x) => x.id === i.character_id);
     if (!c) return { status: "error", message: `No existe el personaje ${i.character_id}.` };
     description = c.voice?.description ?? c.description ?? null;
@@ -187,7 +202,12 @@ async function runListProviderVoices(
   const ranked = rankXaiVoices({ gender: resolvedGender, description, language: series?.language, topN: i.top_n ?? 6, voices: live.voices });
   const lines = ranked.map(({ voice, reason }) => {
     const preview = voice.previewUrl(series?.language);
-    const marker = voice.voice_id === currentVoiceId ? " (ya elegida)" : "";
+    const marker =
+      voice.voice_id === currentVoiceId
+        ? " (ya elegida)"
+        : usedBy.has(voice.voice_id)
+          ? ` (ya la usa ${usedBy.get(voice.voice_id)}: evítala)`
+          : "";
     const fallbackNote = preview.isSpanishFallback ? " [muestra en español; aún no hay preview en el idioma de la serie]" : "";
     return `- ${voice.voice_id} (${voice.name})${marker}: ${reason} Preview: ${preview.url}${fallbackNote}`;
   });
@@ -200,7 +220,8 @@ async function runListProviderVoices(
       (live.unclassified.length
         ? `Voces nuevas de xAI aún sin analizar (sin sexo ni muestra): ${live.unclassified.map((v) => v.voice_id).join(", ")}.\n\n`
         : "") +
-      `Elige TÚ la que mejor encaje con set_character_provider_voice (sin preguntar) y explícaselo en una frase; el usuario puede cambiarla en la ficha.`,
+      `Elige TÚ la que mejor encaje con set_character_provider_voice (sin preguntar) y explícaselo en una frase; el usuario puede cambiarla en la ficha. ` +
+      `No repitas una voz que ya use otro personaje de la serie salvo que no quede otra del mismo sexo.`,
     data: {
       candidates: ranked.map(({ voice, score, reason }) => ({
         voice_id: voice.voice_id,

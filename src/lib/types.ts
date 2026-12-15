@@ -148,6 +148,15 @@ export interface CharacterVoice {
   /** Cuándo se generó/eligió `sample_url` (ISO 8601). */
   generated_at?: string | null;
   /**
+   * Recorte de ≤ 8 s de `sample_url` (S3) que se envía como REFERENCIA de audio en vídeo: Seedance
+   * admite como mucho ~30 s sumando todas las voces del plano. Ver `src/lib/voice-reference.ts`.
+   */
+  reference_url?: string | null;
+  /** Duración real (s) de `reference_url`. */
+  reference_duration_secs?: number | null;
+  /** `sample_url` de la que salió `reference_url`: si cambia la muestra, el recorte se rehace. */
+  reference_source_url?: string | null;
+  /**
    * Último diseño de voz (ElevenLabs Voice Design vía Vulcano, `design_character_voice`): crea la voz
    * DESDE la descripción y devuelve 3 previews TEMPORALES (URLs firmadas que caducan). Nunca se guarda
    * en ElevenLabs (la cuenta de empresa tiene slots limitados: sin `name` ni `generated_voice_id` en

@@ -16,10 +16,11 @@
  */
 import type { SeriesGraph, StoryNode, Shot, DialogueLine, Character } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
-import { buildShotActionText, buildSoundtrackClause, HOLD_POSE_SENTENCE } from "@/lib/production";
+import { buildShotActionText, buildSoundtrackClause, HOLD_POSE_SENTENCE, resolveEffectiveProduction } from "@/lib/production";
 import { getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
 import { buildReferenceItems, checkVoiceReferences, splitWarnings, type ReferencePlanItem, type VoiceCheckResult } from "@/lib/r2v/validator";
 import { languagePhraseForCode } from "@/lib/r2v/language";
+import { hasFreshReference } from "@/lib/voice-reference";
 
 export interface CompiledShot {
   prompt: string;
@@ -58,6 +59,20 @@ export interface VoicePlanItem {
   xai_voice_id: string | null;
 }
 
+/**
+ * URL del audio que se manda como REFERENCIA de voz: el recorte de ≤ 8 s si corresponde a la muestra
+ * actual (Seedance limita la suma a ~30 s por plano), o la muestra completa si aún no hay recorte.
+ */
+export function referenceAudioUrl(c: Character): string | null {
+  const v = c.voice;
+  return (hasFreshReference(v) ? v!.reference_url : v?.sample_url) ?? null;
+}
+
+/** Duración (s) de esa referencia si se conoce (solo la del recorte se guarda). */
+function referenceAudioSeconds(c: Character): number | null {
+  return hasFreshReference(c.voice) ? (c.voice!.reference_duration_secs ?? null) : null;
+}
+
 /** Quien habla (diálogo o narración con personaje), en orden de primera intervención. */
 export function shotSpeakers(graph: SeriesGraph, orderedLines: DialogueLine[]): Character[] {
   const ids = Array.from(new Set(orderedLines.filter((l) => l.character_id).map((l) => l.character_id as string)));
@@ -69,7 +84,7 @@ export function planVoices(speakers: Character[], model: R2VModelEntry | null, u
   const rule = model?.audio ?? null;
   const providerId = model ? providerIdForTransport(transportForModel(model)) : null;
   return speakers.map((s, idx) => {
-    const value = rule ? (rule.format === "voice_id" ? s.voice?.voice_ids?.[providerId!] : s.voice?.sample_url) ?? null : null;
+    const value = rule ? (rule.format === "voice_id" ? s.voice?.voice_ids?.[providerId!] : referenceAudioUrl(s)) ?? null : null;
     const attached = !!(rule && useVoiceRefs && value);
     return {
       character_id: s.id,
@@ -218,6 +233,19 @@ export function compileShot(opts: {
       `Se pidió voz por referencia para este plano pero falta para: ${voiceCheck.issues.map((i) => i.character_name).join(", ")}.`,
     );
   }
+  // Suma de duraciones de las referencias de audio (Seedance: ~30 s). Solo se conoce la de los recortes;
+  // si falta alguna, no se bloquea (el envío lo rellena antes con ensureVoiceReference).
+  const maxTotal = model.audio?.maxTotalSeconds;
+  if (useVoiceRefs && maxTotal && model.audio?.format !== "voice_id") {
+    const secs = speakers.map(referenceAudioSeconds);
+    const total = secs.reduce<number>((a, b) => a + (b ?? 0), 0);
+    if (secs.every((x) => x != null) && total > maxTotal) {
+      blockers.push(
+        `Las voces de referencia suman ${total.toFixed(1)} s y este modelo admite como mucho ${maxTotal} s en total ` +
+          `(${speakers.map((sp, k) => `${sp.name} ${secs[k]!.toFixed(1)} s`).join(", ")}): divide el plano o usa otro modelo.`,
+      );
+    }
+  }
   if (tooManyVoices) {
     blockers.push(
       `Este modelo admite ${audioMax} voz(ces) de referencia por plano y aquí hablan ${speakers.length} ` +
@@ -226,7 +254,12 @@ export function compileShot(opts: {
   }
 
   const { prompt, warnings: promptWarnings } = buildPrompt({ graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio });
-  const payload = buildPayload({ model, shot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null });
+  // Ratio y resolución EFECTIVOS (plano → ajustes de producción → serie), como el job y el coste. Sin
+  // esto, un plano sin ratio propio cogía el primero de la lista del modelo: en Grok, «1:1» (vídeo
+  // cuadrado en una serie 9:16; visto el 15-12-2026 con «Guardianes del Santuario»).
+  const effective = resolveEffectiveProduction(shot, graph.series);
+  const payloadShot = { ...shot, resolution: effective.resolution, aspect_ratio: effective.aspect_ratio };
+  const payload = buildPayload({ model, shot: payloadShot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null });
 
   return {
     prompt,
@@ -325,7 +358,7 @@ function buildPayload(opts: {
   if (audioRule && useVoiceRefs) {
     const providerId = providerIdForTransport(transportForModel(model));
     const audioValues = speakers
-      .map((s) => (audioRule.format === "voice_id" ? s.voice?.voice_ids?.[providerId] : s.voice?.sample_url))
+      .map((s) => (audioRule.format === "voice_id" ? s.voice?.voice_ids?.[providerId] : referenceAudioUrl(s)))
       .filter((v): v is string => !!v);
     if (audioValues.length > 0) {
       // max 1 (Seedance vía Vulcano: `audio` es UNA URL, como documenta la guía) → valor suelto, no array.

@@ -104,6 +104,7 @@ No hay una voz a nivel de serie. **Todo** personaje —incluido el narrador— p
 |---|---|
 | `description` | Cómo suena, lo más detallado posible: sexo, edad, tono, timbre, ritmo, energía, **idioma + acento/variedad regional** (siempre), muletillas, emoción de base y cómo cambia bajo presión. **Rellénalo siempre**, aunque no haya ninguna referencia de audio real: es lo que describe la voz cuando el clip se genera en modo `"model"` (punto 7). Checklist completa en `03-personajes.md` |
 | `sample_url` | La muestra de audio real de esa voz (nuestro S3, permanente), elegida con `choose_character_voice` entre las 3 previews que devuelve `design_character_voice` (ElevenLabs Voice Design vía Vulcano, crea la voz desde la descripción; nunca se guarda en ElevenLabs). Ver `03-personajes.md` |
+| `reference_url` | Recorte automático de ≤ 8 s de `sample_url` (cortado en una pausa), que es lo que se envía como referencia de voz al vídeo: Seedance admite como mucho ~30 s de audio SUMANDO todas las voces del plano. Lo crea `choose_character_voice`, y si falta se rellena solo al generar el clip. No lo toques ni lo enseñes como muestra |
 | `design` | Las 3 previews TEMPORALES de la última llamada a `design_character_voice` (`prompt` en inglés, `text`, `previews`, `chosen_index`) |
 | `voice_ids` | Un identificador de voz de catálogo por proveedor (`{ "xai": "...", "wiro": "..." }`); lo fijas tú con `set_character_provider_voice` (ver abajo) |
 

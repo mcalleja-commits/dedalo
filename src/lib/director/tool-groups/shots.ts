@@ -848,9 +848,9 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     // tiene entrada R2V (modelo de Vulcano de siempre, sin referencias), se pasa igualmente el id
     // nativo: no coincidirá con ninguna entrada y `checkVoiceReferences` lo trata, correctamente, como
     // "este modelo no admite referencias de voz" (no hay que saltárselo: es justo lo que hay que avisar).
-    const effectiveModel = resolveEffectiveProduction(shot, graph.series).model;
-    const r2vEntry = findR2VEntryByNativeModel(effectiveModel);
-    const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effectiveModel, speakers });
+    const effective = resolveEffectiveProduction(shot, graph.series);
+    const r2vEntry = findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model });
+    const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effective.model, speakers });
     if (!check.ok) voiceFailingShots.push({ shot, characterNames: [...new Set(check.issues.map((is) => is.character_name))] });
   }
 

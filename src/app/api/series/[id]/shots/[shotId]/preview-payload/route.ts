@@ -80,7 +80,7 @@ export async function POST(
   // `findR2VEntryByNativeModel` resuelve por el modelo NATIVO (lo que ya guarda `Shot.model`/
   // `effective.model`, no la clave lógica propia del registro) y ya aplica el transporte efectivo
   // (env `DEDALO_R2V_TRANSPORT`, pares wiro_direct/vulcano_wiro). Ver doc-comment en registry.ts.
-  const r2vModel = findR2VEntryByNativeModel(effective.model);
+  const r2vModel = findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model });
 
   if (!r2vModel) {
     const legacy: LegacyPreview = {

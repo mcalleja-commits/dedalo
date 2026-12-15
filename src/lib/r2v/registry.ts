@@ -18,7 +18,7 @@
  * registro: lo usa `compiler.ts` cuando el modelo pedido no tiene soporte R2V, para señalar que se
  * mantiene el flujo de siempre (un fotograma inicial, sin referencias múltiples) en vez de fallar.
  */
-export type R2VTransport = "xai_direct" | "imagerouter" | "wiro_direct" | "vulcano_wiro" | "vulcano_grok" | "legacy";
+export type R2VTransport = "xai_direct" | "imagerouter" | "wiro_direct" | "vulcano_wiro" | "vulcano_grok" | "vulcano_openrouter" | "vulcano_imagerouter" | "legacy";
 
 /**
  * Regla de un tipo de referencia (imagen/audio/vídeo) para un modelo: en qué campo del payload van,
@@ -31,6 +31,8 @@ export interface R2VRefRule {
   start: number;
   max?: number;
   format?: "url" | "url_object" | "voice_id" | "base64";
+  /** Solo audio: duración máxima SUMANDO todas las referencias (s). Seedance 2.5: ~30 s. */
+  maxTotalSeconds?: number;
 }
 
 export interface R2VModelEntry {
@@ -171,11 +173,11 @@ const IMAGEROUTER_NOTES =
 
 const MINIMAX_H3_IMAGEROUTER: R2VModelEntry = {
   id: "minimax_h3_imagerouter",
-  label: "MiniMax H3 Reference-to-Video (vía ImageRouter/Vulcano)",
+  label: "MiniMax H3 Reference-to-Video (ImageRouter directo)",
   transport: "imagerouter",
   endpoint: "https://api.imagerouter.io/v1/openai/videos/generations",
-  // TODO: unverified — sin convenio de etiquetas documentado (ver IMAGEROUTER_NOTES). max:16 sí
-  // confirmado (doc oficial de vídeo: "up to 16").
+  // API DIRECTA de ImageRouter (solo con DEDALO_R2V_TRANSPORT=direct): `image[]`, hasta 16. Por
+  // defecto se usa el hermano vía Vulcano (`MINIMAX_H3_VULCANO_IMAGEROUTER`, 1 sola imagen).
   image: { field: "image[]", template: "Image {n}", start: 1, max: 16 },
   durations: { min: 5, max: 15 }, // `seconds` válidos reales de este modelo (GET /v1/models, 13-12-2026).
   resolutions: ["2560x1440", "2944x1248", "1920x1440", "1440x1440", "1440x1920", "1440x2560"], // `size` real.
@@ -193,10 +195,11 @@ const MINIMAX_H3_IMAGEROUTER: R2VModelEntry = {
 
 const SEEDANCE_25_IMAGEROUTER: R2VModelEntry = {
   id: "seedance_25_imagerouter",
-  label: "Seedance 2.5 Reference-to-Video (vía ImageRouter/Vulcano)",
+  label: "Seedance 2.5 Reference-to-Video (ImageRouter directo)",
   transport: "imagerouter",
   endpoint: "https://api.imagerouter.io/v1/openai/videos/generations",
-  // TODO: unverified — igual que MiniMax H3 arriba (sin convenio de etiquetas).
+  // API DIRECTA de ImageRouter (solo con DEDALO_R2V_TRANSPORT=direct): `image[]`, hasta 16. Por
+  // defecto se usa el hermano vía Vulcano (`SEEDANCE_25_VULCANO_IMAGEROUTER`, 1 sola imagen).
   image: { field: "image[]", template: "Image {n}", start: 1, max: 16 },
   durations: { min: 4, max: 30 }, // `seconds` válidos reales de este modelo (GET /v1/models, 13-12-2026).
   resolutions: [
@@ -272,39 +275,113 @@ const SEEDANCE_25_WIRO_DIRECT: R2VModelEntry = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6) Seedance 2.5 Reference-to-Video — vía el router `wiroai_dynamic` de Vulcano: cómo llama Dédalo
-// a Wiro HOY (ver `FRAME_IMAGE_MODEL`/`ELEMENT_IMAGE_MODEL` en production.ts/shared.ts), nunca con
-// clave propia de Wiro. Verificado con catálogo de Vulcano (solo lectura, sin generar):
-// `vulcano_get_router_models(wiroai)` → `bytedance/seedance-2-5-reference` `runnable`+`validated`;
-// `vulcano_get_guide` documenta el payload probado en dev el 12-12-2026 (`image`/`audio` por URL
-// https, `extra_params:{generateAudio,ratio,duration}`) y el coste real observado, ~0,23 USD/s.
+// 6) Seedance 2.5 Reference-to-Video — vía el router `wiroai_dynamic` de Vulcano: actualizado el
+// 15-12-2026 según guía oficial de Vulcano (probado en producción por equipo Vulcano ese día). El
+// gateway Vulcano ahora pasa los campos comunes `reference_images` + `reference_audios` directamente a
+// Wiro (antes solo admitía 1 imagen + 1 audio en campos `image`/`audio`). El modelo REAL de Wiro
+// (bytedance/seedance-2-5-reference) admite hasta 30 imágenes y 10 audios (ver SEEDANCE_25_WIRO_DIRECT),
+// etiquetas `[Image n]` / `[Audio n]` desde 1. Los campos `duration_seconds`, `resolution` y
+// `generate_audio:true` son OBLIGATORIOS para Wiro.
 const SEEDANCE_25_VULCANO_WIRO: R2VModelEntry = {
   id: "seedance_25_vulcano_wiro",
   label: "Seedance 2.5 Reference-to-Video (Vulcano · router wiroai_dynamic)",
   transport: "vulcano_wiro",
-  // No es una URL HTTP real: la llamada real la hace el adaptador de Vulcano ya existente
-  // (`provider:"wiroai"`, `model:"wiroai_dynamic"`, `payload.router_model`). Aquí se documenta el
-  // identificador lógico para que quede claro qué modelo del router se está usando.
+  // Lógico, no URL HTTP: el provider llama TextToVideo/ImageToVideo según si hay `image` inicial (mismo
+  // patrón que Grok). `router_model` real va en el payload.
   endpoint: "vulcano:wiroai_dynamic/bytedance/seedance-2-5-reference",
-  image: { field: "image", template: "[Image {n}]", start: 1, max: 1, format: "url" },
-  audio: { field: "audio", template: "[Audio {n}]", start: 1, max: 1, format: "url" },
-  durations: { min: 1, max: 30 }, // `max_video_seconds` general de Vulcano (vídeo siempre asíncrono, 1-30s).
+  image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 30, format: "url" },
+  audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
+  supportsFirstFrame: false, // el fotograma inicial va en `image` (body Vulcano), separado de reference_images.
+  durations: { min: 4, max: 30 }, // Wiro: 4-30s (min real del modelo, ver SEEDANCE_25_WIRO_DIRECT).
   resolutions: ["720p", "480p", "1080p"],
-  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"], // alineado con el esquema real (ver SEEDANCE_25_WIRO_DIRECT); "3:2"/"2:3" no existen en el modelo.
-  defaults: { router_model: "bytedance/seedance-2-5-reference", extra_params: { generateAudio: true } },
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { router_model: "bytedance/seedance-2-5-reference", generate_audio: true },
   pricePerSecond: 0.23,
   verified: true,
   verifiedSources: [
-    "vulcano_get_router_models(router=wiroai, search=seedance) — catálogo, consulta de solo lectura",
-    "vulcano_get_guide — sección 'Voz fija y sincronía de labios (Wiro)', payload validado en dev",
-    "POST /Tool/Detail (bytedance/seedance-2-5-reference) — mismo modelo real que SEEDANCE_25_WIRO_DIRECT, 13-12-2026",
+    "vulcano_get_guide — sección Seedance 2.5 Reference vía Wiro, actualizado 15-12-2026, probado en producción",
+    "POST /Tool/Detail (bytedance/seedance-2-5-reference) — esquema real del modelo, 13-12-2026",
   ],
   notes:
-    "Igual que el transporte Wiro directo, este modelo acepta UN `image` + UN `audio` por petición " +
-    "(pensado para un personaje con voz fija por clip), no varias referencias de identidad distintas. " +
-    "`compiler.ts` debe avisar (warning), no fallar, si el plano tiene más de una referencia visual. " +
-    "El modelo REAL admite hasta 30 imágenes y 10 audios (ver SEEDANCE_25_WIRO_DIRECT): el límite a 1+1 " +
-    "es una decisión de Dédalo/Vulcano, no del proveedor; se podría ampliar sin tocar Wiro.",
+    "Actualizado 15-12-2026: el gateway Vulcano ahora acepta `reference_images` (array) + " +
+    "`reference_audios` (array de URLs) y los pasa a Wiro. `duration_seconds`, `resolution` y " +
+    "`generate_audio:true` son OBLIGATORIOS para este modelo. El fotograma inicial (si el plano encadena " +
+    "con 'continue') va en `frame_image_url` → body.image, separado de reference_images (igual que Grok).",
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7) Seedance 2.5 — vía OpenRouter (router `openrouter_dynamic` de Vulcano). Verificado el 15-12-2026
+// contra guía oficial de Vulcano (probado en producción): `reference_audios` (array de URLs) SÍ funciona
+// en OpenRouter para modelos que anuncian capacidad de audio input (Seedance 2+), y la API rechaza la
+// petición con otros modelos. `reference_images`: la guía no lo lista explícitamente para OpenRouter
+// (solo para Grok/Wiro/Veo), pero la prueba de pago del 15-12-2026 (E1·plano 1 de «Marea Nocturna»)
+// confirma que llegan: el clip reproduce el muelle de la ficha de localización.
+const SEEDANCE_25_VULCANO_OPENROUTER: R2VModelEntry = {
+  id: "seedance_25_vulcano_openrouter",
+  label: "Seedance 2.5 (Vulcano · router openrouter_dynamic)",
+  transport: "vulcano_openrouter",
+  endpoint: "vulcano:openrouter_dynamic/bytedance/seedance-2.5",
+  // `reference_images`: la guía no lo lista, pero la prueba de pago del 15-12-2026 confirma que el
+  // modelo las usa. Sin regla de imagen el compilador caería al flujo antiguo y no mandaría ni la voz.
+  image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 9, format: "url" },
+  supportsFirstFrame: false,
+  audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
+  durations: { min: 4, max: 30 }, // Mismo modelo real que SEEDANCE_25_WIRO_DIRECT: duración 4-30s.
+  resolutions: ["720p", "480p", "1080p"],
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+  defaults: { router_model: "bytedance/seedance-2.5", generate_audio: true },
+  pricePerSecond: 0.23, // Mismo modelo que Wiro: ~0,23 USD/s a 720p. Medido 15-12-2026: 4 s a 480p = 0,415 USD (~0,10/s).
+  verified: true,
+  verifiedSources: [
+    "vulcano_get_guide — sección Seedance 2.5 via OpenRouter, actualizado 15-12-2026, probado en producción",
+  ],
+  notes:
+    "OpenRouter acepta `reference_audios` (URLs) en modelos que anuncian audio input (Seedance 2+). " +
+    "`reference_images` probado el 15-12-2026 (el clip reproduce la localización de referencia). " +
+    "Etiquetas `[Image n]` / `[Audio n]` como en Wiro. `generate_audio:true` obligatorio. " +
+    "Tarda más que Wiro (~5 min un clip de 4 s).",
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ImageRouter VÍA VULCANO (transporte por defecto, guía de Vulcano del 15-12-2026): el driver de
+// ImageRouter de Vulcano usa SOLO la primera imagen de `reference_images` (admite una) y NO envía
+// ningún audio de entrada → sin regla `audio`: la voz va descrita en el prompt. Vulcano no avisa si
+// se le manda algo que el modelo no usa, así que aquí no se declara lo que no llega.
+const VULCANO_IMAGEROUTER_NOTES =
+  "Vía Vulcano (imagerouter_dynamic): 1 sola imagen (la primera de reference_images, probado por " +
+  "Vulcano 15-12-2026) y sin audio de referencia (el driver no lo envía). Etiqueta de la imagen en el " +
+  "prompt sin convenio documentado: se usa «Image 1».";
+
+const MINIMAX_H3_VULCANO_IMAGEROUTER: R2VModelEntry = {
+  id: "minimax_h3_vulcano_imagerouter",
+  label: "MiniMax H3 (Vulcano · router imagerouter_dynamic)",
+  transport: "vulcano_imagerouter",
+  endpoint: "vulcano:imagerouter_dynamic/minimax/h3",
+  image: { field: "reference_images", template: "Image {n}", start: 1, max: 1, format: "url" },
+  durations: { min: 5, max: 15 },
+  resolutions: ["720p", "1080p"],
+  aspectRatios: ["9:16", "16:9", "1:1"],
+  defaults: { router_model: "minimax/h3" },
+  pricePerSecond: 0.13, // Medido 15-12-2026: 5 s a 1440x2560 = 0,65 USD (catálogo ImageRouter: 0,65-1,95 USD/vídeo).
+  verified: true, // Probado 15-12-2026: 5 s, 1440x2560 vertical, 0,65 USD.
+  verifiedSources: ["Guía de Vulcano «Vídeo y audio: qué se puede hacer ahora», 15-12-2026"],
+  notes: VULCANO_IMAGEROUTER_NOTES,
+};
+
+const SEEDANCE_25_VULCANO_IMAGEROUTER: R2VModelEntry = {
+  id: "seedance_25_vulcano_imagerouter",
+  label: "Seedance 2.5 (Vulcano · router imagerouter_dynamic)",
+  transport: "vulcano_imagerouter",
+  endpoint: "vulcano:imagerouter_dynamic/bytedance/seedance-2.5",
+  image: { field: "reference_images", template: "Image {n}", start: 1, max: 1, format: "url" },
+  durations: { min: 4, max: 30 },
+  resolutions: ["480p", "720p", "1080p"],
+  aspectRatios: ["9:16", "16:9", "1:1"],
+  defaults: { router_model: "bytedance/seedance-2.5" },
+  pricePerSecond: 0.11, // medido por Vulcano: 0,43 USD por 4 s a 480p
+  verified: true,
+  verifiedSources: ["Guía de Vulcano «Vídeo y audio: qué se puede hacer ahora», 15-12-2026 (probado 4 s a 480p)"],
+  notes: VULCANO_IMAGEROUTER_NOTES,
 };
 
 export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
@@ -314,6 +391,9 @@ export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
   [SEEDANCE_25_IMAGEROUTER.id]: SEEDANCE_25_IMAGEROUTER,
   [SEEDANCE_25_WIRO_DIRECT.id]: SEEDANCE_25_WIRO_DIRECT,
   [SEEDANCE_25_VULCANO_WIRO.id]: SEEDANCE_25_VULCANO_WIRO,
+  [SEEDANCE_25_VULCANO_OPENROUTER.id]: SEEDANCE_25_VULCANO_OPENROUTER,
+  [MINIMAX_H3_VULCANO_IMAGEROUTER.id]: MINIMAX_H3_VULCANO_IMAGEROUTER,
+  [SEEDANCE_25_VULCANO_IMAGEROUTER.id]: SEEDANCE_25_VULCANO_IMAGEROUTER,
 };
 
 /** Busca un modelo R2V por id; `null` si no existe (modelo sin soporte R2V: caso normal, no error). */
@@ -327,17 +407,20 @@ const R2V_TRANSPORT_SIBLING: Record<string, string> = {
   [GROK_IMAGINE_15_VULCANO.id]: GROK_IMAGINE_15_XAI.id,
   [SEEDANCE_25_WIRO_DIRECT.id]: SEEDANCE_25_VULCANO_WIRO.id,
   [SEEDANCE_25_VULCANO_WIRO.id]: SEEDANCE_25_WIRO_DIRECT.id,
+  [MINIMAX_H3_IMAGEROUTER.id]: MINIMAX_H3_VULCANO_IMAGEROUTER.id,
+  [MINIMAX_H3_VULCANO_IMAGEROUTER.id]: MINIMAX_H3_IMAGEROUTER.id,
+  [SEEDANCE_25_IMAGEROUTER.id]: SEEDANCE_25_VULCANO_IMAGEROUTER.id,
+  [SEEDANCE_25_VULCANO_IMAGEROUTER.id]: SEEDANCE_25_IMAGEROUTER.id,
 };
 
 /**
  * Transporte efectivo de un modelo, según `DEDALO_R2V_TRANSPORT` ("vulcano" por defecto, o "direct").
- * - `imagerouter`: sin alternativa registrada, ignora la variable de entorno.
+ * - `imagerouter`↔`vulcano_imagerouter`: igual que los demás pares (Vulcano por defecto).
  * - Pares direct/vulcano (`xai_direct`↔`vulcano_grok`, `wiro_direct`↔`vulcano_wiro`): con `env=vulcano`
  *   (o sin fijar) se prefiere vulcano; con `env=direct` se prefiere direct. Si el modelo concreto no
  *   tiene el hermano registrado en `R2V_TRANSPORT_SIBLING`, se queda con su propio transporte.
  */
 export function transportForModel(entry: R2VModelEntry): R2VTransport {
-  if (entry.transport === "imagerouter") return entry.transport;
   const mode = process.env.DEDALO_R2V_TRANSPORT === "direct" ? "direct" : "vulcano";
   const hasSibling = !!R2V_TRANSPORT_SIBLING[entry.id];
 
@@ -346,6 +429,9 @@ export function transportForModel(entry: R2VModelEntry): R2VTransport {
 
   if (entry.transport === "vulcano_wiro") return mode === "vulcano" || !hasSibling ? "vulcano_wiro" : "wiro_direct";
   if (entry.transport === "wiro_direct") return mode === "direct" || !hasSibling ? "wiro_direct" : "vulcano_wiro";
+
+  if (entry.transport === "vulcano_imagerouter") return mode === "vulcano" || !hasSibling ? "vulcano_imagerouter" : "imagerouter";
+  if (entry.transport === "imagerouter") return mode === "direct" || !hasSibling ? "imagerouter" : "vulcano_imagerouter";
 
   return entry.transport;
 }
@@ -367,22 +453,54 @@ export function resolveEntryForTransport(entry: R2VModelEntry): R2VModelEntry {
 /** Id de proveedor de voz (`CharacterVoice.voice_ids`) asociado a cada transporte. */
 export function providerIdForTransport(transport: R2VTransport): string {
   if (transport === "xai_direct" || transport === "vulcano_grok") return "xai";
-  if (transport === "imagerouter") return "imagerouter";
+  if (transport === "imagerouter" || transport === "vulcano_imagerouter") return "imagerouter";
   return "wiro"; // wiro_direct y vulcano_wiro comparten el mismo catálogo de voces de Wiro.
 }
 
 /**
- * Busca la entrada R2V a partir del modelo NATIVO ya en uso en el resto de Dédalo (p. ej.
- * `resolveEffectiveProduction(...).model`, que puede ser un id base como "grok-imagine-video-1.5" o,
- * en los routers, el `router_model` real — "bytedance/seedance-2-5-reference" — no el alias del router
- * como "wiroai_dynamic"). Las claves de `R2V_REGISTRY` son ids lógicos propios (`entry.id`), así que
- * esta función compara contra `defaults.model`/`defaults.router_model` de cada entrada, que SÍ guardan
- * el id nativo. `null` si el modelo no tiene ninguna entrada R2V (caso normal: sigue el flujo i2v/t2v
- * de siempre). Si hay varias entradas para el mismo modelo nativo (los pares wiro_direct/vulcano_wiro),
- * ya resuelve el transporte efectivo con `resolveEntryForTransport`.
+ * Busca la entrada R2V a partir del proveedor y modelo NATIVO ya en uso en el resto de Dédalo. Para
+ * routers (wiroai/openrouter/imagerouter), el modelo nativo es el `router_model` real (p. ej.
+ * "bytedance/seedance-2-5-reference" o "bytedance/seedance-2.5"); para modelos base, es el id del modelo
+ * (p. ej. "grok_imagine_video_15"). Las claves de `R2V_REGISTRY` son ids lógicos propios (`entry.id`),
+ * así que esta función compara contra `defaults.model`/`defaults.router_model` de cada entrada, que SÍ
+ * guardan el id nativo. `null` si el modelo no tiene ninguna entrada R2V (caso normal: sigue el flujo
+ * i2v/t2v de siempre). Si hay varias entradas para el mismo modelo nativo (los pares
+ * wiro_direct/vulcano_wiro), ya resuelve el transporte efectivo con `resolveEntryForTransport`.
+ *
+ * IMPORTANTE: para los routers, se necesita el `provider` además del modelo para distinguir entre:
+ * - `wiroai` + `bytedance/seedance-2-5-reference` → SEEDANCE_25_VULCANO_WIRO
+ * - `openrouter` + `bytedance/seedance-2.5` → SEEDANCE_25_VULCANO_OPENROUTER
+ * - `imagerouter` + `bytedance/seedance-2.5` → SEEDANCE_25_IMAGEROUTER
  */
-export function findR2VEntryByNativeModel(nativeModel: string | null | undefined): R2VModelEntry | null {
+export function findR2VEntryByNativeModel(opts: {
+  provider?: string | null;
+  model?: string | null;
+}): R2VModelEntry | null {
+  const { provider, model: nativeModel } = opts;
   if (!nativeModel) return null;
+
+  // Mapa explícito para routers (provider, router_model) → entry.id. Prioriza las rutas Vulcano (el
+  // transporte por defecto) sobre las directas, que solo se usan si DEDALO_R2V_TRANSPORT=direct.
+  const routerMap: Record<string, Record<string, string>> = {
+    wiroai: {
+      "bytedance/seedance-2-5-reference": SEEDANCE_25_VULCANO_WIRO.id,
+      // "bytedance/seedance-2-5" (sin "-reference") no tiene entrada R2V (plain 2.5 no soporta refs).
+    },
+    openrouter: {
+      "bytedance/seedance-2.5": SEEDANCE_25_VULCANO_OPENROUTER.id,
+    },
+    imagerouter: {
+      "bytedance/seedance-2.5": SEEDANCE_25_VULCANO_IMAGEROUTER.id,
+      "minimax/h3": MINIMAX_H3_VULCANO_IMAGEROUTER.id,
+    },
+  };
+
+  if (provider && routerMap[provider]?.[nativeModel]) {
+    const entry = R2V_REGISTRY[routerMap[provider][nativeModel]];
+    return entry ? resolveEntryForTransport(entry) : null;
+  }
+
+  // Modelos base (grok/gemini) o cualquier otro: búsqueda genérica por `defaults.model`.
   const match = Object.values(R2V_REGISTRY).find(
     (e) => e.defaults?.model === nativeModel || e.defaults?.router_model === nativeModel,
   );

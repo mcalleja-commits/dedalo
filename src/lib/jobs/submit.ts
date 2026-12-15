@@ -18,6 +18,7 @@ import type { JobPayload } from "@/lib/providers/types";
 import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
 import { resolveEffectiveProduction } from "@/lib/production";
+import { ensureVoiceReference } from "@/lib/voice-reference";
 import { findR2VEntryByNativeModel, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot } from "@/lib/r2v/compiler";
 
@@ -126,34 +127,109 @@ function adaptVulcanoGrokPayload(payload: JobPayload, entry: R2VModelEntry, prev
 }
 
 /**
- * HALLAZGO (ver informe de esta tarea): el payload que `compileShot` produce para el transporte
- * `vulcano_wiro` usa la forma GENÉRICA del registro R2V (`image`/`audio` como arrays bajo los
- * nombres de campo de la entrada, `extra_params.generateAudio`, sin alias de router) — no la forma
- * que `VulcanoVideoProvider.submit` (`providers/vulcano.ts`) realmente lee (`frame_image_url`,
- * `generate_audio`, `vulcano_provider`, `model` = alias del router, `router_model` = modelo real).
- * `compiler.ts`/`registry.ts` son de otro agente (no se tocan): el remapeo vive aquí. También
- * resuelve la cadena "continue" para este modelo: su entrada no tiene `supportsFirstFrame`, así que
- * `compileShot` NUNCA mete el fotograma anterior en el payload para él (ver doc-comment de
- * `buildPayload` en compiler.ts); aquí se inyecta igual que hace `resolveVideoFrame` para el flujo
- * normal, si no hay ya una imagen de referencia explícita.
+ * Adapta el payload del transporte `vulcano_openrouter` a lo que `VulcanoVideoProvider.submit` espera.
+ * OpenRouter vía Vulcano (15-12-2026): `reference_audios` (array de URLs) SÍ funciona para modelos que
+ * anuncian audio input (Seedance 2+); `reference_images` NO está confirmado en la guía → sin imagen refs
+ * en la entrada del registro, solo el fotograma inicial si el plano es i2v. `generate_audio:true`
+ * obligatorio.
+ */
+function adaptVulcanoOpenRouterPayload(payload: JobPayload, entry: R2VModelEntry, previousShotLastFrameUrl: string | null): JobPayload {
+  const out: JobPayload = { ...payload };
+
+  // Fotograma inicial (si el plano encadena): va en `frame_image_url` (body.image en el provider).
+  if (previousShotLastFrameUrl && !out.frame_image_url) {
+    out.frame_image_url = previousShotLastFrameUrl;
+  }
+
+  // `reference_images` (SIN VERIFICAR en OpenRouter, ver registry.ts) y `reference_audios` ya vienen
+  // como arrays de URLs del compilador; el provider los pasa tal cual a Vulcano.
+  const imageField = entry.image?.field;
+  if (imageField && out[imageField]) {
+    const refs = out[imageField];
+    out.reference_images = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
+  }
+  const audioField = entry.audio?.field;
+  if (audioField && out[audioField]) {
+    const refs = out[audioField];
+    out.reference_audios = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
+  }
+
+  // `generate_audio` OBLIGATORIO para OpenRouter (lo exige la guía).
+  if (out.generate_audio == null) out.generate_audio = true;
+
+  // Vulcano necesita el alias del router (config.model) además del modelo real (ya en `router_model`
+  // vía `R2VModelEntry.defaults`): ver `ROUTER_ALIAS.openrouter` en `vulcano/catalog.ts`.
+  out.vulcano_provider = "openrouter";
+  out.model = "openrouter_dynamic";
+
+  // Precio estimado ($/s observado en la guía) para el presupuesto.
+  if (entry.pricePerSecond != null && out.catalog_cost == null) {
+    const duration = typeof out.duration_seconds === "number" ? out.duration_seconds : 0;
+    out.catalog_cost = entry.pricePerSecond * duration;
+  }
+
+  return out;
+}
+
+/**
+ * Adapta el payload del transporte `vulcano_imagerouter` (ImageRouter vía Vulcano): una sola imagen
+ * de referencia (Vulcano usa la primera de `reference_images`) y ningún audio (su driver no lo envía).
+ * Si el plano encadena, el fotograma anterior va como `image` inicial.
+ */
+function adaptVulcanoImageRouterPayload(payload: JobPayload, entry: R2VModelEntry, previousShotLastFrameUrl: string | null): JobPayload {
+  const out: JobPayload = { ...payload };
+  if (previousShotLastFrameUrl && !out.frame_image_url) out.frame_image_url = previousShotLastFrameUrl;
+  const imageField = entry.image?.field;
+  if (imageField && out[imageField]) {
+    const refs = out[imageField];
+    out.reference_images = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string").slice(0, 1) : [];
+  }
+  delete out.reference_audios;
+  out.vulcano_provider = "imagerouter";
+  out.model = "imagerouter_dynamic";
+  if (entry.pricePerSecond != null && out.catalog_cost == null) {
+    const duration = typeof out.duration_seconds === "number" ? out.duration_seconds : 0;
+    out.catalog_cost = entry.pricePerSecond * duration;
+  }
+  return out;
+}
+
+/**
+ * Adapta el payload del transporte `vulcano_wiro` a lo que `VulcanoVideoProvider.submit` espera.
+ * Actualizado 15-12-2026: el gateway Vulcano ahora pasa los campos comunes `reference_images` +
+ * `reference_audios` directamente a Wiro (antes solo admitía 1 imagen + 1 audio en campos
+ * `image`/`audio`). El compilador produce el payload en formato genérico del registro R2V; aquí se
+ * remapea a la forma que el provider lee: `frame_image_url` (fotograma inicial si el plano encadena),
+ * `reference_images` + `reference_audios` (arrays de URLs), `generate_audio`, `vulcano_provider`,
+ * `model` = alias del router, `router_model` = modelo real. Los campos `duration_seconds`, `resolution`
+ * y `generate_audio:true` son OBLIGATORIOS para Wiro.
  */
 function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, previousShotLastFrameUrl: string | null): JobPayload {
   const out: JobPayload = { ...payload };
 
+  // Fotograma inicial (si el plano encadena con "continue"): va en `frame_image_url` (body.image en el
+  // provider), separado de reference_images. El compilador no lo mete en el payload para este modelo
+  // (supportsFirstFrame:false), así que lo inyectamos aquí si hace falta.
+  if (previousShotLastFrameUrl && !out.frame_image_url) {
+    out.frame_image_url = previousShotLastFrameUrl;
+  }
+
+  // `reference_images` y `reference_audios` ya vienen como arrays de URLs en el payload del compilador
+  // (el provider los pasa tal cual a Vulcano, que los forwarda a Wiro). Solo verificamos que estén bien.
   const imageField = entry.image?.field;
-  const imageRefs = imageField ? out[imageField] : undefined;
-  const firstImage = Array.isArray(imageRefs) ? imageRefs.find((v): v is string => typeof v === "string") : typeof imageRefs === "string" ? imageRefs : undefined;
-  out.frame_image_url = firstImage ?? previousShotLastFrameUrl ?? out.frame_image_url ?? null;
+  if (imageField && out[imageField]) {
+    const refs = out[imageField];
+    out.reference_images = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
+  }
 
   const audioField = entry.audio?.field;
-  const audioRefs = audioField ? out[audioField] : undefined;
-  if (Array.isArray(audioRefs)) out.reference_audio_urls = audioRefs.filter((v): v is string => typeof v === "string");
-  else if (typeof audioRefs === "string") out.reference_audio_urls = [audioRefs];
-
-  const extraParams = out["extra_params"];
-  if (extraParams && typeof extraParams === "object" && "generateAudio" in (extraParams as object)) {
-    out.generate_audio = Boolean((extraParams as Record<string, unknown>).generateAudio);
+  if (audioField && out[audioField]) {
+    const refs = out[audioField];
+    out.reference_audios = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
   }
+
+  // `generate_audio` OBLIGATORIO para Wiro (el modelo lo exige, no el gateway).
+  if (out.generate_audio == null) out.generate_audio = true;
 
   // Vulcano necesita el alias del router (config.model) además del modelo real (ya en `router_model`
   // vía `R2VModelEntry.defaults`): ver `ROUTER_ALIAS.wiroai` en `vulcano/catalog.ts`.
@@ -172,7 +248,7 @@ function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, prev
 }
 
 /** Resultado de resolver el payload real a enviar: ver doc-comment de `resolveR2VPayload`. */
-interface ResolvedSubmitPayload {
+export interface ResolvedSubmitPayload {
   payload: JobPayload;
   debug: Record<string, unknown>;
   /** Si viene, el envío debe fallar con `error_code:"blocked"` SIN llamar a ningún proveedor. */
@@ -189,7 +265,7 @@ interface ResolvedSubmitPayload {
  * normal (`resolveVideoFrame`), pero TODOS obtienen un `debug` genérico con su payload real (incluso
  * los de Vulcano de siempre).
  */
-async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
+export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
   if (job.kind !== "video" || !job.shot_id) {
     return { payload, debug: genericDebug(job, payload) };
   }
@@ -205,10 +281,20 @@ async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Pro
   if (!graph || !shot || !node) return legacy();
 
   const effective = resolveEffectiveProduction(shot, graph.series);
-  const r2vEntry = findR2VEntryByNativeModel(effective.model);
+  // Para routers, `effective.provider` es el router (wiroai/openrouter/imagerouter) y `effective.model`
+  // es el `router_model` real (bytedance/seedance-2-5-reference…); para modelos base, `provider` = grok/gemini.
+  const r2vEntry = findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model });
   if (!r2vEntry || r2vEntry.transport === "legacy") return legacy();
 
   const lines = graph.lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
+  // Voz por URL (Seedance): asegura el recorte de ≤ 8 s de cada personaje que habla (relleno perezoso
+  // para los que eligieron su voz antes de existir el recorte; se guarda en su ficha).
+  if (shot.audio_mode === "references" && r2vEntry.audio && r2vEntry.audio.format !== "voice_id") {
+    const speakerIds = new Set(lines.map((l) => l.character_id).filter((id): id is string => !!id));
+    graph.characters = await Promise.all(
+      graph.characters.map((c) => (speakerIds.has(c.id) ? ensureVoiceReference(job.series_id, c, (id, patch) => repo.updateCharacter(id, patch)) : c)),
+    );
+  }
   const previousFrame = previousShotLastFrame(shot, graph);
   const compiled = compileShot({ graph, node, shot, lines, modelId: r2vEntry.id, previousShotLastFrameUrl: previousFrame });
 
@@ -236,6 +322,8 @@ async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Pro
   let finalPayload: JobPayload = { ...payload, ...(compiled.payload as JobPayload) };
   if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, previousFrame);
   if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, previousFrame);
+  if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, previousFrame);
+  if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, previousFrame);
 
   const { prompt: _compiledPrompt, ...params } = compiled.payload as Record<string, unknown>;
   const debug: Record<string, unknown> = {

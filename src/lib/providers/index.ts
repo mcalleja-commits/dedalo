@@ -47,9 +47,10 @@ function hasVulcano(): boolean {
  * `findR2VEntryByNativeModel` en `src/lib/r2v/registry.ts`). `null` si no tiene entrada en el registro
  * (modelo normal de Vulcano, sin soporte R2V: cae al gating de siempre).
  */
-function r2vTransportFor(modelId?: string): Exclude<R2VTransport, "legacy"> | null {
+function r2vTransportFor(modelId?: string, provider?: string): Exclude<R2VTransport, "legacy"> | null {
   if (!modelId) return null;
-  const entry = findR2VEntryByNativeModel(modelId);
+  // Con el proveedor (router) se distingue p. ej. Seedance 2.5 de OpenRouter del de ImageRouter.
+  const entry = findR2VEntryByNativeModel({ provider: provider ?? null, model: modelId });
   if (!entry || entry.transport === "legacy") return null;
   return entry.transport;
 }
@@ -64,7 +65,7 @@ function r2vTransportFor(modelId?: string): Exclude<R2VTransport, "legacy"> | nu
  * Vulcano, fallback Mock).
  */
 export async function getVideoProvider(preferredProvider?: string, modelId?: string): Promise<VideoProvider> {
-  const r2vTransport = r2vTransportFor(modelId);
+  const r2vTransport = r2vTransportFor(modelId, preferredProvider);
   if (r2vTransport === "xai_direct") return new XaiDirectVideoProvider();
   if (r2vTransport === "imagerouter") return new ImageRouterVideoProvider();
   if (r2vTransport === "wiro_direct") return new WiroDirectVideoProvider();

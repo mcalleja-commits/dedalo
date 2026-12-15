@@ -71,6 +71,53 @@ const RUNNABLE_BASE_MODELS = new Set([
 /** Routers (catálogo dinámico vía listModels). */
 const ROUTER_PROVIDERS = ["wiroai", "imagerouter", "openrouter"] as const;
 
+/**
+ * Modelos de router EXTRA que el endpoint HTTP `model/Invoke {action:"listModels"}` no devuelve pero
+ * que SÍ son ejecutables (confirmado con el MCP de Vulcano, que tiene el catálogo completo). Se
+ * mezclan con lo que listModels devuelve, sin duplicar. Razón: el HTTP listModels es
+ * curado/parcial (p. ej. Wiro solo trae 20 modelos, 4 de vídeo, NO Seedance; OpenRouter trae 436,
+ * todos text-only), mientras que el MCP SÍ muestra Seedance en Wiro y OpenRouter. Verificado
+ * 15-12-2026 contra `vulcano_get_router_models` (MCP) y la guía oficial de Vulcano (probado en
+ * producción ese día).
+ */
+const EXTRA_ROUTER_MODELS: Record<string, RouterRow[]> = {
+  wiroai: [
+    // Seedance 2.5 Reference: confirmado `runnable:true` en el MCP (vulcano_get_router_models); el HTTP
+    // listModels NO lo trae (solo 20 modelos, 4 de vídeo, ninguno Seedance). Precio 0.42 USD output del
+    // catálogo MCP (post_generation).
+    {
+      id: "bytedance/seedance-2-5-reference",
+      name: "Seedance 2.5 Reference-to-Video",
+      capabilities: ["TextToVideo", "ImageToVideo"],
+      pricing: { output: 0.42, currency: "USD" },
+    },
+    // Seedance 2.5 (plain, sin "-reference"): el MCP también lo lista como `runnable`, pero sin
+    // capacidad de reference_images/reference_audios → no tiene entrada R2V (flujo legacy). Se añade
+    // igual para que aparezca en el selector de vídeo.
+    {
+      id: "bytedance/seedance-2-5",
+      name: "Seedance 2.5",
+      capabilities: ["TextToVideo", "ImageToVideo"],
+      pricing: { output: 0.42, currency: "USD" },
+    },
+  ],
+  openrouter: [
+    // Seedance 2.5 vía OpenRouter: confirmado `runnable:true` y `reference_audios` validado en producción
+    // (guía oficial Vulcano, 15-12-2026). El HTTP listModels trae 436 modelos, TODOS text-only (no
+    // devuelve ninguno de vídeo), pero el MCP y la guía sí confirman que Seedance 2.5 es ejecutable.
+    {
+      id: "bytedance/seedance-2.5",
+      name: "Seedance 2.5",
+      capabilities: ["TextToVideo", "ImageToVideo"],
+      pricing: { output: 0.42, currency: "USD" },
+    },
+  ],
+  imagerouter: [
+    // ImageRouter listModels SÍ trae Seedance 2.5 y MiniMax H3 (238 modelos, varios de vídeo), pero se
+    // deja aquí para documentar que son los que Dédalo usa y que el catálogo HTTP es fiable para este router.
+  ],
+};
+
 // ── Caché en memoria ───────────────────────────────────────────────────────
 interface CacheEntry<T> {
   at: number;
@@ -130,9 +177,18 @@ async function fetchRouterRows(router: string): Promise<RouterRow[]> {
     config: { provider: router, model: ROUTER_ALIAS[router] },
     action: "listModels",
   });
-  const data = (result.content as RouterRow[]) ?? [];
-  routerCache[router] = { at: Date.now(), data };
-  return data;
+  const fromHttp = (result.content as RouterRow[]) ?? [];
+  const extras = EXTRA_ROUTER_MODELS[router] ?? [];
+
+  // Mezcla los modelos del HTTP con los extras, sin duplicar por `id`.
+  const seen = new Set(fromHttp.map((r) => r.id));
+  const merged = [...fromHttp];
+  for (const extra of extras) {
+    if (!seen.has(extra.id)) merged.push(extra);
+  }
+
+  routerCache[router] = { at: Date.now(), data: merged };
+  return merged;
 }
 
 const flag = (v?: string | null) => v === "1" || v === "true";

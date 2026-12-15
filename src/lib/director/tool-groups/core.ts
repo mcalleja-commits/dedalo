@@ -333,9 +333,9 @@ export const CORE_TOOLS: ToolDef[] = [
         // `checkVoiceReferences` espera la clave de `R2V_REGISTRY`, no el modelo nativo del plano: se
         // resuelve con `findR2VEntryByNativeModel` (si no hay entrada R2V, se deja el id nativo tal
         // cual, que tampoco coincidirá con nada y se trata, correctamente, como "sin soporte de voz").
-        const effectiveModel = resolveEffectiveProduction(shot, g.series).model;
-        const r2vEntry = findR2VEntryByNativeModel(effectiveModel);
-        const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effectiveModel, speakers });
+        const effective = resolveEffectiveProduction(shot, g.series);
+        const r2vEntry = findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model });
+        const check = checkVoiceReferences({ modelId: r2vEntry?.id ?? effective.model, speakers });
         if (!check.ok) {
           const node = g.nodes.find((n) => n.id === shot.node_id);
           shotsVoiceNoRef.push({

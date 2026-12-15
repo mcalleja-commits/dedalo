@@ -53,7 +53,8 @@ export const R2V_PRICE_PER_SECOND: Record<string, number | null> = {
   grok_imagine_video_15_xai_direct: 0.08, // https://docs.grok.com/docs/models — tabla de precios, $0.080/sec.
   grok_imagine_video_15_vulcano: 0.08, // Mismo modelo que xai_direct, mismo precio (vulcano_get_guide, 15-12-2026).
   minimax_h3_imagerouter: null, // Catálogo de Vulcano: output 0.65 USD, unidad (¿por vídeo? ¿por segundo?) sin confirmar.
-  seedance_25_imagerouter: null, // Catálogo de Vulcano: output 1.2 USD, unidad sin confirmar.
+  seedance_25_imagerouter: null, // Catálogo de Vulcano: output 1.2 USD, unidad sin confirmar; medido 4s/480p ≈ 0.43 USD.
   seedance_25_wiro_direct: 0.23, // Coste real observado vía Vulcano (usage.total_cost), no un precio publicado por Wiro.
-  seedance_25_vulcano_wiro: 0.23, // Mismo modelo, mismo coste real observado (vulcano_get_guide, 12-12-2026).
+  seedance_25_vulcano_wiro: 0.23, // Actualizado 15-12-2026: mismo modelo, mismo coste (vulcano_get_guide).
+  seedance_25_vulcano_openrouter: 0.23, // Como Wiro a 720p; medido 15-12-2026: 4 s a 480p = 0,415 USD.
 };

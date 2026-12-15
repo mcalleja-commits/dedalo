@@ -369,7 +369,7 @@ export function estimateShotCost(shot: Shot, graph: Pick<SeriesGraph, "series">,
   // cuando está confirmado, ver `R2VModelEntry.pricePerSecond`/`verified` en `r2v/registry.ts`).
   const r2vPricePerSecond =
     modelCaps?.catalog_cost == null && modelCaps?.cost_per_second == null
-      ? (findR2VEntryByNativeModel(effective.model)?.pricePerSecond ?? null)
+      ? (findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model })?.pricePerSecond ?? null)
       : null;
   const videoCost =
     modelCaps?.catalog_cost != null

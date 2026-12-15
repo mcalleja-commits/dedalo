@@ -146,6 +146,15 @@ function routerVideoSize(resolution?: string | null): string {
   return resolution && /^\d+x\d+$/i.test(resolution) ? resolution.toLowerCase() : "auto";
 }
 
+/** Tamaños publicados por ImageRouter para minimax/h3 (los únicos que acepta), por ratio. */
+const MINIMAX_H3_SIZES: Record<string, string> = {
+  "9:16": "1440x2560",
+  "16:9": "2560x1440",
+  "1:1": "1440x1440",
+  "3:4": "1440x1920",
+  "4:3": "1920x1440",
+};
+
 /**
  * Dimensiones píxel (width/height) a partir de la resolución ("720p", "480p"… o ya "ANCHOxALTO")
  * y el aspect ratio ("9:16", "16:9"). Muchos modelos de ImageRouter (seedance, kling, veo, wan…)
@@ -170,7 +179,8 @@ function routerVideoDimensions(resolution?: string | null, aspectRatio?: string 
     height = shortSide;
     width = Math.round((shortSide * rw) / rh);
   }
-  return { width: width - (width % 2), height: height - (height % 2) };
+  // Al par HACIA ARRIBA: 480·16/9 = 853,3 → 854 (el tamaño estándar; 852 lo rechaza Seedance 2.5).
+  return { width: width + (width % 2), height: height + (height % 2) };
 }
 
 /**
@@ -179,7 +189,8 @@ function routerVideoDimensions(resolution?: string | null, aspectRatio?: string 
  *
  *   grok        → resolution tal cual ("480p"); duration_seconds; aspect_ratio; image = 1 fotograma. Sin router.
  *                 Grok Imagine Video 1.5 ya genera audio+diálogo NATIVO sin pedir nada.
- *   wiroai      → modelo real (owner/slug, p. ej. "alibaba/happywan") en `model`; resolution en MAYÚSCULA (480P/720P/1080P).
+ *   wiroai      → modelo real (owner/slug, p. ej. "alibaba/happywan") en `model`; resolution en MAYÚSCULA (480P/720P/1080P),
+ *                 salvo Seedance (bytedance/*), que la exige en minúscula.
  *   imagerouter → modelo real en `model` (no `router_model`); duración en `seconds`; `size` ('auto' | ANCHOxALTO), NO `resolution`.
  *   openrouter  → modelo real en `model`; aspect_ratio/duration_seconds estándar.
  *
@@ -189,7 +200,11 @@ function applyVideoProviderParams(provider: string, body: Record<string, unknown
   switch (provider) {
     case "wiroai":
       if (job.router_model) body.model = job.router_model;
-      if (job.resolution) body.resolution = job.resolution.toUpperCase();
+      // Los modelos antiguos de Wiro piden MAYÚSCULA (480P); Seedance de ByteDance la exige en
+      // minúscula («resolution must be one of: 480p, 720p, 1080p», probado el 15-12-2026).
+      if (job.resolution) {
+        body.resolution = /^bytedance\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
+      }
       if (job.generate_audio) body.generate_audio = true;
       break;
     case "imagerouter": {
@@ -200,8 +215,10 @@ function applyVideoProviderParams(provider: string, body: Record<string, unknown
       delete body.resolution; // usa `size` / width+height, no `resolution`
       const rm = (job.router_model ?? "").toLowerCase();
       if (/minimax/.test(rm)) {
-        // minimax exige size 'auto' y RECHAZA combinaciones width/height explícitas.
-        body.size = routerVideoSize(job.resolution);
+        // minimax RECHAZA width/height explícitos y solo admite sus tamaños publicados
+        // (api.imagerouter.io/v1/models). Con 'auto' sale APAISADO (2560x1440, probado el 15-12-2026),
+        // así que se elige por ratio el tamaño publicado que corresponde; 'auto' solo si no hay.
+        body.size = MINIMAX_H3_SIZES[normalizeRatio(job.aspect_ratio)] ?? routerVideoSize(job.resolution);
       } else {
         // El resto (seedance, kling, veo, wan…) EXIGE width y height explícitos; damos ambos
         // (más `size` = ANCHOxALTO) calculados desde resolución + ratio → vídeo vertical real.
@@ -305,13 +322,24 @@ export class VulcanoVideoProvider implements VideoProvider {
     // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
     applyVideoProviderParams(provider, body, job, duration);
 
-    // R2V: reference images y audio (Grok 1.5 vía Vulcano, otros modelos que lo soporten en el futuro).
+    // R2V: reference images y audio (Grok 1.5, Seedance 2.5 Reference vía Wiro, Seedance 2.5 vía OpenRouter,
+    // otros modelos que lo soporten). Actualizado 15-12-2026: Vulcano forwarda estos campos comunes a los
+    // drivers que los acepten (Grok, Wiro, OpenRouter para audio en modelos Seedance 2+).
     if (job.reference_images && Array.isArray(job.reference_images) && job.reference_images.length > 0) {
       body.reference_images = job.reference_images;
     }
     if (job.reference_audios && Array.isArray(job.reference_audios) && job.reference_audios.length > 0) {
       body.reference_audios = job.reference_audios;
     }
+
+    // Campos de referencia adicionales (last_frame, video, audio/audio_url, task, previous_job_id) que la
+    // guía menciona como comunes pero que hoy Dédalo no usa: se pasarían aquí si el job los trajera.
+    if (job.last_frame) body.last_frame = job.last_frame;
+    if (job.video) body.video = job.video;
+    if (job.audio) body.audio = job.audio;
+    if (job.audio_url) body.audio_url = job.audio_url;
+    if (job.task) body.task = job.task;
+    if (job.previous_job_id) body.previous_job_id = job.previous_job_id;
 
     const result = await callVulcano(base ? "model/ImageToVideo" : "model/TextToVideo", body);
     const extId = result.async_job_struct?.id != null ? String(result.async_job_struct.id) : undefined;

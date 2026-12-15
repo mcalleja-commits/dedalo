@@ -26,7 +26,7 @@ assert.equal(getR2VModel("grok_imagine_video_15"), null);
 assert.equal(getR2VModel("grok_imagine_video_15_lite"), null);
 
 // findR2VEntryByNativeModel: encuentra la entrada Vulcano para el modelo nativo "grok_imagine_video_15".
-const foundGrok = findR2VEntryByNativeModel("grok_imagine_video_15");
+const foundGrok = findR2VEntryByNativeModel({ provider: "grok", model: "grok_imagine_video_15" });
 assert.ok(foundGrok, "debe encontrar una entrada para grok_imagine_video_15");
 assert.equal(foundGrok.id, "grok_imagine_video_15_vulcano", "por defecto debe ser la entrada vulcano");
 

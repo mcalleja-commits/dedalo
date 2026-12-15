@@ -83,11 +83,11 @@ const { maria, beekeeper, sinVoz, node, makeShot, makeGraph } = await import("./
   assert.equal(plan.items.some((i) => i.alias === "ghost"), false);
 }
 
-// Exceso de referencias: Seedance vía Wiro admite como máximo 1 imagen por petición.
+// Exceso de referencias: ImageRouter vía Vulcano usa como máximo 1 imagen por petición.
 {
   const shot = makeShot({ description: "@maria looks at @beekeeper." });
   const graph = makeGraph({ shots: [shot] });
-  const plan = planShotReferences({ graph, node, shot, modelId: "seedance_25_vulcano_wiro" });
+  const plan = planShotReferences({ graph, node, shot, modelId: "seedance_25_vulcano_imagerouter" });
   assert.ok(plan.warnings.some((w) => w.code === "max_refs_exceeded"));
   const tagged = plan.items.filter((i) => i.tag);
   assert.equal(tagged.length, 1, "solo la primera referencia debe recibir etiqueta");

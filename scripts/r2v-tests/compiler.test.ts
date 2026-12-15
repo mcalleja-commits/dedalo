@@ -9,7 +9,8 @@ const { maria, beekeeper, sinVoz, node, makeShot, makeLine, makeGraph } = await 
 
 const XAI = "grok_imagine_video_15_xai_direct";
 const GROK_VULCANO = "grok_imagine_video_15_vulcano";
-const SEEDANCE_WIRO = "seedance_25_vulcano_wiro"; // max 1 referencia de imagen.
+const SEEDANCE_WIRO = "seedance_25_vulcano_wiro"; // [Image n] hasta 30, [Audio n] hasta 10 (arrays de URLs).
+const SEEDANCE_IR_VULCANO = "seedance_25_vulcano_imagerouter"; // Vulcano usa solo la 1.ª imagen y nada de audio.
 const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el registro.
 
 // 1) Alias repetido reutiliza su etiqueta.
@@ -51,11 +52,12 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
   assert.ok(compiled.prompt.includes("@ghost"));
 }
 
-// 4) Exceso de referencias trunca con aviso (Seedance vía Wiro: máximo 1 imagen).
+// 4) Exceso de referencias trunca con aviso (ImageRouter vía Vulcano: máximo 1 imagen).
 {
+  const SEEDANCE_IMAGEROUTER = SEEDANCE_IR_VULCANO;
   const shot = makeShot({ description: "@maria looks at @beekeeper." });
   const graph = makeGraph({ shots: [shot] });
-  const compiled = compileShot({ graph, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  const compiled = compileShot({ graph, node, shot, lines: [], modelId: SEEDANCE_IMAGEROUTER });
   assert.ok(compiled.warnings.some((w) => w.toLowerCase().includes("máximo")));
   const tagged = compiled.refs.filter((r) => r.tag);
   assert.equal(tagged.length, 1);
@@ -155,8 +157,8 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
 
 console.log("compiler.test.ts OK");
 
-// 9) Voz por referencia: narración con personaje cuenta como voz; límite de voces por modelo;
-// Seedance vía Vulcano (max 1) recibe UNA URL suelta, no un array.
+// 9) Voz por referencia: narración con personaje cuenta como voz; Seedance vía Vulcano (Wiro) recibe
+// `reference_audios` como array de URLs y admite varias voces; ImageRouter vía Vulcano no admite audio.
 {
   const narr = makeLine({ id: "line_n", kind: "narration", character_id: maria.id, text: "Aquel verano todo cambió." });
   const shot = makeShot({ id: "shot_n", description: "Wide shot of the hives.", audio_mode: "references" });
@@ -166,16 +168,33 @@ console.log("compiler.test.ts OK");
   assert.ok(x.prompt.includes("speaks using <AUDIO_0>"));
 
   const s = compileShot({ graph, node, shot, lines: [narr], modelId: SEEDANCE_WIRO });
-  assert.equal(s.payload.audio, "https://cdn.example.com/maria-voice.mp3", "max 1 → URL suelta");
+  assert.deepEqual(s.payload.reference_audios, ["https://cdn.example.com/maria-voice.mp3"], "Wiro: array de URLs");
+  assert.equal("audio" in s.payload, false);
   assert.ok(s.prompt.includes("speaks using [Audio 1]"));
 
   const two = makeShot({ id: "shot_2v", description: "@maria and @beekeeper talk.", audio_mode: "references" });
   const l1 = makeLine({ id: "l1", character_id: maria.id, text: "Hola." });
   const l2 = makeLine({ id: "l2", character_id: beekeeper.id, text: "Buenas." });
+  const beeVoz = { ...beekeeper, voice: { sample_url: "https://cdn.example.com/bee-voice.mp3", voice_ids: { xai: "rex" } } };
   const g2 = makeGraph({ shots: [two], lines: [l1, l2] });
-  const over = compileShot({ graph: g2, node, shot: two, lines: [l1, l2], modelId: SEEDANCE_WIRO });
-  assert.ok(over.blockers.some((b) => b.includes("admite 1 voz")), "más voces que el máximo del modelo debe bloquear");
-  assert.equal("audio" in over.payload, false);
+  g2.characters = g2.characters.map((c) => (c.id === beekeeper.id ? beeVoz : c));
+  const both = compileShot({ graph: g2, node, shot: two, lines: [l1, l2], modelId: SEEDANCE_WIRO });
+  assert.deepEqual(both.blockers, [], "Wiro admite varias voces");
+  assert.equal((both.payload.reference_audios as string[]).length, 2);
+  assert.ok(both.prompt.includes("[Audio 1]") && both.prompt.includes("[Audio 2]"));
+
+  const ir = compileShot({ graph, node, shot: { ...shot, audio_mode: "model" }, lines: [narr], modelId: SEEDANCE_IR_VULCANO });
+  assert.equal("reference_audios" in ir.payload, false, "ImageRouter vía Vulcano no lleva audio");
+  assert.ok(ir.prompt.includes("Aquel verano todo cambió."), "la narración sigue en el texto");
+}
+
+// 9b) Plano SIN ratio ni resolución propios: hereda los de la serie (9:16), no el primero de la lista
+// del modelo (en Grok es «1:1» → salía vídeo cuadrado).
+{
+  const shot = { ...makeShot({ id: "shot_ar", description: "@maria smiles." }), aspect_ratio: null, resolution: null };
+  const graph = makeGraph({ shots: [shot] });
+  const g = compileShot({ graph, node, shot, lines: [], modelId: GROK_VULCANO });
+  assert.equal(g.payload.aspect_ratio, "9:16", "Grok debe heredar el ratio de la serie");
 }
 
 // 10) Plan de voces (fila «Audio» del panel Referencias): etiqueta y valor solo si se adjunta.
