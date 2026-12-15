@@ -8,6 +8,7 @@ const { compileShot } = await import("@/lib/r2v/compiler");
 const { maria, beekeeper, sinVoz, node, makeShot, makeLine, makeGraph } = await import("./_fixtures");
 
 const XAI = "grok_imagine_video_15_xai_direct";
+const GROK_VULCANO = "grok_imagine_video_15_vulcano";
 const SEEDANCE_WIRO = "seedance_25_vulcano_wiro"; // max 1 referencia de imagen.
 const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el registro.
 
@@ -62,6 +63,7 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
 
 // 5) Desplazamiento de xAI: el fotograma inicial ocupa <IMAGE_0> y las referencias empiezan en 1.
 {
+  process.env.DEDALO_R2V_TRANSPORT = "direct"; // Force xai_direct, not vulcano_grok (default).
   const shot = makeShot({ transition: "continue", description: "@maria smiles." });
   const graph = makeGraph({ shots: [shot] });
   const compiled = compileShot({
@@ -76,6 +78,7 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
   const images = compiled.payload.reference_images as { url: string }[];
   assert.equal(images[0].url, "https://cdn.example.com/prev-last-frame.png");
   assert.equal(images[1].url, maria.sheet_url);
+  delete process.env.DEDALO_R2V_TRANSPORT;
 }
 
 // 6) Modelo sin soporte R2V: refs:[] sin excepción (se mantiene el flujo de siempre).
@@ -194,3 +197,84 @@ console.log("compiler.test.ts OK");
   assert.equal(legacy.voices[0].attached, false);
   assert.equal(legacy.voices[0].sample_url, "https://cdn.example.com/maria-voice.mp3");
 }
+
+// 11) Grok via Vulcano: 2 speakers produce reference_audios as wrapped objects (compiler output), prompt with <AUDIO_0>/<AUDIO_1>.
+{
+  const two = makeShot({ id: "shot_gv", description: "@maria and @beekeeper talk.", audio_mode: "references" });
+  const l1 = makeLine({ id: "lgv1", character_id: maria.id, text: "Hola." });
+  const l2 = makeLine({ id: "lgv2", character_id: beekeeper.id, text: "Buenas." });
+  const g = makeGraph({ shots: [two], lines: [l1, l2] });
+  const compiled = compileShot({ graph: g, node, shot: two, lines: [l1, l2], modelId: GROK_VULCANO });
+
+  // El compilador produce [{voice_id: "eve"}, {voice_id: "rex"}] porque format: "voice_id"
+  const audios = compiled.payload.reference_audios as Array<{ voice_id: string }>;
+  assert.ok(Array.isArray(audios), "reference_audios debe ser array");
+  assert.equal(audios.length, 2);
+  assert.deepEqual(audios, [{ voice_id: "eve" }, { voice_id: "rex" }]);
+
+  // El prompt usa <AUDIO_0> y <AUDIO_1>
+  assert.ok(compiled.prompt.includes("speaks using <AUDIO_0>"));
+  assert.ok(compiled.prompt.includes("speaks using <AUDIO_1>"));
+
+  // Voices plan
+  assert.equal(compiled.voices.length, 2);
+  assert.equal(compiled.voices[0].tag, "<AUDIO_0>");
+  assert.equal(compiled.voices[0].value, "eve");
+  assert.equal(compiled.voices[1].tag, "<AUDIO_1>");
+  assert.equal(compiled.voices[1].value, "rex");
+}
+
+// 12) Grok via Vulcano: max 3 voices blocker.
+{
+  // Necesitamos 4 personajes con voces para superar el límite de 3
+  const char3: typeof maria = {
+    ...maria,
+    id: "char_3",
+    name: "Third",
+    alias: "third",
+    voice: { voice_ids: { xai: "luna" } },
+  };
+  const char4: typeof maria = {
+    ...maria,
+    id: "char_4",
+    name: "Fourth",
+    alias: "fourth",
+    voice: { voice_ids: { xai: "sirius" } },
+  };
+
+  const shot = makeShot({ id: "shot_4v", description: "Four people talk.", audio_mode: "references" });
+  const l1 = makeLine({ id: "l4v1", character_id: maria.id, text: "1" });
+  const l2 = makeLine({ id: "l4v2", character_id: beekeeper.id, text: "2" });
+  const l3 = makeLine({ id: "l4v3", character_id: char3.id, text: "3" });
+  const l4 = makeLine({ id: "l4v4", character_id: char4.id, text: "4" });
+
+  const graph = makeGraph({
+    characters: [maria, beekeeper, char3, char4],
+    shots: [shot],
+    lines: [l1, l2, l3, l4],
+  });
+
+  const compiled = compileShot({ graph, node, shot, lines: [l1, l2, l3, l4], modelId: GROK_VULCANO });
+  assert.ok(compiled.blockers.some((b) => b.includes("admite 3 voz")), "4 voces deben bloquear (max 3)");
+  assert.equal("reference_audios" in compiled.payload, false);
+}
+
+// 13) Grok via Vulcano: image refs with <IMAGE_0>, plain URL array (not wrapped).
+{
+  const shot = makeShot({ id: "shot_gi", description: "@maria and @beekeeper" });
+  const graph = makeGraph({ shots: [shot] });
+  const compiled = compileShot({ graph, node, shot, lines: [], modelId: GROK_VULCANO });
+
+  const images = compiled.payload.reference_images as string[];
+  assert.ok(Array.isArray(images), "reference_images debe ser array de URLs planas");
+  assert.equal(images.length, 2);
+  // Orden de primera mención: maria, luego beekeeper
+  assert.equal(images[0], maria.sheet_url);
+  assert.equal(images[1], beekeeper.sheet_url);
+
+  // Tags empiezan en 0
+  assert.equal(compiled.aliasMap.maria, "<IMAGE_0>");
+  assert.equal(compiled.aliasMap.beekeeper, "<IMAGE_1>");
+}
+
+console.log("compiler.test.ts OK");

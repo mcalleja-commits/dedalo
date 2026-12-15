@@ -305,6 +305,14 @@ export class VulcanoVideoProvider implements VideoProvider {
     // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
     applyVideoProviderParams(provider, body, job, duration);
 
+    // R2V: reference images y audio (Grok 1.5 vía Vulcano, otros modelos que lo soporten en el futuro).
+    if (job.reference_images && Array.isArray(job.reference_images) && job.reference_images.length > 0) {
+      body.reference_images = job.reference_images;
+    }
+    if (job.reference_audios && Array.isArray(job.reference_audios) && job.reference_audios.length > 0) {
+      body.reference_audios = job.reference_audios;
+    }
+
     const result = await callVulcano(base ? "model/ImageToVideo" : "model/TextToVideo", body);
     const extId = result.async_job_struct?.id != null ? String(result.async_job_struct.id) : undefined;
     if (!extId) throw new Error("Vulcano no devolvió async_job_struct.id para el vídeo");
@@ -406,10 +414,12 @@ export class VulcanoImageProvider implements ImageProvider {
 }
 
 /**
- * Cuerpo HTTP de `model/TextToSpeech` (ElevenLabs vía Vulcano). Pura (sin red) para poder probarla
- * desde `scripts/r2v-tests/voice.test.ts`. El nombre de modelo del catálogo es `"elevenlabs"` (NO
- * `"elevenlabs_tts"`: ese id no existe y hacía fallar la llamada real); el motor (p. ej. `"eleven_v3"`)
- * viaja en `job.engine`, y el voice_id elegido en `job.voiceId` → `payload.id`.
+ * Cuerpo HTTP de `model/TextToSpeech` (ElevenLabs vía Vulcano, voz de catálogo). El nombre de modelo
+ * del catálogo es `"elevenlabs"` (NO `"elevenlabs_tts"`: ese id no existe y hacía fallar la llamada
+ * real); el motor (p. ej. `"eleven_v3"`) viaja en `job.engine`, y el voice_id elegido en `job.voiceId`
+ * → `payload.id`. Sin consumidor propio hoy (la muestra de voz de un personaje usa `designVoice` /
+ * Voice Design, más abajo); se deja por si una generación de TTS de catálogo (no Voice Design) vuelve
+ * a hacer falta.
  */
 /** Etiquetas de interpretación de ElevenLabs v3 (`[Galician accent]`, `[whispers]`…). */
 const V3_TAG_RE = /\[[^\]\n]{1,80}\]\s*/g;
@@ -484,4 +494,81 @@ export class VulcanoAudioProvider implements AudioProvider {
     }
     return { status: "running" };
   }
+}
+
+/**
+ * Cuerpo HTTP de `model/VoiceDesign` (ElevenLabs Voice Design vía Vulcano, ver `design_character_voice`
+ * en `director/tool-groups/voice.ts`): crea la voz DESDE la descripción (`prompt`, en inglés) y
+ * devuelve 3 previews a partir de `text` (la muestra en personaje) — nunca se guarda en ElevenLabs
+ * (la cuenta de empresa tiene slots limitados), así que NUNCA lleva `name` ni `generated_voice_id`
+ * (eso sería la segunda llamada que fija la voz, que aquí no se hace jamás). Pura (sin red) para
+ * `scripts/r2v-tests/voice.test.ts`.
+ */
+export function buildVoiceDesignBody(opts: { prompt: string; text: string }): Record<string, unknown> {
+  return {
+    config: { provider: "elevenlabs", model: "elevenlabs" },
+    prompt: opts.prompt,
+    text: opts.text,
+  };
+}
+
+export interface VoiceDesignResponse {
+  content?: {
+    text?: string;
+    previews?: { generated_voice_id?: string; audio_url?: string; duration_secs?: number }[];
+  };
+  usage?: { total_cost?: number };
+  execution_id?: string;
+}
+
+/**
+ * Llama a `model/VoiceDesign`: SÍNCRONA (confirmado en real, ~6s), devuelve 3 previews con URL
+ * temporal (firmada, caduca) y duración. Vulcano reporta coste 0 para esta llamada.
+ */
+export async function designVoice(opts: { prompt: string; text: string }): Promise<VoiceDesignResponse> {
+  const body = buildVoiceDesignBody(opts);
+  const result = await callVulcano("model/VoiceDesign", body);
+  return result as unknown as VoiceDesignResponse;
+}
+
+/**
+ * Respuesta cruda de Vulcano `model/getVoices`: un objeto con claves numéricas en string ("0", "1", …),
+ * cada una con la ficha de una voz.
+ */
+export interface VulcanoVoiceEntry {
+  id: string;
+  name: string;
+  language: string;
+  gender: string;
+  engines: string[];
+  type: string;
+}
+
+export interface VulcanoVoiceNormalized {
+  id: string;
+  name: string;
+  language: string;
+  gender: string;
+}
+
+/**
+ * Lista las voces de un proveedor (hoy solo `"grok"`, TTS de xAI) desde Vulcano, normalizada: array de
+ * `{id, name, language, gender}`. Gratis, sin generación real. `gender` vuelve VACÍO en la respuesta de
+ * Vulcano (confirmado el 15-12-2026): el merge con nuestro análisis estático (`voices-xai.ts`) se hace
+ * en `voices-xai-live.ts`, NO aquí. Timeout corto (5 s): si falla, el merge cae al catálogo estático.
+ */
+export async function listVulcanoVoices(provider: "grok"): Promise<VulcanoVoiceNormalized[]> {
+  const body = { config: { provider, model: "grok_tts" } };
+  const result = await callVulcano("model/getVoices", body);
+
+  // La respuesta es un objeto con claves numéricas ("0", "1", …), no un array directo.
+  const entries = result as unknown as Record<string, VulcanoVoiceEntry>;
+  const voices: VulcanoVoiceNormalized[] = [];
+  for (const key of Object.keys(entries)) {
+    const v = entries[key];
+    if (v && typeof v === "object" && v.id) {
+      voices.push({ id: v.id, name: v.name, language: v.language || "multilingual", gender: v.gender || "" });
+    }
+  }
+  return voices;
 }

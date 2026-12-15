@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 
 register("./_alias-loader.mjs", import.meta.url);
 
-const { R2V_REGISTRY, getR2VModel, transportForModel, providerIdForTransport } = await import("@/lib/r2v/registry");
+const { R2V_REGISTRY, getR2VModel, transportForModel, providerIdForTransport, findR2VEntryByNativeModel } = await import("@/lib/r2v/registry");
 
-// Las 5 entradas pedidas existen.
+// Las 6 entradas pedidas existen.
 const expectedIds = [
   "grok_imagine_video_15_xai_direct",
+  "grok_imagine_video_15_vulcano",
   "minimax_h3_imagerouter",
   "seedance_25_imagerouter",
   "seedance_25_wiro_direct",
@@ -19,15 +20,25 @@ for (const id of expectedIds) {
   assert.equal(getR2VModel(id)?.id, id);
 }
 
-// Modelo sin soporte R2V: no existe, no lanza.
+// Modelo sin soporte R2V (el NON-lite base de Vulcano): no existe, no lanza.
 assert.equal(getR2VModel("grok_imagine_video_15"), null);
+// Lite tampoco (contradicción entre tool y guía, ver registry.ts).
+assert.equal(getR2VModel("grok_imagine_video_15_lite"), null);
 
-// xAI directo: ignora la variable de entorno, siempre "xai_direct".
-const xai = getR2VModel("grok_imagine_video_15_xai_direct")!;
-delete process.env.DEDALO_R2V_TRANSPORT;
-assert.equal(transportForModel(xai), "xai_direct");
+// findR2VEntryByNativeModel: encuentra la entrada Vulcano para el modelo nativo "grok_imagine_video_15".
+const foundGrok = findR2VEntryByNativeModel("grok_imagine_video_15");
+assert.ok(foundGrok, "debe encontrar una entrada para grok_imagine_video_15");
+assert.equal(foundGrok.id, "grok_imagine_video_15_vulcano", "por defecto debe ser la entrada vulcano");
+
+// Grok: xai_direct <-> vulcano_grok según DEDALO_R2V_TRANSPORT.
+const xaiDirect = getR2VModel("grok_imagine_video_15_xai_direct")!;
+const vulcanoGrok = getR2VModel("grok_imagine_video_15_vulcano")!;
+delete process.env.DEDALO_R2V_TRANSPORT; // por defecto: "vulcano"
+assert.equal(transportForModel(xaiDirect), "vulcano_grok", "sin env, xai_direct debe preferir vulcano_grok");
+assert.equal(transportForModel(vulcanoGrok), "vulcano_grok");
 process.env.DEDALO_R2V_TRANSPORT = "direct";
-assert.equal(transportForModel(xai), "xai_direct");
+assert.equal(transportForModel(xaiDirect), "xai_direct");
+assert.equal(transportForModel(vulcanoGrok), "xai_direct", "con env=direct, vulcano_grok debe caer a xai_direct");
 delete process.env.DEDALO_R2V_TRANSPORT;
 
 // ImageRouter: única entrada registrada, también ignora la variable de entorno.
@@ -49,6 +60,7 @@ delete process.env.DEDALO_R2V_TRANSPORT;
 
 // providerIdForTransport: mapeo a los ids de proveedor que usa CharacterVoice.voice_ids.
 assert.equal(providerIdForTransport("xai_direct"), "xai");
+assert.equal(providerIdForTransport("vulcano_grok"), "xai");
 assert.equal(providerIdForTransport("imagerouter"), "imagerouter");
 assert.equal(providerIdForTransport("wiro_direct"), "wiro");
 assert.equal(providerIdForTransport("vulcano_wiro"), "wiro");

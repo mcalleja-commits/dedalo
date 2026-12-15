@@ -1,7 +1,7 @@
 "use client";
 import { create } from "zustand";
 import type { SeriesGraph, Job, JobBatch } from "@/lib/types";
-import type { DirectorEvent, DirectorStatus, ChatTurn, OptionsVariant } from "@/lib/director/events";
+import type { DirectorEvent, DirectorStatus, ChatTurn, OptionItem, OptionsVariant } from "@/lib/director/events";
 import { runToolWithConfirm, type ToolOptionsRequest, type ToolOutcome } from "@/lib/tools-client";
 
 /** Parte de texto (markdown) de un turno del asistente en curso. */
@@ -24,7 +24,7 @@ export interface StepPart {
 export interface OptionsPart {
   kind: "options";
   question: string;
-  options: { label: string; description?: string; image_url?: string }[];
+  options: OptionItem[];
   variant?: OptionsVariant;
 }
 

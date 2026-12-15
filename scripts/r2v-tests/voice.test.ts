@@ -1,9 +1,11 @@
-// Tests de la muestra de voz de un personaje (ElevenLabs `eleven_v3` vía Vulcano, paso 3 de la skill):
-// funciones PURAS de `src/lib/voice-sample.ts` y `src/lib/providers/vulcano.ts` (`buildTtsBody`), sin
-// Repo ni motor de jobs (mismo motivo que `cover.test.ts`: importar `tool-groups/*.ts` o
-// `jobs/engine.ts` desde node revienta). La fusión que persiste el resultado en `Character.voice`
-// (`jobs/targets.ts`, target `{entity:"character", field:"voice_sample_url"}`) también es pura
-// (`mergeVoiceSample`): se prueba aquí directamente, sin montar un Repo falso.
+// Tests de la muestra de voz de un personaje (ElevenLabs Voice Design vía Vulcano, paso 3 de la
+// skill): funciones PURAS de `src/lib/voice-design.ts` y `src/lib/providers/vulcano.ts`
+// (`buildVoiceDesignBody`), sin Repo ni motor de jobs (mismo motivo que `cover.test.ts`: importar
+// `tool-groups/*.ts` o `jobs/engine.ts` desde node revienta). Cubre: el cuerpo HTTP NUNCA lleva
+// `name`/`generated_voice_id` (la voz nunca se guarda en ElevenLabs, ver cabecera de
+// `director/tool-groups/voice.ts`), la validación de `voice_prompt`/`sample_text`, el mapeo de una
+// respuesta real de Vulcano (fixture, ver AGENTS.md del encargo) a `design.previews`, y las dos
+// fusiones puras (guardar 3 previews / elegir una).
 // Ejecutar: node scripts/r2v-tests/voice.test.ts
 import { register } from "node:module";
 import assert from "node:assert/strict";
@@ -11,162 +13,145 @@ import assert from "node:assert/strict";
 register("./_alias-loader.mjs", import.meta.url);
 
 const {
-  ELEVEN_V3_ENGINE,
-  ELEVEN_V3_COST_PER_1000_CHARS,
-  estimateVoiceSampleCostUsd,
-  validateSampleText,
-  pickDefaultVoiceId,
-  composeDefaultSampleText,
-  decideVoiceSampleAction,
-  mergeVoiceSample,
-  buildV3Tag,
-} = await import("@/lib/voice-sample");
-const { buildTtsBody } = await import("@/lib/providers/vulcano");
-const { VOICES } = await import("@/lib/voices");
+  VOICE_PROMPT_MIN_CHARS,
+  VOICE_PROMPT_MAX_CHARS,
+  VOICE_SAMPLE_TEXT_MIN_CHARS,
+  VOICE_SAMPLE_TEXT_MAX_CHARS,
+  validateVoicePrompt,
+  validateVoiceSampleText,
+  mapVoiceDesignPreviews,
+  mergeVoiceDesign,
+  mergeVoiceChoice,
+  previewArrayIndex,
+} = await import("@/lib/voice-design");
+const { buildVoiceDesignBody } = await import("@/lib/providers/vulcano");
 
-// ── 1) Payload real a Vulcano: model elevenlabs, engine eleven_v3, id, prompt ───────────────────────
+// ── 1) Cuerpo HTTP real a Vulcano: model/provider elevenlabs, prompt + text, NUNCA name/generated_voice_id ──
 {
-  const body = buildTtsBody({
-    prompt: "[Galician accent from Galicia, Spain] [tired, restrained] Llevo tres noches sin dormir…",
-    voiceId: "gD1IexrzCvsXPHUuT0s3",
-    engine: ELEVEN_V3_ENGINE,
+  const body = buildVoiceDesignBody({
+    prompt: "a middle-aged woman with a strong Galician accent from Galicia, Spain, speaking Spanish, warm and calm tone",
+    text: "Llevo tres noches sin dormir, pensando en lo que me dijiste. Esta noche voy a quedarme despierta hasta que amanezca, cueste lo que cueste.",
   });
-  assert.deepEqual(body.config, { provider: "elevenlabs", model: "elevenlabs" }, 'config.model es "elevenlabs", NO "elevenlabs_tts" (ese id no existe)');
-  assert.equal(body.engine, "eleven_v3");
-  assert.equal(body.id, "gD1IexrzCvsXPHUuT0s3");
+  assert.deepEqual(body.config, { provider: "elevenlabs", model: "elevenlabs" });
   assert.match(body.prompt as string, /Galician accent/);
-  console.log("payload Vulcano (model/engine/id/prompt) OK");
+  assert.match(body.text as string, /Llevo tres noches/);
+  assert.equal("name" in body, false, "NUNCA debe llevar `name`: no se guarda la voz en ElevenLabs");
+  assert.equal("generated_voice_id" in body, false, "NUNCA debe llevar `generated_voice_id`: sin segunda llamada que fije la voz");
+  assert.equal(Object.keys(body).length, 3, "solo config/prompt/text, nada más");
+  console.log("buildVoiceDesignBody (sin name/generated_voice_id) OK");
 }
 
-// ── 2) Sin voiceId/engine: no se añaden las claves (el gateway no debe recibir `id`/`engine` vacíos) ─
+// ── 2) Validación de voice_prompt: 30-1000 caracteres ───────────────────────────────────────────────
 {
-  const body = buildTtsBody({ prompt: "hola" });
-  assert.equal("id" in body, false);
-  assert.equal("engine" in body, false);
-  console.log("payload sin voiceId/engine OK");
-}
-
-// ── 3) Estimación de coste: 0,08 $ por cada 1000 caracteres ─────────────────────────────────────────
-{
-  assert.equal(ELEVEN_V3_COST_PER_1000_CHARS, 0.08);
-  const text = "a".repeat(270);
-  const cost = estimateVoiceSampleCostUsd(text);
-  assert.ok(Math.abs(cost - 0.0216) < 1e-9, `270 caracteres ≈ 0,0216 $ (fue ${cost})`);
-  console.log("estimación de coste OK");
-}
-
-// ── 4) Validación de sample_text: longitud 150-300 y etiqueta v3 al principio ───────────────────────
-{
-  const tooShort = "[acento] corto.";
-  assert.equal(validateSampleText(tooShort).ok, false, "menos de 150 caracteres: inválido");
-
-  const noTag = "Hola, soy Max. ".repeat(15); // >150 caracteres, sin etiqueta al principio
-  assert.ok(noTag.length >= 150 && noTag.length <= 300);
-  assert.equal(validateSampleText(noTag).ok, false, "sin etiqueta v3 al principio: inválido");
-
-  const good = `[Galician accent from Galicia, Spain] [tired, restrained] ${"Llevo tres noches sin dormir. ".repeat(5)}`.slice(0, 280);
-  const okResult = validateSampleText(good);
-  assert.equal(okResult.ok, true, "longitud + etiqueta correctas: válido");
-  console.log("validación de sample_text OK");
-}
-
-// ── 5) Voz y texto por defecto cuando el Director/la UI no dan uno ──────────────────────────────────
-{
-  // Sin voz previa, sin `gender` y sin ninguna palabra clave de sexo en la ficha: NUNCA a ciegas a la
-  // primera del catálogo (sería casi siempre femenina, ver VOICES): a una voz neutra (Liam).
-  const noVoiceYet = { name: "Max", voice: null, voice_description: null };
-  const liam = VOICES.find((v) => v.label === "Liam")!;
-  assert.equal(pickDefaultVoiceId(noVoiceYet), liam.id, "sin sexo ni palabra clave: voz neutra (Liam), nunca la primera del catálogo");
-
-  const withVoice = { name: "Max", voice: { voice_ids: { elevenlabs: VOICES[2].id } } };
-  assert.equal(pickDefaultVoiceId(withVoice), VOICES[2].id, "regenerar: reusa el voice_id ya elegido");
-
-  // "gallega" (acento) no lleva ninguna palabra de sexo: el tag es del acento, en inglés para el motor.
-  const withDescription = { name: "Lucía", voice: { description: "gallega, voz cantarina" } };
-  const text = composeDefaultSampleText(withDescription);
-  assert.match(text, /^\[Galician accent from Galicia, Spain\]/, "tag de acento en inglés (v3), no la descripción en español tal cual");
-  assert.doesNotMatch(text, /muestra de mi voz/i, "ya no dice literalmente «esta es una muestra de mi voz»");
-  assert.equal(validateSampleText(text).ok, true, "el texto por defecto compuesto ya es válido");
-  console.log("voz y texto por defecto OK");
-}
-
-// ── 5b) El recorte por longitud nunca corta una palabra a mitad ────────────────────────────────────
-{
-  const name = "Personaje-con-un-nombre-absurdamente-largo-escrito-a-proposito-para-forzar-el-recorte-de-la-muestra-de-voz-por-completo-de-una-vez-y-sin-que-quepa-duda-alguna-de-que-se-ha-recortado-bien";
-  const longDesc = "voz grave y profunda, pausada, anciana, cansada, firme, cálida, joven, aguda, susurro, energética, contenida";
-  const text = composeDefaultSampleText({ name, voice: { description: longDesc } });
-  assert.ok(text.length <= 300, `no debe superar 300 caracteres (tiene ${text.length})`);
-  assert.ok(text.endsWith("…"), "este caso debe recortarse (supera 300 sin recortar)");
-
-  // Reconstruye el candidato SIN recortar (mismo tag + misma plantilla) para comprobar que la última
-  // palabra del resultado es una palabra COMPLETA de ahí, no un fragmento cortado a mitad.
-  const tag = buildV3Tag(longDesc);
-  const full = `${tag} Hola, soy ${name}. Hoy quiero contarte algo, aunque sea solo un momento, antes de que todo vuelva a su sitio de siempre.`;
-  const lastWord = text.slice(0, -1).trim().split(/\s+/).pop()!.replace(/[.,;:]$/, "");
-  const re = new RegExp(`\\b${lastWord}\\b`);
-  assert.match(full, re, `"${lastWord}" debe ser una palabra completa del texto original, no un fragmento`);
-  console.log("recorte por palabra completa OK");
-}
-
-// ── 6) Puerta de coste/confirmación: dry_run SIEMPRE para, nunca encola ─────────────────────────────
-{
-  assert.deepEqual(
-    decideVoiceSampleAction({ costUsd: 0.02, budgetCapUsd: 10, dryRun: true, requiresUserConfirmation: false }),
-    { kind: "confirm", cost: 0.02 },
-    "dry_run:true para aunque no se exija confirmación de usuario",
-  );
+  assert.equal(validateVoicePrompt("too short").ok, false, "menos de 30 caracteres: inválido");
+  assert.equal(validateVoicePrompt("a".repeat(1001)).ok, false, "más de 1000 caracteres: inválido");
   assert.equal(
-    decideVoiceSampleAction({ costUsd: 0.02, budgetCapUsd: 10, requiresUserConfirmation: true, confirmed: false }).kind,
-    "confirm",
-    "actor usuario sin confirmar: para",
+    validateVoicePrompt("a middle-aged woman with a strong Galician accent from Galicia, Spain").ok,
+    true,
+    "longitud dentro de rango: válido",
   );
-  assert.equal(
-    decideVoiceSampleAction({ costUsd: 0.02, budgetCapUsd: 10, requiresUserConfirmation: true, confirmed: true }).kind,
-    "generate",
-    "actor usuario ya confirmado: genera",
-  );
-  assert.equal(
-    decideVoiceSampleAction({ costUsd: 50, budgetCapUsd: 10, requiresUserConfirmation: false }).kind,
-    "blocked",
-    "coste por encima del cap: bloqueado, ni siquiera pide confirmación",
-  );
-  console.log("puerta dry_run/confirmación OK");
+  console.log(`validateVoicePrompt (${VOICE_PROMPT_MIN_CHARS}-${VOICE_PROMPT_MAX_CHARS}) OK`);
 }
 
-// ── 7) Persistencia del target anidado: sample_url + voice_ids.elevenlabs, conservando description ──
+// ── 3) Validación de sample_text: 100-1000 caracteres, SIN etiquetas v3 entre corchetes ────────────
 {
-  const current = { description: "gallega, voz cantarina", sample_url: null, voice_ids: { wiro: "old-id" } };
-  const merged = mergeVoiceSample(current, "https://cdn.example.com/voices/lucia.mp3", {
-    voiceId: "gD1IexrzCvsXPHUuT0s3",
-    sampleText: "[gallega] hola",
-    engine: "eleven_v3",
-    generatedAt: "2026-12-14T00:00:00.000Z",
-  });
-  assert.equal(merged.sample_url, "https://cdn.example.com/voices/lucia.mp3");
-  assert.equal(merged.voice_ids?.elevenlabs, "gD1IexrzCvsXPHUuT0s3", "fija voice_ids.elevenlabs");
-  assert.equal(merged.voice_ids?.wiro, "old-id", "conserva los voice_ids de otros proveedores");
-  assert.equal(merged.description, "gallega, voz cantarina", "conserva la descripción existente");
-  assert.equal(merged.sample_text, "[gallega] hola");
-  assert.equal(merged.engine, "eleven_v3");
+  const tooShort = "Hola, soy Max.";
+  assert.equal(validateVoiceSampleText(tooShort).ok, false, "menos de 100 caracteres: inválido");
 
-  const mergedWithoutVoiceId = mergeVoiceSample(null, "https://cdn.example.com/voices/x.mp3");
-  assert.equal(mergedWithoutVoiceId.sample_url, "https://cdn.example.com/voices/x.mp3");
-  assert.equal(mergedWithoutVoiceId.voice_ids, undefined, "sin voiceId: no inventa voice_ids");
-  console.log("fusión del target anidado (voice_sample_url) OK");
+  const good = "Llevo tres noches sin dormir, pensando en lo que me dijiste. Esta noche voy a quedarme despierta hasta que amanezca, cueste lo que cueste.";
+  assert.ok(good.length >= 100 && good.length <= 1000);
+  assert.equal(validateVoiceSampleText(good).ok, true, "longitud correcta, sin etiquetas: válido");
+
+  const withTag = `[tired, restrained] ${good}`;
+  const withTagResult = validateVoiceSampleText(withTag);
+  assert.equal(withTagResult.ok, false, "con etiqueta v3 entre corchetes: inválido (Voice Design no las interpreta)");
+  if (!withTagResult.ok) assert.match(withTagResult.error, /etiqueta/i);
+
+  console.log(`validateVoiceSampleText (${VOICE_SAMPLE_TEXT_MIN_CHARS}-${VOICE_SAMPLE_TEXT_MAX_CHARS}, sin corchetes) OK`);
+}
+
+// ── 4) Mapeo de una respuesta real de Vulcano (fixture) a design.previews ──────────────────────────
+{
+  // Forma real confirmada: result.content.previews[] con generated_voice_id/audio_url/duration_secs.
+  const vulcanoResult = {
+    content: {
+      text: "Llevo tres noches sin dormir…",
+      previews: [
+        { generated_voice_id: "voice_abc123", audio_url: "https://vulcanoai.s3.amazonaws.com/temp/preview1.wav?X-Amz-Expires=3600&Signature=xyz", duration_secs: 16.2 },
+        { generated_voice_id: "voice_def456", audio_url: "https://vulcanoai.s3.amazonaws.com/temp/preview2.wav?X-Amz-Expires=3600&Signature=xyz", duration_secs: 15.8 },
+        { generated_voice_id: "voice_ghi789", audio_url: "https://vulcanoai.s3.amazonaws.com/temp/preview3.wav?X-Amz-Expires=3600&Signature=xyz", duration_secs: 17.1 },
+      ],
+    },
+    usage: { total_cost: 0 },
+    execution_id: "exec_1",
+  };
+  const previews = mapVoiceDesignPreviews(vulcanoResult);
+  assert.equal(previews.length, 3, "3 previews mapeadas");
+  assert.equal(previews[0].generated_voice_id, "voice_abc123");
+  assert.equal(previews[0].url, vulcanoResult.content.previews[0].audio_url);
+  assert.equal(previews[0].duration_secs, 16.2);
+
+  // Previews sin audio_url o sin id se descartan, nunca revientan.
+  const partial = { content: { previews: [{ generated_voice_id: "x" }, { audio_url: "https://x" }, { generated_voice_id: "y", audio_url: "https://y" }] } };
+  const mapped = mapVoiceDesignPreviews(partial as never);
+  assert.equal(mapped.length, 1, "descarta previews incompletas, se queda solo con la válida");
+
+  // Sin content.previews: lista vacía, no lanza.
+  assert.deepEqual(mapVoiceDesignPreviews({}), []);
+  console.log("mapVoiceDesignPreviews (fixture real + descartes) OK");
+}
+
+// ── 5) `mergeVoiceDesign`: guarda las 3 previews en `design`, SIN tocar `sample_url` anterior ──────
+{
+  const current = { description: "gallega, voz cantarina", sample_url: "https://cdn.example.com/voices/old.mp3" };
+  const previews = [
+    { generated_voice_id: "v1", url: "https://vulcano/p1.wav?Signature=a", duration_secs: 15 },
+    { generated_voice_id: "v2", url: "https://vulcano/p2.wav?Signature=a", duration_secs: 16 },
+    { generated_voice_id: "v3", url: "https://vulcano/p3.wav?Signature=a", duration_secs: 17 },
+  ];
+  const merged = mergeVoiceDesign(current, { prompt: "a warm Galician voice", text: "hola, llevo tres noches sin dormir", previews, createdAt: "2026-12-15T00:00:00.000Z" });
+  assert.equal(merged.sample_url, current.sample_url, "NO toca sample_url: la elegida la vez anterior sigue siendo la voz real");
+  assert.equal(merged.description, current.description, "conserva description");
+  assert.equal(merged.design?.previews.length, 3);
+  assert.equal(merged.design?.prompt, "a warm Galician voice");
+  assert.equal(merged.design?.chosen_index, null, "diseño recién llegado: nada elegido todavía");
+  console.log("mergeVoiceDesign (guarda previews, no toca sample_url) OK");
+}
+
+// ── 6) `previewArrayIndex`: 1|2|3 (humano) → 0|1|2 (array) ──────────────────────────────────────────
+{
+  assert.equal(previewArrayIndex(1), 0);
+  assert.equal(previewArrayIndex(2), 1);
+  assert.equal(previewArrayIndex(3), 2);
+  console.log("previewArrayIndex OK");
+}
+
+// ── 7) `mergeVoiceChoice`: fija sample_url/sample_text/engine/generated_at + design.chosen_index ──
+{
+  const design = {
+    prompt: "a warm Galician voice",
+    text: "hola, llevo tres noches sin dormir, pensando en lo que me dijiste, cueste lo que cueste amanecer",
+    previews: [
+      { generated_voice_id: "v1", url: "https://vulcano/p1.wav?Signature=a", duration_secs: 15 },
+      { generated_voice_id: "v2", url: "https://vulcano/p2.wav?Signature=a", duration_secs: 16 },
+    ],
+    created_at: "2026-12-15T00:00:00.000Z",
+    chosen_index: null as number | null,
+  };
+  const current = { description: "gallega, voz cantarina", voice_ids: { wiro: "old-id" }, design };
+  const merged = mergeVoiceChoice(current, { preview: 2, sampleUrl: "https://cdn.example.com/voices/chosen.mp3", generatedAt: "2026-12-15T00:05:00.000Z" });
+  assert.equal(merged.sample_url, "https://cdn.example.com/voices/chosen.mp3");
+  assert.equal(merged.sample_text, design.text, "sample_text = el texto del diseño elegido");
+  assert.equal(merged.engine, "voice_design");
+  assert.equal(merged.generated_at, "2026-12-15T00:05:00.000Z");
+  assert.equal(merged.design?.chosen_index, 2, "marca qué preview se eligió");
+  assert.equal(merged.voice_ids?.wiro, "old-id", "conserva voice_ids de otros proveedores");
+
+  const mergedWithoutDesign = mergeVoiceChoice(null, { preview: 1, sampleUrl: "https://cdn.example.com/voices/x.mp3", generatedAt: "2026-12-15T00:00:00.000Z" });
+  assert.equal(mergedWithoutDesign.sample_url, "https://cdn.example.com/voices/x.mp3");
+  assert.equal(mergedWithoutDesign.sample_text, null, "sin design previo: sample_text a null, no inventa nada");
+  assert.equal(mergedWithoutDesign.design, undefined, "sin design previo: no lo crea de la nada");
+  console.log("mergeVoiceChoice (fija sample_url + chosen_index) OK");
 }
 
 console.log("voice: todos los tests OK");
-
-// Una voz guardada de otro sexo (Sara Martín en un anciano) NO se reusa: se elige una masculina.
-{
-  const { pickDefaultVoiceId: pick } = await import("@/lib/voice-sample");
-  const { VOICES: V } = await import("@/lib/voices");
-  const andres = {
-    name: "Andrés",
-    gender: "male" as const,
-    voice: { description: "Voz ronca y grave de anciano, lenta", voice_ids: { elevenlabs: "gD1IexrzCvsXPHUuT0s3" } },
-  };
-  const picked = V.find((v) => v.id === pick(andres as never));
-  if (picked?.gender !== "male") throw new Error(`voz guardada de otro sexo reusada: ${picked?.label}`);
-  console.log("ok · voz guardada de otro sexo se descarta →", picked.label);
-}

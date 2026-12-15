@@ -18,7 +18,9 @@ const TOOL_VIEW: Record<string, FocusView> = {
   update_character: "characters",
   generate_character_portrait: "characters",
   generate_character_sheet: "characters",
-  generate_character_voice: "characters",
+  design_character_voice: "characters",
+  choose_character_voice: "characters",
+  show_voice_samples: "characters",
   list_provider_voices: "characters",
   set_character_provider_voice: "characters",
   // Localizaciones (paso 4)

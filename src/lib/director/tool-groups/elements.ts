@@ -129,14 +129,25 @@ const CHARACTER_FIELDS = z.object({
   voice: z
     .object({
       description: z.string().optional().describe("checklist completa en references/03-personajes.md: sexo, edad, tono, timbre, ritmo, energía, idioma+acento regional (siempre), muletillas, emoción base y bajo presión"),
-      sample_url: z.string().optional().describe("la fija generate_character_voice; no la escribas a mano salvo corrección puntual"),
+      sample_url: z.string().optional().describe("la fija choose_character_voice; no la escribas a mano salvo corrección puntual"),
       voice_ids: z.record(z.string(), z.string()).optional(),
-      sample_text: z.string().optional().describe("texto exacto usado para generar sample_url; lo fija generate_character_voice"),
-      engine: z.string().optional().describe('motor TTS usado (hoy siempre "eleven_v3"); lo fija generate_character_voice'),
-      generated_at: z.string().optional().describe("fecha ISO de generación de sample_url; lo fija generate_character_voice"),
+      sample_text: z.string().optional().describe("texto exacto de la muestra elegida; lo fija choose_character_voice"),
+      engine: z.string().optional().describe('motor usado (hoy siempre "voice_design"); lo fija choose_character_voice'),
+      generated_at: z.string().optional().describe("fecha ISO de elección de sample_url; lo fija choose_character_voice"),
+      design: z
+        .object({
+          prompt: z.string(),
+          text: z.string(),
+          previews: z.array(z.object({ generated_voice_id: z.string(), url: z.string(), duration_secs: z.number().nullable() })),
+          created_at: z.string(),
+          chosen_index: z.number().nullable().optional(),
+        })
+        .nullable()
+        .optional()
+        .describe("3 previews temporales de la última design_character_voice; no lo escribas a mano, lo fijan design_character_voice/choose_character_voice"),
     })
     .optional()
-    .describe("voz del personaje: descripción libre (canónica) + muestra/IDs reales, que normalmente fija generate_character_voice"),
+    .describe("voz del personaje: descripción libre (canónica) + muestra/IDs reales, que normalmente fijan design_character_voice/choose_character_voice"),
   age: z.number().optional(),
   role: z.string().optional().describe("protagonista, antagonista, secundario… y su función en la trama"),
   personality: z.string().optional().describe("personalidad y deseo, en una frase"),

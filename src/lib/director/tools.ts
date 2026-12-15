@@ -16,6 +16,7 @@ import { SHARE_TOOLS } from "./tool-groups/share";
 import { JOBS_TOOLS } from "./tool-groups/jobs";
 
 export type { ToolContext, ToolDef } from "./tool-groups/shared";
+import { RETIRED_TOOLS } from "./retired-tools";
 
 /** Tools canónicas: las que expone el manifest de la skill (`skills/micro-series/manifest.json`) al modelo. */
 export const TOOLS: ToolDef[] = [
@@ -35,3 +36,13 @@ export const TOOLS: ToolDef[] = [
 
 /** Dispatch de ejecución: lo que usa el runner para resolver cada `tool_use` por nombre. */
 export const TOOLS_BY_NAME: Record<string, ToolDef> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+
+
+/** Mensaje de error para una tool que no está en el catálogo (retirada o inventada). */
+export function unknownToolMessage(name: string): string {
+  const retired = RETIRED_TOOLS[name];
+  if (retired) return `la herramienta ${name} ${retired}`;
+  const stem = name.split("_").filter((w) => w.length > 3);
+  const similar = TOOLS.map((t) => t.name).filter((n) => stem.some((w) => n.includes(w))).slice(0, 6);
+  return `herramienta desconocida: ${name}.` + (similar.length ? ` Quizá quieres: ${similar.join(", ")}.` : "");
+}

@@ -47,10 +47,11 @@ export const NANO_BANANA_3_MAX_REFERENCE_IMAGES = 14;
  * precio no confirmado contra una fuente pública/fiable (ver `verified`/`notes` de cada entrada del
  * registro); no inventar un número ahí.
  */
-// Verificado el 2026-12-13: ver `src/lib/r2v/registry.ts` (campo `verifiedSources` de cada entrada)
-// para la fuente exacta de cada precio.
+// Verificado el 2026-12-13 y 2026-12-15: ver `src/lib/r2v/registry.ts` (campo `verifiedSources` de
+// cada entrada) para la fuente exacta de cada precio.
 export const R2V_PRICE_PER_SECOND: Record<string, number | null> = {
   grok_imagine_video_15_xai_direct: 0.08, // https://docs.grok.com/docs/models — tabla de precios, $0.080/sec.
+  grok_imagine_video_15_vulcano: 0.08, // Mismo modelo que xai_direct, mismo precio (vulcano_get_guide, 15-12-2026).
   minimax_h3_imagerouter: null, // Catálogo de Vulcano: output 0.65 USD, unidad (¿por vídeo? ¿por segundo?) sin confirmar.
   seedance_25_imagerouter: null, // Catálogo de Vulcano: output 1.2 USD, unidad sin confirmar.
   seedance_25_wiro_direct: 0.23, // Coste real observado vía Vulcano (usage.total_cost), no un precio publicado por Wiro.

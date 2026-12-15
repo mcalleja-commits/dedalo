@@ -23,6 +23,8 @@ export interface RankXaiVoicesOptions {
   /** Reservado para cuando haya previews en más idiomas; hoy no afecta al orden (solo a `previewUrl`). */
   language?: string | null;
   topN?: number;
+  /** Catálogo sobre el que ordenar (p. ej. el vivo de Vulcano, `voices-xai-live.ts`); por defecto, el estático. */
+  voices?: XaiVoiceEntry[];
 }
 
 export interface RankedXaiVoice {
@@ -133,7 +135,8 @@ function describeVoice(voice: XaiVoiceEntry): string {
 export function rankXaiVoices(opts: RankXaiVoicesOptions): RankedXaiVoice[] {
   const { description = null, topN = 28 } = opts;
   const gender = opts.gender ?? inferXaiGenderFromDescription(description);
-  const pool = gender ? XAI_VOICES.filter((v) => v.gender === gender) : XAI_VOICES;
+  const all = opts.voices ?? XAI_VOICES;
+  const pool = gender ? all.filter((v) => v.gender === gender) : all;
   const matched = matchCriteria(description);
 
   return pool

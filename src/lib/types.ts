@@ -134,18 +134,37 @@ export interface WizardState {
  */
 export interface CharacterVoice {
   /** Descripción libre y canónica de la voz (tono, ritmo, acento/variedad regional…). Texto que guía al
-   * modelo cuando no hay referencia real, y base para escribir `sample_text`. Ver `generate_character_voice`. */
+   * modelo cuando no hay referencia real, y base para escribir `voice_prompt`/`sample_text`. Ver
+   * `design_character_voice`. */
   description?: string | null;
-  /** URL permanente (S3) de la muestra de voz generada con ElevenLabs/`eleven_v3` vía Vulcano. */
+  /** URL permanente (S3) de la muestra de voz ELEGIDA (ver `choose_character_voice`). */
   sample_url?: string | null;
   /** Clave = id de proveedor ("xai", "imagerouter", "wiro", "elevenlabs"...), valor = voice_id de catálogo. */
   voice_ids?: Record<string, string> | null;
-  /** Texto EXACTO enviado a ElevenLabs para generar `sample_url` (con las etiquetas v3 de acento/tono). */
+  /** Texto EXACTO con el que se generó `sample_url` (el `design.text` de la muestra elegida). */
   sample_text?: string | null;
-  /** Motor TTS usado para generar `sample_url` (hoy siempre `"eleven_v3"`). */
+  /** Motor usado para generar `sample_url` (hoy siempre `"voice_design"`, ElevenLabs Voice Design vía Vulcano). */
   engine?: string | null;
-  /** Cuándo se generó `sample_url` (ISO 8601). */
+  /** Cuándo se generó/eligió `sample_url` (ISO 8601). */
   generated_at?: string | null;
+  /**
+   * Último diseño de voz (ElevenLabs Voice Design vía Vulcano, `design_character_voice`): crea la voz
+   * DESDE la descripción y devuelve 3 previews TEMPORALES (URLs firmadas que caducan). Nunca se guarda
+   * en ElevenLabs (la cuenta de empresa tiene slots limitados: sin `name` ni `generated_voice_id` en
+   * una segunda llamada). El usuario elige una con `choose_character_voice`, que la copia a nuestro S3
+   * de forma permanente en `sample_url` y fija `chosen_index` aquí.
+   */
+  design?: {
+    /** Descripción de la voz EN INGLÉS enviada a Voice Design (no confundir con `description`, libre). */
+    prompt: string;
+    /** Texto EN PERSONAJE con el que se generaron las 3 previews. */
+    text: string;
+    previews: { generated_voice_id: string; url: string; duration_secs: number | null }[];
+    /** Cuándo se generaron estas previews (ISO 8601). */
+    created_at: string;
+    /** Cuál de las 3 (1|2|3) eligió el usuario; null/ausente mientras no haya elegido ninguna. */
+    chosen_index?: number | null;
+  } | null;
 }
 
 /** "narrator" = voz en off de la serie, modelada como personaje (sin retrato/hoja; ver alias.ts). */

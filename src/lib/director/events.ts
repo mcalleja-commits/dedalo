@@ -22,6 +22,15 @@ export type DirectorStatus =
 /** "styles": cuadrícula de tarjetas verticales con miniatura y nombre (catálogo de estilos visuales). */
 export type OptionsVariant = "styles";
 
+/** Una opción de la tarjeta. `audio_url`: reproductor junto a la opción (muestras de voz, ver
+ * `design_character_voice`). */
+export interface OptionItem {
+  label: string;
+  description?: string;
+  image_url?: string;
+  audio_url?: string;
+}
+
 export type DirectorEvent =
   /** Primer evento del run: sesión y serie activas, e id del run (para poder cancelarlo). */
   | { type: "session"; sessionId: string; seriesId: string | null; runId: string }
@@ -52,7 +61,7 @@ export type DirectorEvent =
    */
   | { type: "jobs"; id: string; job_ids: string[]; batch_id?: string | null }
   /** Opciones para el usuario. Terminan el turno. `image_url` opcional (catálogo de estilos, portadas). */
-  | { type: "options"; question: string; options: { label: string; description?: string; image_url?: string }[]; variant?: OptionsVariant }
+  | { type: "options"; question: string; options: OptionItem[]; variant?: OptionsVariant }
   | { type: "cost"; usd: number }
   /** El usuario paró el turno. Le sigue `done`. */
   | { type: "cancelled" }
@@ -66,7 +75,7 @@ export type DirectorEvent =
 export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "step"; id: string; label: string; ok: boolean; detail?: string; durationMs?: number }
-  | { kind: "options"; question: string; options: { label: string; description?: string; image_url?: string }[]; variant?: OptionsVariant }
+  | { kind: "options"; question: string; options: OptionItem[]; variant?: OptionsVariant }
   /** Tarjeta de seguimiento de jobs/lote encolados por el paso anterior (ver `jobs-marker.ts`). */
   | { kind: "jobs"; id: string; job_ids: string[]; batch_id?: string | null };
 

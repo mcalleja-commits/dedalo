@@ -81,7 +81,9 @@ const LABELS: Record<string, StepLabelEntry> = {
   delete_character: entry("Eliminando un personaje…", () => null, () => "Personaje eliminado"),
   generate_character_portrait: entry("Generando el retrato del personaje…", () => null, () => "Retrato del personaje encolado"),
   generate_character_sheet: entry("Generando la hoja de referencia del personaje…", () => null, () => "Hoja de referencia del personaje encolada"),
-  generate_character_voice: entry("Generando la muestra de voz del personaje…", () => null, () => "Muestra de voz del personaje encolada"),
+  design_character_voice: entry("Diseñando la voz del personaje…", () => null, () => "Voz del personaje diseñada (3 muestras)"),
+  show_voice_samples: entry("Recuperando las muestras de voz…", () => null, () => "Muestras de voz"),
+  choose_character_voice: entry("Eligiendo la muestra de voz…", () => null, () => "Muestra de voz elegida"),
   list_provider_voices: entry("Consultando las voces de Grok…", () => null, () => "Voces de Grok consultadas"),
   set_character_provider_voice: entry(
     "Fijando la voz de Grok del personaje…",

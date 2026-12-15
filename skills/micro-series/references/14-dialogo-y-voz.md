@@ -90,7 +90,8 @@ Un personaje `narrator`:
   que, excepcionalmente, también aparezca en pantalla como personaje con cuerpo).
 - Sí tiene **nombre**, **personalidad/descripción** (opcional, pero ayuda a dirigir el tono: irónico,
   nostálgico, clínico…) y, sobre todo, **voz** (punto 6). Recibe su muestra de voz real
-  (`generate_character_voice`) justo después de crearse, sin esperar a nada más (no tiene hojas).
+  (`design_character_voice` + `choose_character_voice`) justo después de crearse, sin esperar a nada
+  más (no tiene hojas).
 
 Si la serie no lleva voz en off, no hace falta crear ningún narrador.
 
@@ -102,16 +103,22 @@ No hay una voz a nivel de serie. **Todo** personaje —incluido el narrador— p
 | Campo | Qué poner |
 |---|---|
 | `description` | Cómo suena, lo más detallado posible: sexo, edad, tono, timbre, ritmo, energía, **idioma + acento/variedad regional** (siempre), muletillas, emoción de base y cómo cambia bajo presión. **Rellénalo siempre**, aunque no haya ninguna referencia de audio real: es lo que describe la voz cuando el clip se genera en modo `"model"` (punto 7). Checklist completa en `03-personajes.md` |
-| `sample_url` | La muestra de audio real de esa voz, generada con `generate_character_voice` (ElevenLabs `eleven_v3` vía Vulcano) a partir de un `sample_text` con etiquetas v3 de acento/tono. Ver `03-personajes.md` |
-| `voice_ids` | Un identificador de voz de catálogo por proveedor (`{ "elevenlabs": "...", "xai": "...", "wiro": "..." }`); `elevenlabs` lo fija `generate_character_voice` al generar la muestra, `xai` lo fijas tú con `set_character_provider_voice` (ver abajo) |
+| `sample_url` | La muestra de audio real de esa voz (nuestro S3, permanente), elegida con `choose_character_voice` entre las 3 previews que devuelve `design_character_voice` (ElevenLabs Voice Design vía Vulcano, crea la voz desde la descripción; nunca se guarda en ElevenLabs). Ver `03-personajes.md` |
+| `design` | Las 3 previews TEMPORALES de la última llamada a `design_character_voice` (`prompt` en inglés, `text`, `previews`, `chosen_index`) |
+| `voice_ids` | Un identificador de voz de catálogo por proveedor (`{ "xai": "...", "wiro": "..." }`); lo fijas tú con `set_character_provider_voice` (ver abajo) |
 
 `sample_url` sirve si el modelo elegido para ese clip sabe usar una referencia de voz real por URL
 (p. ej. Seedance 2.5); `description` siempre es útil, porque el modelo la lee como parte del prompt
 compilado aunque no soporte referencias.
 
 **Grok (xAI) es distinto: NO acepta `sample_url` ni audio propio como referencia, solo una voz de SU
-catálogo** (`src/lib/voices-xai.ts`, 28 voces reales), en `voice_ids.xai`. Justo después de aprobar la
-muestra de ElevenLabs de un personaje (o de crear el narrador), elige también su voz de Grok:
+catálogo** (28 voces reales, obtenidas en vivo desde Vulcano con `/api/voices/xai` y fallback al
+análisis estático si Vulcano no responde; `list_provider_voices` usa el catálogo vivo), en
+`voice_ids.xai`. **Haz SIEMPRE las dos cosas para cada personaje, sea cual sea el modelo de vídeo:**
+la muestra de ElevenLabs (`design_character_voice` + `choose_character_voice`, la usa Seedance) y la
+voz de Grok (la usa Grok). Así se puede cambiar de modelo en cualquier momento sin rehacer voces.
+
+Justo después de aprobar la muestra de ElevenLabs de un personaje (o del narrador):
 
 1. `list_provider_voices` (`provider: "xai"`, `character_id`): filtra por `Character.gender`
    (ponlo siempre al crear el personaje, ver `03-personajes.md`) y ordena por cercanía a
@@ -119,7 +126,8 @@ muestra de ElevenLabs de un personaje (o de crear el narrador), elige también s
    preview para escuchar.
 2. Elige la más parecida y dile al usuario en una frase por qué.
 3. `set_character_provider_voice` (`provider: "xai"`, `voice_id`): la guarda en `voice_ids.xai`.
-4. El usuario puede probar otras candidatas y cambiarla desde la ficha del personaje («Voz en Grok»).
+4. El usuario puede probar otras candidatas y cambiarla desde la ficha del personaje («Voz en Grok»,
+   lista completa del catálogo rankeada con las top 3 marcadas como «Recomendada»).
 
 El catálogo de Grok no tiene acentos regionales: su síntesis solo distingue `es-ES`/`es-MX`, así que
 un acento como "gallego" o "andaluz" no se puede reproducir con Grok (sí con Seedance 2.5, que usa la

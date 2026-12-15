@@ -16,16 +16,18 @@ export const dynamic = "force-dynamic";
  * Lista blanca explícita: tools de generación/estimación de producción, y las de ficha/imagen de
  * personajes, localizaciones y objetos (pantallas manuales del estudio, mismo camino que el Director).
  *
- * Excepción: `generate_character_voice` NO está aquí a propósito. El botón «Generar/Regenerar voz»
+ * Excepción: `design_character_voice` NO está aquí a propósito. El botón «Generar/Regenerar voz»
  * de `CharacterCard` ya no la llama directamente: se lo pide al Director por chat (mismo texto que
- * escribiría el usuario), porque elegir bien el sexo/la voz/el texto de la muestra necesita criterio
- * (ver `references/03-personajes.md`), no solo los valores por defecto de la tool.
+ * escribiría el usuario), porque escribir bien `voice_prompt`/`sample_text` necesita criterio (ver
+ * `references/03-personajes.md`), no solo los valores por defecto de la tool. `choose_character_voice`
+ * SÍ está aquí: es gratis y mecánica (copiar la preview elegida a S3), el botón «Elegir» de cada
+ * muestra la llama directamente.
  */
 const ALLOWED_TOOLS = new Set([
   "generate_shot", "generate_episode", "generate_episodes", "estimate_production_cost",
   "create_character", "update_character", "delete_character",
   "generate_character_portrait", "generate_character_sheet",
-  "set_character_provider_voice",
+  "choose_character_voice", "set_character_provider_voice",
   "create_location", "update_location", "delete_location",
   "generate_location_image", "generate_location_sheet",
   "create_prop", "update_prop", "delete_prop",

@@ -49,15 +49,20 @@ Siempre en este orden, en el MISMO turno:
    Usa `![…](url)` tal cual: no la metas dentro de un enlace `[…](…)` ni pegues la URL suelta en su
    lugar.
 
-   **Muestras de voz** (`generate_character_voice`): igual, pero como enlace normal, una por línea:
+   **Muestras de voz** (`design_character_voice`): NO son un job (es una llamada síncrona a ElevenLabs
+   Voice Design vía Vulcano, sin coste): no uses `wait_for_jobs`, la tool ya te devuelve las 3 URLs
+   listas en su resultado. Enséñalas tal cual, como enlace normal, una por línea:
 
    ```
-   [Voz de Lucía](https://cdn…/voices/3f1a….mp3)
+   [Muestra 1 de Lucía](https://…voicedesign…/preview1.wav?Signature=…)
+   [Muestra 2 de Lucía](https://…voicedesign…/preview2.wav?Signature=…)
+   [Muestra 3 de Lucía](https://…voicedesign…/preview3.wav?Signature=…)
    ```
 
-   El chat lo pinta como **reproductor** para escucharla ahí mismo. Espera siempre con
-   `wait_for_jobs` (tarda segundos) y enséñala antes de proponer «Me gusta» · «Otra voz» · «Ajustar
-   la descripción». Si generas varias, pon un reproductor por personaje.
+   El chat las pinta como **reproductor** para escucharlas ahí mismo. En cuanto el usuario elija una
+   (`present_options`: «Muestra 1» · «Muestra 2» · «Muestra 3» · «Otras 3» · «Ajustar la descripción»),
+   llama a `choose_character_voice` con ese número: copia esa muestra a nuestro S3 de forma permanente
+   (las URLs de arriba son temporales y caducan).
 4. **Después** de las imágenes o los audios, comenta brevemente el resultado y pide su aprobación o propón las
    opciones (`present_options`). Si alguno falló, dilo con el motivo y ofrece reintentarlo.
 

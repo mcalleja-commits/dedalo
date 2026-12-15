@@ -12,12 +12,10 @@
 import type { Repo } from "@/lib/repo";
 import type { Job, Character, SeriesLocation, Prop } from "@/lib/types";
 import type { AssetFolder } from "@/lib/storage";
-import { mergeVoiceSample } from "@/lib/voice-sample";
 
 /** Carpeta S3 del asset que produce este job, a partir de `target` (o del kind/shot como fallback). */
 export function folderForJob(job: Job): AssetFolder {
   const entity = job.target?.entity;
-  if (entity === "character" && job.target?.field === "voice_sample_url") return "voices";
   if (entity === "character") return "character";
   if (entity === "location") return "localizations";
   if (entity === "prop") return "props";
@@ -67,16 +65,8 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
   switch (entity) {
     case "character": {
       if (!id) return;
-      if (field === "voice_sample_url") {
-        const c = (await repo.listCharacters(job.series_id)).find((x) => x.id === id);
-        const payload = (job.payload ?? {}) as Record<string, unknown>;
-        const voiceId = typeof payload.voiceId === "string" ? payload.voiceId : undefined;
-        const sampleText = typeof payload.prompt === "string" ? payload.prompt : undefined;
-        const engine = typeof payload.engine === "string" ? payload.engine : undefined;
-        const voice = mergeVoiceSample(c?.voice, url, { voiceId, sampleText, engine, generatedAt: new Date().toISOString() });
-        await repo.updateCharacter(id, { voice } satisfies Partial<Character>);
-        return;
-      }
+      // Nota: la muestra de voz YA NO pasa por jobs (ver `choose_character_voice` en
+      // `director/tool-groups/voice.ts`): ElevenLabs Voice Design es síncrono y sube directo a S3.
       const variantName = target.wardrobe_variant ?? null;
       if (field === "sheet_url" && variantName) {
         const c = (await repo.listCharacters(job.series_id)).find((x) => x.id === id);

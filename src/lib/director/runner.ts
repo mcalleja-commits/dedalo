@@ -8,7 +8,8 @@
  */
 import { getRepo, type Repo } from "@/lib/repo";
 import { getLlm } from "./llm";
-import { TOOLS, TOOLS_BY_NAME, type ToolDef, type ToolContext } from "./tools";
+import { forgetRetiredTools } from "./retired-tools";
+import { TOOLS, TOOLS_BY_NAME, unknownToolMessage, type ToolDef, type ToolContext } from "./tools";
 import { DIRECTOR_CORE } from "./core";
 import { loadSkill, skillIdForSeries } from "@/lib/skills/loader";
 import { provisionalLabel, runningLabel, doneLabel, stepDetail, isHiddenStep } from "./step-labels";
@@ -42,8 +43,9 @@ type Msg = HistoryMsg;
  * inyectamos los `tool_result` sintéticos que falten, para que el prompt del usuario se procese igual.
  */
 export function sanitizeHistory(msgs: Msg[]): Msg[] {
-  return mergeConsecutiveUserMessages(dropOrphanToolResults(fillMissingToolResults(dropThinkingOnlyAssistant(msgs))));
+  return mergeConsecutiveUserMessages(dropOrphanToolResults(fillMissingToolResults(dropThinkingOnlyAssistant(forgetRetiredTools(msgs)))));
 }
+
 
 const isThinkingBlock = (b: unknown) => {
   const t = (b as Record<string, unknown> | null)?.type;
@@ -371,7 +373,7 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
         let ok = true;
         const t0 = Date.now();
         try {
-          if (!tool) throw new Error(`herramienta desconocida: ${call.name}`);
+          if (!tool) throw new Error(unknownToolMessage(call.name));
           summary = await tool.run(call.input, ctx);
         } catch (e) {
           ok = false;

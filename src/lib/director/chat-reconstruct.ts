@@ -13,6 +13,7 @@ import { doneLabel, stepDetail } from "./step-labels";
 import type { ChatPart, ChatTurn } from "./events";
 import { extractJobsMarker } from "./jobs-marker";
 import { HIDDEN_EVENT_PREFIX } from "./auto-events";
+import { parseVoiceDesignLinks, voicePickOptions } from "@/lib/voice-design";
 
 /** Mismo contrato que `ChatMessage` del Repo, pero sin importarlo: así se puede testear con
  * mensajes sintéticos sin depender del tipo exacto del Repo (y admite "system" para los tests). */
@@ -120,6 +121,11 @@ export async function buildChatTurns(sessionId: string, msgs: ChatMessageLike[],
         const stepId = (b.id as string) ?? tid();
         parts.push({ kind: "step", id: stepId, label: unresolved ? "Interrumpido" : doneLabel(toolName, input, ok), ok, detail: stepDetail(toolName, summary, ok) });
         if (jobs) parts.push({ kind: "jobs", id: stepId, job_ids: jobs.job_ids, batch_id: jobs.batch_id });
+        // Muestras de voz: la tool emitió en vivo su tarjeta (reproductor + «Elegir»); se repinta igual.
+        if ((toolName === "design_character_voice" || toolName === "show_voice_samples") && ok) {
+          const parsed = parseVoiceDesignLinks(summary);
+          if (parsed) parts.push({ kind: "options", ...voicePickOptions(parsed.name, parsed.urls) });
+        }
       }
       // "thinking" / "redacted_thinking": se omiten, nunca se mandan al cliente.
     }

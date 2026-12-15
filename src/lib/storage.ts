@@ -14,7 +14,7 @@
  *   - `clips`          fotogramas compuestos, fotogramas iniciales/finales extraídos, vídeos de
  *                       clip y el montaje del episodio (`episode-<código>.mp4`)
  *   - `cover`          portada de la serie
- *   - `voices`         muestras de voz de personajes (ElevenLabs `eleven_v3`, ver `generate_character_voice`)
+ *   - `voices`         muestras de voz de personajes (ElevenLabs Voice Design, ver `choose_character_voice`)
  * Fuera de `projects/` solo quedan `styles/` (catálogo de estilos, `scripts/visual-styles`) y
  * `share/` (exports públicos) — ninguno de los dos pasa por `persistAsset`/`buildAssetKey`.
  * `buildAssetKey` es la única función que debe construir estas rutas (pura, sin I/O: la prueba

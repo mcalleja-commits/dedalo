@@ -18,7 +18,7 @@
  * registro: lo usa `compiler.ts` cuando el modelo pedido no tiene soporte R2V, para señalar que se
  * mantiene el flujo de siempre (un fotograma inicial, sin referencias múltiples) en vez de fallar.
  */
-export type R2VTransport = "xai_direct" | "imagerouter" | "wiro_direct" | "vulcano_wiro" | "legacy";
+export type R2VTransport = "xai_direct" | "imagerouter" | "wiro_direct" | "vulcano_wiro" | "vulcano_grok" | "legacy";
 
 /**
  * Regla de un tipo de referencia (imagen/audio/vídeo) para un modelo: en qué campo del payload van,
@@ -89,7 +89,50 @@ const GROK_IMAGINE_15_XAI: R2VModelEntry = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2 y 3) MiniMax H3 y Seedance 2.5, "vía ImageRouter".
+// 2) Grok Imagine Video 1.5 — vía Vulcano (gateway HTTP interno, sin API key de xAI).
+// Verificado el 15-12-2026 contra el MCP de Vulcano (vulcano_get_voices, vulcano_get_guide, equipo de
+// Vulcano): las funciones TextToVideo/ImageToVideo de `grok/grok_imagine_video_15` aceptan
+// `reference_images` (lista de URLs https) y `reference_audios` (lista de voice_ids del catálogo xAI,
+// NO URLs de audio — reservadas a socios). Prompt con `<IMAGE_0>`, `<AUDIO_0>`… (0-based, posición en
+// lista). Max 14 imágenes (mismo max que el REST general de xAI; la guía R2V de xAI documenta "hasta 7"
+// pero sin mencionar un límite distinto para el modo R2V — se conserva 14 del esquema completo hasta
+// confirmar), 3 voces, 1-15s (igual que xai_direct). El catálogo de voces es el mismo que xai_direct
+// (28 ids: altair…zenith, ver `src/lib/voices-xai.ts`), confirmado con `vulcano_get_voices provider=grok`
+// (solo devuelve id/name/language "multilingual", sin gender/description/samples; se mantiene el catálogo
+// estático completo). `grok_imagine_video_15_lite` NO soporta reference_audios/reference_images según la
+// guía de Vulcano ("reference_audios is not supported for this model"), aunque la descripción de
+// `vulcano_get_voices` contradice esto y dice que SÍ funciona en ambos — se mantiene lite en flujo legacy
+// hasta confirmar con una llamada de pago real cuál es el comportamiento correcto.
+const GROK_IMAGINE_15_VULCANO: R2VModelEntry = {
+  id: "grok_imagine_video_15_vulcano",
+  label: "Grok Imagine Video 1.5 (Vulcano)",
+  transport: "vulcano_grok",
+  // Lógico, no URL HTTP: la llamada la hace VulcanoVideoProvider (TextToVideo o ImageToVideo según si
+  // hay `image` inicial). Aquí documenta el modelo base que se ejecuta.
+  endpoint: "vulcano:grok/grok_imagine_video_15",
+  image: { field: "reference_images", template: "<IMAGE_{n}>", start: 0, max: 14, format: "url" },
+  audio: { field: "reference_audios", template: "<AUDIO_{n}>", start: 0, max: 3, format: "voice_id" },
+  supportsFirstFrame: false, // el fotograma inicial va en `image` (body de Vulcano), separado de reference_images; el adapter lo maneja.
+  durations: { min: 1, max: 15 },
+  resolutions: ["480p", "720p", "1080p"],
+  aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"],
+  defaults: { model: "grok_imagine_video_15", resolution: "720p", aspect_ratio: "16:9" },
+  pricePerSecond: 0.08,
+  verified: true,
+  verifiedSources: [
+    "vulcano_get_guide (MCP it-tools:vulcano) — sección Grok 1.5 R2V, probado por equipo Vulcano 15-12-2026",
+    "vulcano_get_voices provider=grok (MCP it-tools:vulcano) — catálogo de voces, 15-12-2026",
+  ],
+  notes:
+    "El payload del compilador produce reference_audios como [{voice_id: 'eve'}], pero Vulcano espera " +
+    "['eve'] (plain array); `adaptVulcanoGrokPayload` en `jobs/submit.ts` lo desenvuelve. reference_images " +
+    "ya va como array de URLs planas (format: 'url'). El fotograma inicial (si el plano encadena con " +
+    "'continue') va en `frame_image_url` (→ body.image de Vulcano), separado de reference_images, igual " +
+    "que Seedance vía Wiro.",
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3 y 4) MiniMax H3 y Seedance 2.5, "vía ImageRouter".
 //
 // IMPORTANTE: en la arquitectura de Dédalo (memoria "Proveedores dinámicos Dédalo"), ImageRouter no
 // se llama nunca directamente: todo pasa por el router `imagerouter_dynamic` de Vulcano
@@ -174,7 +217,7 @@ const SEEDANCE_25_IMAGEROUTER: R2VModelEntry = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4) Seedance 2.5 Reference-to-Video — Wiro directo (api.wiro.ai).
+// 5) Seedance 2.5 Reference-to-Video — Wiro directo (api.wiro.ai).
 // VERIFICADO contra `POST /Tool/Detail` real (endpoint de solo lectura y gratuito permitido por esta
 // tarea; llamada hecha con WIROAI_API_KEY el 13-12-2026 sin registrar la clave en ningún sitio;
 // `slugowner`/`slugproject` limpios = "bytedance"/"seedance-2-5-reference", id de modelo 1916) +
@@ -229,7 +272,7 @@ const SEEDANCE_25_WIRO_DIRECT: R2VModelEntry = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 5) Seedance 2.5 Reference-to-Video — vía el router `wiroai_dynamic` de Vulcano: cómo llama Dédalo
+// 6) Seedance 2.5 Reference-to-Video — vía el router `wiroai_dynamic` de Vulcano: cómo llama Dédalo
 // a Wiro HOY (ver `FRAME_IMAGE_MODEL`/`ELEMENT_IMAGE_MODEL` en production.ts/shared.ts), nunca con
 // clave propia de Wiro. Verificado con catálogo de Vulcano (solo lectura, sin generar):
 // `vulcano_get_router_models(wiroai)` → `bytedance/seedance-2-5-reference` `runnable`+`validated`;
@@ -266,6 +309,7 @@ const SEEDANCE_25_VULCANO_WIRO: R2VModelEntry = {
 
 export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
   [GROK_IMAGINE_15_XAI.id]: GROK_IMAGINE_15_XAI,
+  [GROK_IMAGINE_15_VULCANO.id]: GROK_IMAGINE_15_VULCANO,
   [MINIMAX_H3_IMAGEROUTER.id]: MINIMAX_H3_IMAGEROUTER,
   [SEEDANCE_25_IMAGEROUTER.id]: SEEDANCE_25_IMAGEROUTER,
   [SEEDANCE_25_WIRO_DIRECT.id]: SEEDANCE_25_WIRO_DIRECT,
@@ -277,27 +321,33 @@ export function getR2VModel(id: string): R2VModelEntry | null {
   return R2V_REGISTRY[id] ?? null;
 }
 
-// Pares wiro_direct ↔ vulcano_wiro del MISMO modelo lógico (para `transportForModel`).
+// Pares direct ↔ vulcano del MISMO modelo lógico (para `transportForModel`).
 const R2V_TRANSPORT_SIBLING: Record<string, string> = {
+  [GROK_IMAGINE_15_XAI.id]: GROK_IMAGINE_15_VULCANO.id,
+  [GROK_IMAGINE_15_VULCANO.id]: GROK_IMAGINE_15_XAI.id,
   [SEEDANCE_25_WIRO_DIRECT.id]: SEEDANCE_25_VULCANO_WIRO.id,
   [SEEDANCE_25_VULCANO_WIRO.id]: SEEDANCE_25_WIRO_DIRECT.id,
 };
 
 /**
  * Transporte efectivo de un modelo, según `DEDALO_R2V_TRANSPORT` ("vulcano" por defecto, o "direct").
- * - `xai_direct` e `imagerouter`: hoy solo existen con ese transporte (no hay alternativa registrada
- *   para el otro modo), así que ignoran la variable de entorno.
- * - `vulcano_wiro`/`wiro_direct`: con `env=vulcano` (o sin fijar) se prefiere `vulcano_wiro`; con
- *   `env=direct` se prefiere `wiro_direct`. Si el modelo concreto no tiene el hermano registrado en
- *   `R2V_TRANSPORT_SIBLING`, se queda con su propio transporte (no hay a qué caer).
+ * - `imagerouter`: sin alternativa registrada, ignora la variable de entorno.
+ * - Pares direct/vulcano (`xai_direct`↔`vulcano_grok`, `wiro_direct`↔`vulcano_wiro`): con `env=vulcano`
+ *   (o sin fijar) se prefiere vulcano; con `env=direct` se prefiere direct. Si el modelo concreto no
+ *   tiene el hermano registrado en `R2V_TRANSPORT_SIBLING`, se queda con su propio transporte.
  */
 export function transportForModel(entry: R2VModelEntry): R2VTransport {
-  if (entry.transport === "xai_direct" || entry.transport === "imagerouter") return entry.transport;
+  if (entry.transport === "imagerouter") return entry.transport;
   const mode = process.env.DEDALO_R2V_TRANSPORT === "direct" ? "direct" : "vulcano";
   const hasSibling = !!R2V_TRANSPORT_SIBLING[entry.id];
+
+  if (entry.transport === "vulcano_grok") return mode === "vulcano" || !hasSibling ? "vulcano_grok" : "xai_direct";
+  if (entry.transport === "xai_direct") return mode === "direct" || !hasSibling ? "xai_direct" : "vulcano_grok";
+
   if (entry.transport === "vulcano_wiro") return mode === "vulcano" || !hasSibling ? "vulcano_wiro" : "wiro_direct";
-  // entry.transport === "wiro_direct"
-  return mode === "direct" || !hasSibling ? "wiro_direct" : "vulcano_wiro";
+  if (entry.transport === "wiro_direct") return mode === "direct" || !hasSibling ? "wiro_direct" : "vulcano_wiro";
+
+  return entry.transport;
 }
 
 /**
@@ -316,7 +366,7 @@ export function resolveEntryForTransport(entry: R2VModelEntry): R2VModelEntry {
 
 /** Id de proveedor de voz (`CharacterVoice.voice_ids`) asociado a cada transporte. */
 export function providerIdForTransport(transport: R2VTransport): string {
-  if (transport === "xai_direct") return "xai";
+  if (transport === "xai_direct" || transport === "vulcano_grok") return "xai";
   if (transport === "imagerouter") return "imagerouter";
   return "wiro"; // wiro_direct y vulcano_wiro comparten el mismo catálogo de voces de Wiro.
 }

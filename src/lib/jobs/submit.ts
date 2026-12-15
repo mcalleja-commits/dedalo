@@ -100,6 +100,32 @@ function previousShotLastFrame(shot: Shot, graph: SeriesGraph): string | null {
 }
 
 /**
+ * Adapta el payload del transporte `vulcano_grok` a lo que `VulcanoVideoProvider.submit` espera.
+ * - `reference_audios`: desenvuelve de [{voice_id: "eve"}] a ["eve"] (plain array que Vulcano acepta).
+ * - `frame_image_url`: inyecta el fotograma anterior si el plano encadena (mismo patrón que Wiro).
+ * El compilador produce reference_images ya como array plano de URLs (format: "url"), sin desempaquetar.
+ */
+function adaptVulcanoGrokPayload(payload: JobPayload, entry: R2VModelEntry, previousShotLastFrameUrl: string | null): JobPayload {
+  const out: JobPayload = { ...payload };
+
+  // Fotograma anterior → frame_image_url (body.image en el provider) si el plano encadena con "continue".
+  if (previousShotLastFrameUrl) {
+    out.frame_image_url = previousShotLastFrameUrl;
+  }
+
+  // Desenvuelve reference_audios: [{voice_id: "eve"}] → ["eve"].
+  const audioField = entry.audio?.field;
+  if (audioField && out[audioField]) {
+    const audios = out[audioField];
+    if (Array.isArray(audios)) {
+      out[audioField] = audios.map((a: unknown) => (typeof a === "object" && a && "voice_id" in a ? (a as { voice_id: string }).voice_id : a));
+    }
+  }
+
+  return out;
+}
+
+/**
  * HALLAZGO (ver informe de esta tarea): el payload que `compileShot` produce para el transporte
  * `vulcano_wiro` usa la forma GENÉRICA del registro R2V (`image`/`audio` como arrays bajo los
  * nombres de campo de la entrada, `extra_params.generateAudio`, sin alias de router) — no la forma
@@ -209,6 +235,7 @@ async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Pro
 
   let finalPayload: JobPayload = { ...payload, ...(compiled.payload as JobPayload) };
   if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, previousFrame);
+  if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, previousFrame);
 
   const { prompt: _compiledPrompt, ...params } = compiled.payload as Record<string, unknown>;
   const debug: Record<string, unknown> = {

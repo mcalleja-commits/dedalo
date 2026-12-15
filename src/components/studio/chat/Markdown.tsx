@@ -4,19 +4,13 @@ import remarkGfm from "remark-gfm";
 import type { Element } from "hast";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { dedupeAudioUrls, isAudioUrl } from "@/lib/audio-links";
 
 /** `className` que llega del hast (remark-gfm): string, array de clases, o nada. */
 function hasClass(className: unknown, name: string): boolean {
   if (typeof className === "string") return className.split(/\s+/).includes(name);
   if (Array.isArray(className)) return className.includes(name);
   return false;
-}
-
-/** ¿`href` es una URL http(s) a un archivo de audio (por extensión, ignorando la query)? Lo usa el
- * Director para enseñar una muestra de voz como `[Voz de Lucía](url)` (ver `generate_character_voice`). */
-function isAudioUrl(href: unknown): href is string {
-  if (typeof href !== "string" || !/^https?:\/\//i.test(href)) return false;
-  return /\.(mp3|wav|m4a|ogg)$/i.test(href.split("?")[0]);
 }
 
 /**
@@ -154,7 +148,7 @@ export function Markdown({ text }: { text: string }) {
   return (
     <div className="text-[13.5px] text-foreground">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
+        {dedupeAudioUrls(text)}
       </ReactMarkdown>
     </div>
   );

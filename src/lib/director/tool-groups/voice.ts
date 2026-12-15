@@ -1,51 +1,49 @@
 /**
- * Muestra de voz de un personaje (incluido el narrador): ElevenLabs `eleven_v3` vía Vulcano. Ver
- * `references/03-personajes.md` (checklist de la descripción) y `references/14-dialogo-y-voz.md`
- * (cómo se usa `sample_url` como referencia real en R2V). Método común con `elements.ts` (puerta de
- * coste de dos pasos), pero el coste depende de la longitud del texto, no es fijo.
+ * Muestra de voz de un personaje (incluido el narrador): ElevenLabs **Voice Design** vía Vulcano, que
+ * CREA la voz desde una descripción y devuelve 3 previews TEMPORALES (nunca se guarda en ElevenLabs:
+ * la cuenta de empresa tiene slots limitados). Ver `references/03-personajes.md` (checklist de la
+ * descripción) y `references/14-dialogo-y-voz.md` (cómo se usa `sample_url` como referencia real en
+ * R2V). Sin coste (Vulcano reporta 0 $), así que no hay puerta de confirmación de precio como en
+ * `elements.ts`; `dry_run` solo evita la llamada real.
  */
 import { z } from "zod";
-import { def, needSeries, budgetCap, outcomeToText, type ToolDef, type ToolContext, type ToolOutcome } from "./shared";
-import { VOICES, voiceLabel } from "@/lib/voices";
+import { randomUUID } from "crypto";
+import { def, needSeries, outcomeToText, type ToolDef, type ToolContext, type ToolOutcome } from "./shared";
+import { buildAssetKey, putPublicObject } from "@/lib/storage";
 import {
-  ELEVEN_V3_ENGINE,
-  estimateVoiceSampleCostUsd,
-  validateSampleText,
-  pickDefaultVoiceId,
-  composeDefaultSampleText,
-  decideVoiceSampleAction,
-  voiceGenderMismatch,
-} from "@/lib/voice-sample";
-import { findXaiVoice } from "@/lib/voices-xai";
+  validateVoicePrompt,
+  validateVoiceSampleText,
+  mapVoiceDesignPreviews,
+  mergeVoiceDesign,
+  mergeVoiceChoice,
+  previewArrayIndex,
+  voicePickOptions,
+} from "@/lib/voice-design";
 import { rankXaiVoices } from "@/lib/voice-xai-match";
 import { resolveCharacterGender } from "@/lib/character-gender";
+import { getXaiVoicesLive } from "@/lib/voices-xai-live";
 
-const GENERATE_VOICE_SCHEMA = z.object({
+const DESIGN_VOICE_SCHEMA = z.object({
   character_id: z.string(),
-  voice_id: z
+  voice_prompt: z
     .string()
-    .optional()
     .describe(
-      "id ElevenLabs del catálogo (src/lib/voices.ts); si se omite, se elige solo respetando el sexo del personaje y puntuando por " +
-        "la descripción de voz. Si se da uno de otro sexo, se rechaza salvo force_voice:true.",
+      "Descripción de la voz EN INGLÉS, lo más detallada posible, a partir de la ficha estructurada del personaje (voice.description): " +
+        "sexo, edad aparente, timbre, ritmo, energía, emoción de base, e idioma + acento/variedad regional SIEMPRE " +
+        '(p. ej. "a middle-aged woman with a strong Galician accent from Galicia, Spain, speaking Spanish, warm and calm tone, ' +
+        'slightly hoarse, speaking at a measured pace"). 30-1000 caracteres.',
     ),
   sample_text: z
     .string()
-    .optional()
     .describe(
-      "150-300 caracteres, EN PERSONAJE, en el idioma de la serie, empezando por etiquetas v3 entre corchetes que codifiquen " +
-        'acento y tono, p. ej. "[Galician accent from Galicia, Spain] [tired, restrained] …". Si se omite, se reusa el de la última muestra del personaje (o uno genérico si no hay).',
+      "Texto EN PERSONAJE, en el idioma de la serie (series.language), 100-1000 caracteres (límite de Vulcano), SIN etiquetas v3 " +
+        "entre corchetes (Voice Design no las interpreta, las leería en voz alta).",
     ),
-  dry_run: z.boolean().optional().describe("true para comprobar sin gastar ni encolar nada: devuelve el coste y la opción de generar."),
-  user_confirmed_cost: z.boolean().optional().describe("true cuando el usuario ya vio el coste y pidió generar"),
-  force_voice: z
-    .boolean()
-    .optional()
-    .describe("true para usar `voice_id` aunque su sexo de catálogo no coincida con el del personaje (p. ej. una voz distorsionada a propósito). Por defecto se bloquea ese caso."),
+  dry_run: z.boolean().optional().describe("true para ver qué se enviaría sin llamar a Vulcano (sin coste real; úsalo para comprobar antes de generar)."),
 });
 
-async function runGenerateCharacterVoice(
-  i: z.infer<typeof GENERATE_VOICE_SCHEMA>,
+async function runDesignCharacterVoice(
+  i: z.infer<typeof DESIGN_VOICE_SCHEMA>,
   ctx: ToolContext,
 ): Promise<ToolOutcome> {
   const sid = needSeries(ctx);
@@ -53,83 +51,104 @@ async function runGenerateCharacterVoice(
   const c = chars.find((x) => x.id === i.character_id);
   if (!c) return { status: "error", message: `No existe el personaje ${i.character_id}.` };
 
-  const voiceId = i.voice_id ?? pickDefaultVoiceId(c);
-  if (!VOICES.some((v) => v.id === voiceId)) {
+  const promptCheck = validateVoicePrompt(i.voice_prompt);
+  if (!promptCheck.ok) return { status: "error", message: promptCheck.error };
+  const textCheck = validateVoiceSampleText(i.sample_text);
+  if (!textCheck.ok) return { status: "error", message: textCheck.error };
+
+  if (i.dry_run) {
+    return {
+      status: "ok",
+      message:
+        `(dry_run) Se llamaría a ElevenLabs Voice Design vía Vulcano con voice_prompt="${i.voice_prompt}" ` +
+        `y sample_text="${i.sample_text}" (${i.sample_text.length} caracteres). Sin coste. Llama sin dry_run para generar las 3 previews reales.`,
+    };
+  }
+
+  // Importación perezosa: mismo motivo que `createElementImageJob` en `shared.ts` (evita acoplar
+  // esta tool a providers/vulcano.ts en cada arranque de los tool-groups).
+  const { designVoice } = await import("@/lib/providers/vulcano");
+  let result;
+  try {
+    result = await designVoice({ prompt: i.voice_prompt, text: i.sample_text });
+  } catch (e) {
+    return { status: "error", message: `Vulcano no pudo diseñar la voz: ${(e as Error).message}` };
+  }
+
+  const previews = mapVoiceDesignPreviews(result);
+  if (previews.length === 0) {
+    return { status: "error", message: "Vulcano no devolvió ninguna muestra de voz (Voice Design). Inténtalo de nuevo." };
+  }
+
+  const voice = mergeVoiceDesign(c.voice, { prompt: i.voice_prompt, text: i.sample_text, previews, createdAt: new Date().toISOString() });
+  await ctx.repo.updateCharacter(c.id, { voice });
+  ctx.emit({ type: "patch", seriesId: sid });
+
+  // La tarjeta con las 3 muestras (reproductor + «Elegir») la pinta la propia tool: no depende de que
+  // el modelo copie los enlaces en su texto (a veces no lo hacía y el usuario no veía nada).
+  const pick = voicePickOptions(c.name, previews.map((p) => p.url));
+  ctx.emit({ type: "options", question: pick.question, options: pick.options });
+
+  // Los enlaces se quedan en el resultado: `chat-reconstruct.ts` los usa para repintar la tarjeta al recargar.
+  const links = previews.map((p, idx) => `[Muestra ${idx + 1} de ${c.name}](${p.url})`).join("\n");
+  return {
+    status: "ok",
+    message:
+      `ElevenLabs ha diseñado ${previews.length} muestras de voz para ${c.name} (Voice Design vía Vulcano, sin coste):\n\n${links}\n\n` +
+      `YA están en el chat: el usuario ve una tarjeta con las ${previews.length} muestras (reproductor + botón «Elegir»), ` +
+      `«Otras 3 muestras de ${c.name}» y «Ajustar la voz de ${c.name}». NO repitas los enlaces ni llames a present_options ` +
+      `para esto: termina el turno con UNA frase corta (p. ej. «Escúchalas y elige la que mejor le pegue a ${c.name}»). ` +
+      `Cuando responda «Muestra N de ${c.name}», llama a choose_character_voice con preview N (las URLs son temporales: ` +
+      `nunca las uses como sample_url). «Otras 3» → design_character_voice de nuevo (mismo voice_prompt, sample_text nuevo); ` +
+      `«Ajustar» → pregúntale qué cambiar de la voz.`,
+  };
+}
+
+const CHOOSE_VOICE_SCHEMA = z.object({
+  character_id: z.string(),
+  preview: z.union([z.literal(1), z.literal(2), z.literal(3)]).describe("Cuál de las 3 muestras temporales de voice.design.previews elige el usuario: 1, 2 o 3."),
+});
+
+async function runChooseCharacterVoice(
+  i: z.infer<typeof CHOOSE_VOICE_SCHEMA>,
+  ctx: ToolContext,
+): Promise<ToolOutcome> {
+  const sid = needSeries(ctx);
+  const chars = await ctx.repo.listCharacters(sid);
+  const c = chars.find((x) => x.id === i.character_id);
+  if (!c) return { status: "error", message: `No existe el personaje ${i.character_id}.` };
+
+  const previews = c.voice?.design?.previews ?? [];
+  const chosen = previews[previewArrayIndex(i.preview)];
+  if (!chosen) {
     return {
       status: "error",
-      message: `"${voiceId}" no está en el catálogo de voces de ElevenLabs. Elige uno de: ${VOICES.map((v) => `${v.id} (${v.label})`).join(", ")}.`,
-    };
-  }
-  // Solo se comprueba cuando `voice_id` viene explícito: el auto-elegido (`pickDefaultVoiceId`) ya
-  // respeta el sexo del personaje por construcción, nunca puede contradecirlo.
-  if (i.voice_id && !i.force_voice) {
-    const gender = resolveCharacterGender(c);
-    if (voiceGenderMismatch(voiceId, gender)) {
-      return {
-        status: "error",
-        message:
-          `"${voiceLabel(voiceId)}" es una voz ${VOICES.find((v) => v.id === voiceId)?.gender === "male" ? "masculina" : "femenina"}, pero ${c.name} ` +
-          `es ${gender === "male" ? "un personaje masculino" : "un personaje femenino"}. Elige una voz de su sexo (omite voice_id para que se elija sola), ` +
-          `o pasa force_voice:true si es intencional.`,
-      };
-    }
-  }
-  // Sin texto explícito (botón «Regenerar voz» del estudio) se reusa el de la última muestra —el que
-  // escribió el Director, con sus etiquetas de acento— para que manual y Director suenen igual.
-  const savedText = c.voice?.sample_text?.trim();
-  const sampleText = i.sample_text?.trim() || savedText || composeDefaultSampleText(c);
-  const validated = validateSampleText(sampleText);
-  if (!validated.ok) return { status: "error", message: validated.error };
-
-  const cost = estimateVoiceSampleCostUsd(sampleText);
-  const decision = decideVoiceSampleAction({
-    costUsd: cost,
-    budgetCapUsd: budgetCap(),
-    dryRun: i.dry_run,
-    requiresUserConfirmation: ctx.actor === "user",
-    confirmed: i.user_confirmed_cost === true,
-  });
-
-  if (decision.kind === "blocked") {
-    return { status: "blocked", code: "budget_cap", message: `Coste ($${cost.toFixed(3)}) supera el cap de presupuesto ($${decision.cap}).` };
-  }
-  if (decision.kind === "confirm") {
-    return {
-      status: "needs_confirmation",
-      code: "ready",
-      message: `Voz elegida: ${voiceLabel(voiceId)}. Muestra (${sampleText.length} caracteres): "${sampleText}".`,
-      cost_usd: cost,
-      options: [
-        {
-          id: "confirm",
-          label: c.voice?.sample_url ? "Regenerar voz" : "Generar voz",
-          input_patch: { character_id: c.id, voice_id: voiceId, sample_text: sampleText, dry_run: false, user_confirmed_cost: true },
-        },
-      ],
+      message: `${c.name} no tiene ninguna muestra "${i.preview}" pendiente de elegir. Genera primero unas previews con design_character_voice.`,
     };
   }
 
-  const job = await ctx.repo.createJob({
-    series_id: sid,
-    kind: "audio",
-    provider: "vulcano",
-    model: "elevenlabs",
-    label: `Voz de ${c.name}`,
-    cost_usd: cost,
-    target: { entity: "character", id: c.id, field: "voice_sample_url" },
-    payload: { prompt: sampleText, voiceId, engine: ELEVEN_V3_ENGINE },
-  });
-  // Importación perezosa: mismo motivo que `createElementImageJob` en `shared.ts` (evita ciclos
-  // estáticos entre `tool-groups/*` y `jobs/engine.ts`).
-  const { getEngine } = await import("@/lib/jobs/engine");
-  getEngine().kick();
+  let buf: Buffer;
+  try {
+    const res = await fetch(chosen.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    buf = Buffer.from(await res.arrayBuffer());
+  } catch {
+    return { status: "error", message: "La muestra temporal ha caducado: pide otras 3." };
+  }
+
+  const key = buildAssetKey(sid, "voices", `${randomUUID()}.mp3`);
+  const url = await putPublicObject(key, buf, "audio/mpeg");
+
+  const voice = mergeVoiceChoice(c.voice, { preview: i.preview, sampleUrl: url, generatedAt: new Date().toISOString() });
+  await ctx.repo.updateCharacter(c.id, { voice });
   ctx.emit({ type: "patch", seriesId: sid });
 
   return {
     status: "ok",
-    message: `Muestra de voz de ${c.name} encolada (job ${job.id}, coste ~$${cost.toFixed(3)}). Síguela con wait_for_jobs y enséñasela al usuario como [Voz de ${c.name}](url) para que la escuche en el reproductor del chat antes de decidir.`,
-    cost_usd: cost,
-    data: { job_ids: [job.id] },
+    message:
+      `Voz de ${c.name} fijada a la muestra ${i.preview}: [Voz de ${c.name}](${url}). Ahora, en este mismo turno y sin preguntar, elige TÚ ` +
+      `su voz de Grok con list_provider_voices + set_character_provider_voice y díselo en una frase (Seedance usa esta muestra; ` +
+      `Grok necesita una voz de su catálogo; el personaje lleva siempre las dos).`,
   };
 }
 
@@ -163,7 +182,9 @@ async function runListProviderVoices(
     resolvedGender = i.gender ?? resolveCharacterGender(c);
   }
 
-  const ranked = rankXaiVoices({ gender: resolvedGender, description, language: series?.language, topN: i.top_n ?? 6 });
+  // Catálogo vivo desde Vulcano + análisis estático (con fallback al estático si Vulcano no responde).
+  const live = await getXaiVoicesLive();
+  const ranked = rankXaiVoices({ gender: resolvedGender, description, language: series?.language, topN: i.top_n ?? 6, voices: live.voices });
   const lines = ranked.map(({ voice, reason }) => {
     const preview = voice.previewUrl(series?.language);
     const marker = voice.voice_id === currentVoiceId ? " (ya elegida)" : "";
@@ -174,8 +195,12 @@ async function runListProviderVoices(
   return {
     status: "ok",
     message:
-      `Candidatas de voz de Grok${characterLabel} (sexo: ${resolvedGender ?? "desconocido, sin filtrar"}):\n` +
-      `${lines.join("\n")}\n\nElige una con set_character_provider_voice.`,
+      `Candidatas de voz de Grok${characterLabel} (sexo: ${resolvedGender ?? "desconocido, sin filtrar"}, catálogo vivo desde Vulcano):\n` +
+      `${lines.join("\n")}\n\n` +
+      (live.unclassified.length
+        ? `Voces nuevas de xAI aún sin analizar (sin sexo ni muestra): ${live.unclassified.map((v) => v.voice_id).join(", ")}.\n\n`
+        : "") +
+      `Elige TÚ la que mejor encaje con set_character_provider_voice (sin preguntar) y explícaselo en una frase; el usuario puede cambiarla en la ficha.`,
     data: {
       candidates: ranked.map(({ voice, score, reason }) => ({
         voice_id: voice.voice_id,
@@ -208,8 +233,11 @@ async function runSetCharacterProviderVoice(
   const c = chars.find((x) => x.id === i.character_id);
   if (!c) return { status: "error", message: `No existe el personaje ${i.character_id}.` };
 
-  const entry = findXaiVoice(i.voice_id);
-  if (!entry) {
+  // Catálogo vivo desde Vulcano + análisis estático (con fallback al estático si Vulcano no responde).
+  const live = await getXaiVoicesLive();
+  const entry = live.voices.find((v) => v.voice_id === i.voice_id);
+  const newVoice = live.unclassified.find((v) => v.voice_id === i.voice_id);
+  if (!entry && !newVoice) {
     return { status: "error", message: `"${i.voice_id}" no está en el catálogo de voces de Grok. Consulta list_provider_voices para ver las disponibles.` };
   }
 
@@ -219,28 +247,83 @@ async function runSetCharacterProviderVoice(
 
   return {
     status: "ok",
-    message: `Voz de Grok de ${c.name} fijada a "${entry.name}" (tono ${entry.pitch}, ritmo ${entry.pace}, expresividad ${entry.expressiveness}, energía ${entry.energy}).`,
+    message: entry
+      ? `Voz de Grok de ${c.name} fijada a "${entry.name}" (tono ${entry.pitch}, ritmo ${entry.pace}, expresividad ${entry.expressiveness}, energía ${entry.energy}).`
+      : `Voz de Grok de ${c.name} fijada a "${newVoice!.name}" (voz nueva de xAI, aún sin analizar).`,
+  };
+}
+
+const SHOW_SAMPLES_SCHEMA = z.object({ character_id: z.string() });
+
+/** Vuelve a enseñar la tarjeta de las muestras YA generadas (sin llamar a Vulcano). */
+async function runShowVoiceSamples(i: z.infer<typeof SHOW_SAMPLES_SCHEMA>, ctx: ToolContext): Promise<ToolOutcome> {
+  const sid = needSeries(ctx);
+  const c = (await ctx.repo.listCharacters(sid)).find((x) => x.id === i.character_id);
+  if (!c) return { status: "error", message: `No existe el personaje ${i.character_id}.` };
+  const previews = c.voice?.design?.previews ?? [];
+  if (previews.length === 0) {
+    return { status: "error", message: `${c.name} no tiene muestras pendientes: genera 3 con design_character_voice.` };
+  }
+  const pick = voicePickOptions(c.name, previews.map((p) => p.url));
+  ctx.emit({ type: "options", question: pick.question, options: pick.options });
+  const links = previews.map((p, idx) => `[Muestra ${idx + 1} de ${c.name}](${p.url})`).join("\n");
+  return {
+    status: "ok",
+    message:
+      `Tarjeta con las ${previews.length} muestras de ${c.name} mostrada otra vez en el chat:\n\n${links}\n\n` +
+      `NO repitas los enlaces: termina el turno con UNA frase corta. Si al elegir una choose_character_voice dice que ` +
+      `ha caducado, ofrece generar otras 3.`,
   };
 }
 
 export const VOICE_TOOLS: ToolDef[] = [
   def({
-    name: "generate_character_voice",
+    name: "design_character_voice",
     description:
-      "💰 Genera (o regenera) la MUESTRA DE VOZ de un personaje — también del narrador — con ElevenLabs " +
-      "`eleven_v3` vía Vulcano, a partir de un texto corto EN PERSONAJE con etiquetas v3 de acento y tono. " +
-      "`voice_id` es OPCIONAL: si lo omites, se elige solo (respetando SIEMPRE el sexo del personaje, " +
-      "`gender`, y puntuando por la descripción de voz contra el catálogo de src/lib/voices.ts); si lo das " +
-      "tú y es de un sexo distinto al del personaje, se rechaza salvo `force_voice:true`. Lee " +
-      "`references/03-personajes.md` antes de la primera. Cuesta dinero real (precio por caracteres): " +
-      "pide aprobación. La muestra queda en `voice.sample_url` y sirve de referencia real de voz para " +
-      "modelos R2V como Seedance 2.5.",
-    schema: GENERATE_VOICE_SCHEMA,
+      "Diseña (o rediseña) la MUESTRA DE VOZ de un personaje — también del narrador — con ElevenLabs " +
+      "Voice Design vía Vulcano: CREA la voz desde `voice_prompt` (descripción EN INGLÉS) y devuelve 3 " +
+      "previews TEMPORALES a partir de `sample_text` (EN PERSONAJE, en el idioma de la serie). Nunca se " +
+      "guarda en ElevenLabs. Lee `references/03-personajes.md` antes de la primera. Sin coste real " +
+      "(Vulcano reporta 0 $), síncrona: no hace falta `wait_for_jobs`. Guarda las 3 previews en " +
+      "`voice.design.previews`; el usuario elige una con `choose_character_voice`, que la copia a " +
+      "nuestro S3 de forma permanente en `voice.sample_url` (referencia real de voz para R2V como Seedance 2.5).",
+    schema: DESIGN_VOICE_SCHEMA,
     async run(i, ctx) {
-      return outcomeToText(await runGenerateCharacterVoice(i, ctx), "generate_character_voice");
+      return outcomeToText(await runDesignCharacterVoice(i, ctx), "design_character_voice");
     },
     async runStructured(i, ctx) {
-      return runGenerateCharacterVoice(i, ctx);
+      return runDesignCharacterVoice(i, ctx);
+    },
+  }),
+
+  def({
+    name: "show_voice_samples",
+    description:
+      "Vuelve a enseñar en el chat la tarjeta (reproductor + «Elegir») con las 3 muestras YA generadas de un " +
+      "personaje (`voice.design.previews`), sin generar nada ni coste. Úsala cuando el usuario pida ver/oír otra vez " +
+      "las muestras. NUNCA pegues los enlaces de las muestras en tu texto: usa esta tool.",
+    schema: SHOW_SAMPLES_SCHEMA,
+    async run(i, ctx) {
+      return outcomeToText(await runShowVoiceSamples(i, ctx), "show_voice_samples");
+    },
+    async runStructured(i, ctx) {
+      return runShowVoiceSamples(i, ctx);
+    },
+  }),
+
+  def({
+    name: "choose_character_voice",
+    description:
+      "Elige una de las 3 previews TEMPORALES de `voice.design.previews` (1, 2 o 3) tras `design_character_voice`: " +
+      "descarga su audio y lo sube a nuestro S3 de forma permanente en `voice.sample_url` (las previews caducan, " +
+      "nunca sirven como referencia final). Gratis, sin confirmación. Si la URL temporal ya caducó, devuelve un " +
+      "error claro para pedir otras 3.",
+    schema: CHOOSE_VOICE_SCHEMA,
+    async run(i, ctx) {
+      return outcomeToText(await runChooseCharacterVoice(i, ctx), "choose_character_voice");
+    },
+    async runStructured(i, ctx) {
+      return runChooseCharacterVoice(i, ctx);
     },
   }),
 
@@ -250,7 +333,7 @@ export const VOICE_TOOLS: ToolDef[] = [
       "Lista las voces de catálogo de un proveedor R2V (hoy solo `xai`/Grok, que SOLO acepta voces de su " +
       "propio catálogo como referencia, nunca audio propio). Sin `character_id`, da las 28 ordenadas por " +
       "defecto; con él, las ordena por cercanía a `voice.description` del personaje y filtra por su sexo " +
-      "(inferido, o el de `gender`). Úsala justo después de `generate_character_voice` para elegir también " +
+      "(inferido, o el de `gender`). Úsala justo después de `choose_character_voice` para elegir también " +
       "la voz de Grok de ese personaje (ver `references/14-dialogo-y-voz.md`). Gratis, sin coste.",
     schema: LIST_PROVIDER_VOICES_SCHEMA,
     async run(i, ctx) {

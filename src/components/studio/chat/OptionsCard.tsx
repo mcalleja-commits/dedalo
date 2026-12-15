@@ -70,6 +70,59 @@ export function OptionsCard({ part, disabled }: { part: OptionsPart; disabled: b
     );
   }
 
+  // Opciones con audio (muestras de voz, `design_character_voice`): reproductor + botón «Elegir» por
+  // fila. El <audio> va FUERA del botón (no se puede anidar un control interactivo dentro de un
+  // <button>, y darle a play no debe elegir la muestra).
+  if (part.options.some((o) => o.audio_url)) {
+    return (
+      <div className="my-2 rounded-xl border border-primary/25 bg-card/60 p-3">
+        <p className="mb-2.5 text-[13px] font-medium">{part.question}</p>
+        <div className="flex flex-col gap-1.5">
+          {part.options.map((o) =>
+            o.audio_url ? (
+              <div
+                key={o.label}
+                className={cn(
+                  "flex flex-col gap-1.5 rounded-lg border border-border bg-background/50 px-3 py-2",
+                  picked === o.label && "border-primary",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[12.5px] font-medium">{o.label}</div>
+                  <button
+                    onClick={() => pick(o.label)}
+                    disabled={disabled}
+                    className="shrink-0 rounded-md border border-primary/40 px-2.5 py-1 text-[12px] font-medium text-primary transition-colors hover:bg-primary/10 disabled:cursor-default disabled:opacity-60"
+                  >
+                    Elegir
+                  </button>
+                </div>
+                {/* Línea propia a todo el ancho: en un panel estrecho, junto al texto y el botón, el
+                    navegador encoge los controles y desaparece el play. */}
+                <audio controls preload="none" src={o.audio_url} className="h-9 w-full" />
+              </div>
+            ) : (
+              <button
+                key={o.label}
+                onClick={() => pick(o.label)}
+                disabled={disabled}
+                aria-label={o.label}
+                className={cn(
+                  "rounded-lg border border-border bg-background/50 px-3 py-2 text-left transition-colors hover:border-primary disabled:cursor-default disabled:opacity-60 disabled:hover:border-border",
+                  picked === o.label && "border-primary",
+                )}
+              >
+                <div className="text-[12.5px] font-medium">{o.label}</div>
+                {o.description && <div className="text-[11px] text-muted-foreground">{o.description}</div>}
+              </button>
+            ),
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">Las muestras son temporales: la que elijas se guarda de forma permanente.</p>
+      </div>
+    );
+  }
+
   const hasImages = part.options.some((o) => o.image_url);
   return (
     <div className="my-2 rounded-xl border border-primary/25 bg-card/60 p-3">
