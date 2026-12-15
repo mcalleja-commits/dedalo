@@ -84,7 +84,7 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `list_video_models` | Modelos de vídeo disponibles con sus límites: duración mínima y máxima, resoluciones, ratios, audio nativo y precio por segundo |
+| `list_video_models` | Modelos de vídeo de la fuente configurada (`source`: `json` lista blanca o `vulcano` en vivo) con sus límites: duración mínima y máxima, resoluciones, ratios, audio nativo, precio por segundo y, en la lista blanca, referencias admitidas, `r2v` y `verified` |
 | `set_production_settings` · `get_production_settings` | Ajustes de la serie: proveedor, modelo, límites del modelo, resolución, ratio y banda sonora (activada y descripción) |
 | `check_video_setup` | Comprueba que el proveedor de vídeo está conectado (Buzzy) |
 | `estimate_production_cost` | Coste real (precio del modelo en Vulcano) de la serie o de los episodios indicados: desglose por episodio, pendiente frente a ya generado, y el modelo efectivo de cada episodio. Los clips encadenados no suman fotograma. No gasta nada |

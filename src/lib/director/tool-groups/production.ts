@@ -4,13 +4,14 @@
 import { z } from "zod";
 import type { ModelLimits } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
+import { getVideoModelSource } from "@/lib/models/video-source";
 import { buildCoverJob, COVER_COST_USD } from "@/lib/cover";
 import { estimateShotCost } from "@/lib/production";
 import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, isConfirmationMessage, type ToolDef } from "./shared";
 import { appendJobsMarker } from "../jobs-marker";
 
 type ProviderCaps = Awaited<ReturnType<typeof listAllProviderCapabilities>>;
-const EMPTY_CAPS: ProviderCaps = { video: [], image: [], audio: [] };
+const EMPTY_CAPS: ProviderCaps = { video_source: getVideoModelSource(), video: [], image: [], audio: [] };
 
 export const PRODUCTION_TOOLS: ToolDef[] = [
   def({
@@ -38,14 +39,18 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
     name: "list_video_models",
     description:
       "Modelos de vídeo disponibles con sus límites: duración mínima y máxima por clip, resoluciones, " +
-      "ratios admitidos, si generan audio nativo y precio por segundo. Léelos siempre de aquí, no los " +
-      "supongas: la planificación de clips los necesita. Preséntalos con present_options.",
+      "ratios admitidos, si generan audio nativo, precio por segundo y referencias que admiten. La lista " +
+      "sale de la FUENTE configurada (`source`): `json` = lista blanca curada (Grok, Wiro, OpenRouter; el " +
+      "primero de cada proveedor es su modelo por defecto) o `vulcano` = catálogo en vivo. Léelos siempre " +
+      "de aquí, no los supongas ni ofrezcas otros: la planificación de clips los necesita. Preséntalos con " +
+      "present_options, primero los probados (`verified`) y los que compilan referencias (`r2v`).",
     schema: z.object({}),
     async run() {
       const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
-      const out = caps.video.filter((p): p is NonNullable<typeof p> => !!p).flatMap((prov) =>
-        prov.models.map((m) => ({
+      const models = caps.video.filter((p): p is NonNullable<typeof p> => !!p).flatMap((prov) =>
+        prov.models.map((m, idx) => ({
           provider: prov.provider,
+          provider_default: caps.video_source === "json" && idx === 0,
           model: m.model,
           display_name: `${prov.display_name} · ${m.display_name}`,
           min_duration_seconds: m.durations.min,
@@ -58,9 +63,17 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
           // sale null, ahí también se marca como "sin precio conocido".
           cost_per_second: m.cost_per_second ?? null,
           catalog_cost: m.catalog_cost ?? null,
+          // Solo en la lista blanca: referencias que admite el modelo, si Dedalo ya las compila y si está probado.
+          ...(m.references !== undefined
+            ? { references: m.references, r2v: !!m.r2v, verified: !!m.verified, notes: m.notes ?? null }
+            : {}),
         })),
       );
-      return JSON.stringify(out, null, 2);
+      const note =
+        caps.video_source === "json"
+          ? "Fuente: lista blanca (src/config/video-models.json). Ofrece SOLO estos modelos. r2v=false: Dedalo aún no compila sus referencias (irá con texto y, si hay, primer fotograma)."
+          : "Fuente: catálogo en vivo de Vulcano (duraciones/resoluciones genéricas: Vulcano no las expone).";
+      return JSON.stringify({ source: caps.video_source, note, models }, null, 2);
     },
   }),
 

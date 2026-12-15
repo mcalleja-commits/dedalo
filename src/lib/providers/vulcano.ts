@@ -190,7 +190,7 @@ function routerVideoDimensions(resolution?: string | null, aspectRatio?: string 
  *   grok        → resolution tal cual ("480p"); duration_seconds; aspect_ratio; image = 1 fotograma. Sin router.
  *                 Grok Imagine Video 1.5 ya genera audio+diálogo NATIVO sin pedir nada.
  *   wiroai      → modelo real (owner/slug, p. ej. "alibaba/happywan") en `model`; resolution en MAYÚSCULA (480P/720P/1080P),
- *                 salvo Seedance (bytedance/*), que la exige en minúscula.
+ *                 salvo Seedance (bytedance/*) y Kling (klingai/*), que la exigen en minúscula.
  *   imagerouter → modelo real en `model` (no `router_model`); duración en `seconds`; `size` ('auto' | ANCHOxALTO), NO `resolution`.
  *   openrouter  → modelo real en `model`; aspect_ratio/duration_seconds estándar.
  *
@@ -203,7 +203,9 @@ function applyVideoProviderParams(provider: string, body: Record<string, unknown
       // Los modelos antiguos de Wiro piden MAYÚSCULA (480P); Seedance de ByteDance la exige en
       // minúscula («resolution must be one of: 480p, 720p, 1080p», probado el 15-12-2026).
       if (job.resolution) {
-        body.resolution = /^bytedance\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
+        // Minúscula: Seedance (bytedance/*) y Kling (klingai/*: «720p, 1080p, 4k»). Mayúscula: el resto
+        // (MiniMax «480P/768P», HappyWan y Wan «480P/720P/1080P»). Según el llms.txt de cada modelo en Wiro.
+        body.resolution = /^(bytedance|klingai)\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
       }
       if (job.generate_audio) body.generate_audio = true;
       break;

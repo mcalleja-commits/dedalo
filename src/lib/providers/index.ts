@@ -17,6 +17,7 @@ import { MockVideoProvider, MockImageProvider, MockAudioProvider } from "./mock"
 import { BuzzyVideoProvider, BuzzyImageProvider, BuzzyAudioProvider, isBuzzyConnected } from "./buzzy";
 import { VulcanoVideoProvider, VulcanoImageProvider, VulcanoAudioProvider } from "./vulcano";
 import { getVulcanoCapabilities } from "@/lib/vulcano/catalog";
+import { getJsonVideoCapabilities, getVideoModelSource } from "@/lib/models/video-source";
 import { findR2VEntryByNativeModel, type R2VTransport } from "@/lib/r2v/registry";
 import { XaiDirectVideoProvider } from "./xai-direct";
 import { ImageRouterVideoProvider } from "./imagerouter";
@@ -144,16 +145,19 @@ export async function getAudioProvider(preferredProvider?: string, _modelId?: st
  */
 export async function listAllProviderCapabilities() {
   const buzzyAuth = await hasBuzzyAuth();
+  // Vídeo: lista blanca (JSON) o catálogo vivo de Vulcano, según DEDALO_VIDEO_MODEL_SOURCE.
+  const videoSource = getVideoModelSource();
   const [vulcanoVideo, vulcanoImage] = hasVulcano()
-    ? await Promise.all([getVulcanoCapabilities("video"), getVulcanoCapabilities("image")])
+    ? await Promise.all([videoSource === "vulcano" ? getVulcanoCapabilities("video") : Promise.resolve([]), getVulcanoCapabilities("image")])
     : [[], []];
 
   return {
-    video: [
-      buzzyAuth ? new BuzzyVideoProvider().capabilities() : null,
-      ...vulcanoVideo,
-      new MockVideoProvider().capabilities(),
-    ].filter(Boolean),
+    /** De dónde sale la lista de modelos de vídeo (el Director lo dice al proponer modelos). */
+    video_source: videoSource,
+    video:
+      videoSource === "json"
+        ? getJsonVideoCapabilities() // lista blanca: solo Grok, Wiro y OpenRouter (sin Buzzy ni Mock)
+        : [buzzyAuth ? new BuzzyVideoProvider().capabilities() : null, ...vulcanoVideo, new MockVideoProvider().capabilities()].filter(Boolean),
     image: [
       buzzyAuth ? new BuzzyImageProvider().capabilities() : null,
       ...vulcanoImage,

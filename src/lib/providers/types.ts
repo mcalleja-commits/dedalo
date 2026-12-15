@@ -82,6 +82,18 @@ export interface ModelCapabilities {
   // ── Precio de catálogo (orientativo; el coste real lo devuelve el proveedor tras ejecutar) ──
   catalog_cost?: number; // precio de catálogo del router (USD) cuando no es $/s fiable
   pricing_unit?: PricingUnit; // unidad del catalog_cost
+  // ── Solo en la lista blanca (src/config/video-models.json) ──
+  /** Referencias que admite el MODELO según su documentación (máximo, etiqueta del prompt…). */
+  references?: {
+    images?: { max: number; tag: string } | null;
+    audios?: { max: number; tag: string; format?: string; max_total_seconds?: number; note?: string } | null;
+    videos?: { max: number; tag: string } | null;
+  } | null;
+  /** true = Dedalo ya compila sus referencias (tiene entrada en el registro R2V). */
+  r2v?: boolean;
+  /** true = probado de verdad en Dedalo con un clip. */
+  verified?: boolean;
+  notes?: string;
 }
 
 /** Descriptor de capacidades de un proveedor. */

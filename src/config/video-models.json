@@ -1,0 +1,346 @@
+{
+  "_comment": "Lista blanca de modelos de VÍDEO por proveedor (fuente 'json' de DEDALO_VIDEO_MODEL_SOURCE). El primer modelo de cada proveedor es su modelo por defecto. ratios: solo los que Dedalo envía bien a Vulcano (1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2; 'adaptive' y 21:9 no). references: lo que admite el MODELO según su documentación oficial; r2v_entry: entrada del registro R2V con la que Dedalo YA compila esas referencias (null = de momento solo texto + primer fotograma). verified: probado de verdad en Dedalo con un clip de pago. Revisado el 15-12-2026.",
+  "updated_at": "2026-12-15",
+  "providers": [
+    {
+      "provider": "grok",
+      "display_name": "xAI Grok",
+      "vulcano_model": null,
+      "models": [
+        {
+          "model": "grok_imagine_video_15",
+          "display_name": "Grok Imagine Video 1.5",
+          "buzzy_name": "Grok Imagine",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 1, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": {
+            "images": { "max": 14, "tag": "<IMAGE_{n}>" },
+            "audios": { "max": 3, "tag": "<AUDIO_{n}>", "format": "voice_id", "note": "Solo voces del catálogo de xAI (ids), no audio propio." }
+          },
+          "r2v_entry": "grok_imagine_video_15_vulcano",
+          "cost_per_second": 0.08,
+          "verified": true,
+          "notes": "Pasar siempre resolution: sin ella sale a 400x736. 720p cuesta lo mismo que 480p.",
+          "sources": ["https://openrouter.ai/api/v1/videos/models (x-ai/grok-imagine-video-1.5)", "Guía Vulcano «Vídeo y audio», 15-12-2026", "Prueba Dedalo 15-12-2026 (1 y 3 personajes)"]
+        }
+      ]
+    },
+    {
+      "provider": "wiroai",
+      "display_name": "Wiro",
+      "vulcano_model": "wiroai_dynamic",
+      "models": [
+        {
+          "model": "bytedance/seedance-2-5-reference",
+          "display_name": "Seedance 2.5 Reference",
+          "buzzy_name": "Seedance 2.5",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 30, "tag": "[Image {n}]" },
+            "audios": { "max": 10, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 30 },
+            "videos": { "max": 10, "tag": "[Video {n}]" }
+          },
+          "r2v_entry": "seedance_25_vulcano_wiro",
+          "cost_per_second": 0.23,
+          "verified": true,
+          "notes": "resolution en minúscula y generate_audio obligatorios. ~0,10 USD/s a 480p, ~0,23 USD/s a 720p. Acepta caras reales en las fichas.",
+          "sources": ["https://wiro.ai/models/bytedance/seedance-2-5-reference/llms.txt", "Prueba Dedalo 15-12-2026 (1, 2 y 3 personajes)"]
+        },
+        {
+          "model": "bytedance/seedance-v2-5-flash-reference",
+          "display_name": "Seedance 2.5 Flash Reference",
+          "buzzy_name": "Seedance 2.5 Flash",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 10, "tag": "[Image {n}]" },
+            "audios": { "max": 5, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 30 },
+            "videos": { "max": 5, "tag": "[Video {n}]" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://wiro.ai/models/bytedance/seedance-v2-5-flash-reference/llms.txt"]
+        },
+        {
+          "model": "minimax/h3-max-r2v",
+          "display_name": "MiniMax H3 Max R2V",
+          "buzzy_name": "MiniMax-H3",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "768p"],
+          "durations": { "min": 5, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 9, "tag": "Image {n}" },
+            "audios": { "max": 3, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15, "note": "No admite audio sin al menos una imagen o vídeo." },
+            "videos": { "max": 3, "tag": "Video {n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "Wiro pide la resolución en mayúscula (480P/768P).",
+          "sources": ["https://wiro.ai/models/minimax/h3-max-r2v/llms.txt"]
+        },
+        {
+          "model": "alibaba/happywan-r2v",
+          "display_name": "HappyWan R2V",
+          "buzzy_name": "HappyWan",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 2, "max": 45 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 50, "tag": "Image {n}" },
+            "audios": { "max": 10, "tag": "Audio {n}", "format": "url" },
+            "videos": { "max": 10, "tag": "Video {n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "Audio de salida opcional (audioEnabled, por defecto desactivado). Duración mínima no documentada por Wiro: 2 s según OpenRouter.",
+          "sources": ["https://wiro.ai/models/alibaba/happywan-r2v/llms.txt", "https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
+        },
+        {
+          "model": "alibaba/wan-3-0-r2v",
+          "display_name": "Wan 3.0 R2V",
+          "buzzy_name": "Wan 3.0",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 2, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 10, "tag": "Image {n}" },
+            "audios": { "max": 5, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15 },
+            "videos": { "max": 5, "tag": "Video {n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "Audio de salida opcional (audioEnabled).",
+          "sources": ["https://wiro.ai/models/alibaba/wan-3-0-r2v/llms.txt"]
+        },
+        {
+          "model": "klingai/kling-v4-reference",
+          "display_name": "Kling 4.0 Reference",
+          "buzzy_name": "Kling 4.0",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["720p", "1080p", "4k"],
+          "durations": { "min": 3, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": {
+            "images": { "max": 10, "tag": "@image_{n}" },
+            "audios": { "max": 3, "tag": "@voice_{n}", "format": "url", "note": "Voces de un solo hablante cada una (campo inputAll)." },
+            "videos": { "max": 5, "tag": "@video_{n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://wiro.ai/models/klingai/kling-v4-reference/llms.txt"]
+        },
+        {
+          "model": "klingai/kling-v4-flash-reference",
+          "display_name": "Kling 4.0 Flash Reference",
+          "buzzy_name": "Kling 4.0 Flash",
+          "ratios": ["9:16", "16:9", "1:1"],
+          "resolutions": ["720p"],
+          "durations": { "min": 3, "max": 20 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 10, "tag": "@image_{n}" },
+            "audios": null,
+            "videos": { "max": 5, "tag": "@video_{n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://wiro.ai/models/klingai/kling-v4-flash-reference/llms.txt"]
+        },
+        {
+          "model": "klingai/kling-v4-5-preview",
+          "display_name": "Kling 4.5 Preview",
+          "buzzy_name": "Kling 4.5",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "1080p"],
+          "durations": { "min": 3, "max": 45 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "Sin imágenes de referencia: solo primer y último fotograma (@image_1, @image_2).",
+          "sources": ["https://wiro.ai/models/klingai/kling-v4-5-preview/llms.txt"]
+        },
+        {
+          "model": "sandai/magi-2",
+          "display_name": "MAGI-2",
+          "buzzy_name": "MAGI-2",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["1080p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": {
+            "images": { "max": 10, "tag": "@Image{n}" },
+            "audios": { "max": 5, "tag": "@Audio{n}", "format": "url" },
+            "videos": { "max": 5, "tag": "@Video{n}" }
+          },
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "El primer fotograma no se puede combinar con referencias. Sin parámetro de resolución (sale a 1080p).",
+          "sources": ["https://wiro.ai/models/sandai/magi-2/llms.txt"]
+        }
+      ]
+    },
+    {
+      "provider": "openrouter",
+      "display_name": "OpenRouter",
+      "vulcano_model": "openrouter_dynamic",
+      "models": [
+        {
+          "model": "bytedance/seedance-2.5",
+          "display_name": "Seedance 2.5",
+          "buzzy_name": "Seedance 2.5",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": {
+            "images": { "max": 9, "tag": "[Image {n}]" },
+            "audios": { "max": 10, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 30 }
+          },
+          "r2v_entry": "seedance_25_vulcano_openrouter",
+          "cost_per_second": 0.23,
+          "verified": true,
+          "notes": "Rechaza fichas que parezcan personas reales (solo acepta caras generadas con Seedream en OpenRouter); las de anime pasan. Tarda ~5 min un clip de 6 s.",
+          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.5)", "Prueba Dedalo 15-12-2026 (1 y 3 personajes)"]
+        },
+        {
+          "model": "bytedance/seedance-2.5-flash",
+          "display_name": "Seedance 2.5 Flash",
+          "buzzy_name": "Seedance 2.5 Flash",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "OpenRouter anuncia referencias multimodales; límites y nomenclatura sin confirmar.",
+          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.5-flash)"]
+        },
+        {
+          "model": "bytedance/seedance-2.0",
+          "display_name": "Seedance 2.0",
+          "buzzy_name": "Seedance 2.0",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p", "4K"],
+          "durations": { "min": 4, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "Buzzy indica 9 imágenes y 3 audios de referencia; sin probar en Dedalo.",
+          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0)", "buzzy.now"]
+        },
+        {
+          "model": "bytedance/seedance-2.0-fast",
+          "display_name": "Seedance 2.0 Fast",
+          "buzzy_name": "Seedance 2.0 Fast",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p"],
+          "durations": { "min": 4, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-fast)"]
+        },
+        {
+          "model": "bytedance/seedance-2.0-mini",
+          "display_name": "Seedance 2.0 Mini",
+          "buzzy_name": "Seedance 2.0 Mini",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p"],
+          "durations": { "min": 4, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-mini)"]
+        },
+        {
+          "model": "minimax/hailuo-3",
+          "display_name": "MiniMax Hailuo 3 (H3)",
+          "buzzy_name": "MiniMax-H3",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["2K"],
+          "durations": { "min": 5, "max": 15 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "notes": "OpenRouter solo lo publica a 2K.",
+          "sources": ["https://openrouter.ai/api/v1/videos/models (minimax/hailuo-3)"]
+        },
+        {
+          "model": "alibaba/happywan",
+          "display_name": "HappyWan",
+          "buzzy_name": "HappyWan",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 2, "max": 45 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
+        },
+        {
+          "model": "alibaba/wan-3.0",
+          "display_name": "Wan 3.0",
+          "buzzy_name": "Wan 3.0",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["480p", "720p", "1080p"],
+          "durations": { "min": 2, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": true,
+          "references": null,
+          "r2v_entry": null,
+          "cost_per_second": null,
+          "verified": false,
+          "sources": ["https://openrouter.ai/api/v1/videos/models (alibaba/wan-3.0)"]
+        }
+      ]
+    }
+  ]
+}

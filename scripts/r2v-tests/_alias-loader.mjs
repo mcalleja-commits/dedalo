@@ -26,3 +26,14 @@ export async function resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context);
 }
+
+// Los .json del proyecto (p. ej. src/config/video-models.json) se importan sin atributo `with {type:"json"}`
+// (Next lo permite); aquí se sirven como módulo ESM con `export default`.
+export async function load(url, context, nextLoad) {
+  if (url.endsWith(".json")) {
+    const { readFile } = await import("node:fs/promises");
+    const text = await readFile(new URL(url), "utf8");
+    return { format: "module", source: `export default ${text};`, shortCircuit: true };
+  }
+  return nextLoad(url, context);
+}

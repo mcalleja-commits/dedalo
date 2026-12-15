@@ -19,6 +19,17 @@ Llama a `list_video_models` y presenta los modelos disponibles con `present_opti
 resume en una línea lo que importa al usuario: calidad, **duración máxima por clip**, si genera audio
 y diálogo, y precio por segundo. Recomienda uno y ponlo primero.
 
+La lista sale de la **fuente configurada**, que la tool devuelve en `source`:
+- `json`: lista blanca curada (proveedores Grok, Wiro y OpenRouter). Ofrece **solo** esos modelos, sin
+  añadir ninguno de memoria. El que tiene `provider_default` es el modelo por defecto de su proveedor:
+  Grok Imagine Video 1.5, Seedance 2.5 Reference (Wiro) y Seedance 2.5 (OpenRouter). Recomienda primero
+  los `verified` (probados en Dedalo). Si la serie tiene personajes que hablan, pesa `references`: cuántas
+  imágenes y voces admite. Avisa si `r2v` es false: Dedalo aún no le envía las referencias, solo texto y
+  primer fotograma. Si un modelo tiene `notes` relevantes, cuéntalas; por ejemplo, OpenRouter rechaza
+  fichas con caras realistas.
+- `vulcano`: catálogo en vivo. Ahí las duraciones y resoluciones son genéricas: dilo si el usuario
+  pregunta por límites.
+
 Guarda también los **límites del modelo elegido** (duración mínima y máxima, resoluciones y ratios
 admitidos, si genera audio): la planificación de clips los necesita. **No los supongas: léelos
 siempre de la tool.**
