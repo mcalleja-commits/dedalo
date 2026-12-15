@@ -12,6 +12,8 @@ import {
 } from "@/lib/production";
 import type { Shot, GenerationMode } from "@/lib/types";
 import type { ModelCapabilities, ProviderCapabilities } from "@/lib/providers/types";
+import type { VoicePlanItem } from "@/lib/r2v/compiler";
+import { findXaiVoice } from "@/lib/voices-xai";
 
 interface ShotEditorProps {
   shot: Shot;
@@ -39,6 +41,43 @@ interface PreviewPayloadResult {
     modelAcceptsAudioRefs: boolean;
     issues: { character_id: string; character_name: string; reason: string }[];
   } | null;
+  voices: VoicePlanItem[];
+}
+
+/** Color de borde + etiqueta por tipo de imagen de referencia. */
+const REF_KIND_STYLE: Record<SceneRef["kind"], { ring: string; chip: string; label: string }> = {
+  character: { ring: "border-sky-500/60", chip: "bg-sky-500/80", label: "personaje" },
+  location: { ring: "border-emerald-500/60", chip: "bg-emerald-500/80", label: "lugar" },
+  object: { ring: "border-amber-500/60", chip: "bg-amber-500/80", label: "objeto" },
+  upload: { ring: "border-violet-500/60", chip: "bg-violet-500/80", label: "manual" },
+};
+
+/**
+ * Fila de voz de quien habla en el plano: nombre, etiqueta del prompt si se adjunta, y lo que se
+ * escucharía (voz de Grok o muestra de ElevenLabs). `wanted` = el plano pide voz por referencia a un
+ * modelo que la admite: si entonces falta la voz, se marca en rojo.
+ */
+function ShotVoiceRow({ voice: v, language, wanted }: { voice: VoicePlanItem; language: string | null | undefined; wanted: boolean }) {
+  const xai = v.xai_voice_id ? findXaiVoice(v.xai_voice_id) : null;
+  const listenUrl = v.format === "voice_id" ? xai?.previewUrl(language ?? "es-ES").url ?? null : v.sample_url;
+  const missing = wanted && !v.attached;
+  const status = v.attached
+    ? { text: `se adjunta · ${v.format === "voice_id" ? `Grok: ${xai?.name ?? v.value}` : "muestra"}`, cls: "text-emerald-400" }
+    : missing
+      ? { text: v.format === "voice_id" ? "falta elegir su voz de Grok" : "falta su muestra de voz", cls: "text-red-400" }
+      : { text: "no se envía", cls: "text-muted-foreground/70" };
+  return (
+    <div className={`flex flex-wrap items-center gap-2 rounded px-1 py-0.5 text-[10px] ${missing ? "bg-red-500/10" : ""}`}>
+      <span className="w-20 truncate text-foreground/80" title={v.name}>{v.name}</span>
+      {v.tag && <span className="rounded bg-black/60 px-1 font-mono text-[9px] text-white/90" title="Etiqueta en el prompt">{v.tag}</span>}
+      {listenUrl ? (
+        <audio controls preload="none" src={listenUrl} className="h-7 max-w-[220px]" />
+      ) : (
+        <span className="text-muted-foreground/60">sin audio</span>
+      )}
+      <span className={status.cls}>{status.text}</span>
+    </div>
+  );
 }
 
 export function ShotEditor({ shot }: ShotEditorProps) {
@@ -176,6 +215,27 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     () => (node ? collectShotReferences(graph, node, shot, uploads) : []),
     [graph, node, shot, uploads],
   );
+  // Con un modelo R2V: etiqueta del prompt (<IMAGE_0>, [Image 1]…) de cada imagen ya listada, y las
+  // que el compilador adjuntaría por @alias sin estar en la lista de arriba.
+  const r2vTagByUrl = useMemo(() => {
+    const m = new Map<string, string>();
+    if (preview && preview.transport !== "legacy") for (const r of preview.refs) if (r.url && r.tag) m.set(r.url, r.tag);
+    return m;
+  }, [preview]);
+  const extraR2VRefs = useMemo(() => {
+    if (!preview || preview.transport === "legacy") return [];
+    const listed = new Set(refs.map((r) => r.url));
+    return preview.refs.filter((r) => !r.url || !listed.has(r.url));
+  }, [preview, refs]);
+
+  // El panel Referencias se calcula solo al abrir el plano y cada vez que cambian el modelo o el modo
+  // de voz (con un pequeño retardo para no disparar una petición por tecla). Solo lectura, nunca cobra.
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => void fetchPreview(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPreview lee estos mismos valores
+  }, [open, provider, model, audioMode, resolution, aspectRatio, durationSeconds, graph.lines, graph.characters]);
 
   // Personajes del plano con vestuarios alternativos: el planificador elige cuál lleva cada uno (y si se
   // transforma, el de antes y el de después); aquí se puede corregir.
@@ -294,176 +354,162 @@ export function ShotEditor({ shot }: ShotEditorProps) {
 
       {!open ? null : (
       <>
-      {/* Referencias del plano (identidad: personajes, localización, objetos) — ANTES del guión */}
-      <div className="mt-3 space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2">
+      {/* Referencias (identidad: imágenes de personajes/lugar/objetos + voces de quien habla) — ANTES
+          del guión. Un único bloque: lo que se usa de verdad para este plano con los ajustes locales. */}
+      <div className="mt-3 space-y-2 rounded-md border border-border/60 bg-background/40 p-2">
         <div className="flex items-center gap-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Referencias del plano</div>
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Referencias</div>
+          {previewLoading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
           <button
             onClick={() => {
               const url = window.prompt("URL de la imagen de referencia (https://…)")?.trim();
               if (url) setUploads((u) => [...u, { label: "referencia", url, kind: "upload" }]);
             }}
             className="ml-auto flex items-center gap-1 text-[10px] text-primary hover:underline"
-            title="Añadir una referencia por URL"
+            title="Añadir una imagen de referencia por URL"
           >
             <Plus className="size-3" /> ref
           </button>
         </div>
-        {refs.length === 0 ? (
-          <div className="text-[10px] text-muted-foreground/70">Sin referencias. Se toman de los personajes y la localización de la escena (asigna la localización al nodo/plano para que aparezca aquí).</div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {refs.map((r, i) => {
-              // Color de borde + etiqueta por tipo: personaje (cara), localización (lugar), objeto, subida manual.
-              const kindStyle: Record<SceneRef["kind"], { ring: string; chip: string; label: string }> = {
-                character: { ring: "border-sky-500/60", chip: "bg-sky-500/80", label: "personaje" },
-                location: { ring: "border-emerald-500/60", chip: "bg-emerald-500/80", label: "lugar" },
-                object: { ring: "border-amber-500/60", chip: "bg-amber-500/80", label: "objeto" },
-                upload: { ring: "border-violet-500/60", chip: "bg-violet-500/80", label: "manual" },
-              };
-              const ks = kindStyle[r.kind];
-              return (
-              <div key={r.url} className="group relative w-16">
-                <div className={`relative aspect-square overflow-hidden rounded-md border-2 ${ks.ring} bg-background/60`}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={r.url} alt={r.label} className="h-full w-full object-cover" />
-                  <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[8px] font-mono text-white/90">{i + 1}</span>
-                  <span className={`absolute bottom-0.5 left-0.5 rounded px-1 text-[7px] font-semibold uppercase tracking-wide text-white ${ks.chip}`}>{ks.label}</span>
-                  {r.kind === "upload" && (
-                    <button
-                      onClick={() => setUploads((u) => u.filter((x) => x.url !== r.url))}
-                      className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white/80 opacity-0 transition group-hover:opacity-100 hover:text-red-400"
-                      title="Quitar referencia"
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
+
+        {/* Fila Imágenes */}
+        <div className="space-y-1">
+          <div className="text-[10px] text-muted-foreground">Imágenes</div>
+          {refs.length === 0 && extraR2VRefs.length === 0 ? (
+            <div className="text-[10px] text-muted-foreground/70">Sin imágenes. Se toman de los personajes y la localización de la escena (asigna la localización al nodo/plano para que aparezca aquí).</div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {refs.map((r, i) => {
+                const ks = REF_KIND_STYLE[r.kind];
+                const tag = r2vTagByUrl.get(r.url);
+                return (
+                  <div key={r.url} className="group relative w-16">
+                    <div className={`relative aspect-square overflow-hidden rounded-md border-2 ${ks.ring} bg-background/60`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={r.url} alt={r.label} className="h-full w-full object-cover" />
+                      <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[8px] font-mono text-white/90" title={tag ? "Etiqueta en el prompt" : undefined}>
+                        {tag ?? i + 1}
+                      </span>
+                      <span className={`absolute bottom-0.5 left-0.5 rounded px-1 text-[7px] font-semibold uppercase tracking-wide text-white ${ks.chip}`}>{ks.label}</span>
+                      {r.kind === "upload" && (
+                        <button
+                          onClick={() => setUploads((u) => u.filter((x) => x.url !== r.url))}
+                          className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white/80 opacity-0 transition group-hover:opacity-100 hover:text-red-400"
+                          title="Quitar referencia"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={`${r.label} · ${r.kind}`}>{r.label}</div>
+                  </div>
+                );
+              })}
+              {/* Referencias que el modelo R2V adjuntaría por @alias y no están arriba (p. ej. hoja pendiente). */}
+              {extraR2VRefs.map((r, i) => (
+                <div key={`r2v-${r.alias ?? r.label}-${i}`} className="w-16">
+                  {r.url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={r.url} alt={r.label} className="aspect-square w-full rounded-md border-2 border-sky-500/60 object-cover" />
+                  ) : (
+                    <div className="flex aspect-square w-full items-center justify-center rounded-md border-2 border-dashed border-amber-500/40 text-center text-[8px] text-amber-400">sin hoja</div>
                   )}
+                  <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={r.label}>
+                    {r.tag ?? "—"} · {r.label}
+                  </div>
                 </div>
-                <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={`${r.label} · ${r.kind}`}>{r.label}</div>
+              ))}
+            </div>
+          )}
+          {wardrobeChars.length > 0 && (
+            <div className="space-y-1 border-t border-border/40 pt-1.5">
+              <div className="text-[10px] text-muted-foreground">Vestuario</div>
+              {wardrobeChars.map((c) => {
+                const looks = shotLooksFor(shot, c.id);
+                const start = isDefaultLook(looks[0]) ? DEFAULT_LOOK : looks[0];
+                const end = looks[1] ? (isDefaultLook(looks[1]) ? DEFAULT_LOOK : looks[1]) : "";
+                const options = [DEFAULT_LOOK, ...(c.wardrobe_variants ?? []).map((v) => v.name)];
+                const label = (o: string) => (o === DEFAULT_LOOK ? "Por defecto" : o) + (characterLookSheet(c, o) ? "" : " (sin hoja)");
+                const selectCls = "rounded border border-border bg-background px-1 py-0.5 text-[10px]";
+                return (
+                  <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
+                    <span className="w-20 truncate text-foreground/80" title={c.name}>{c.name}</span>
+                    <select
+                      value={start}
+                      onChange={(e) => setLooks(c.id, end && end !== e.target.value ? [e.target.value, end] : [e.target.value])}
+                      className={selectCls}
+                      title="Vestuario que lleva en el plano"
+                    >
+                      {options.map((o) => <option key={o} value={o}>{label(o)}</option>)}
+                    </select>
+                    <span className="text-muted-foreground">→</span>
+                    <select
+                      value={end}
+                      onChange={(e) => setLooks(c.id, e.target.value ? [start, e.target.value] : [start])}
+                      className={selectCls}
+                      title="Si se transforma durante el plano: vestuario con el que termina (se adjuntan las dos hojas)"
+                    >
+                      <option value="">sin cambio</option>
+                      {options.filter((o) => o !== start).map((o) => <option key={o} value={o}>{label(o)}</option>)}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Fila Audio: quién habla y qué voz se adjunta */}
+        <div className="space-y-1 border-t border-border/40 pt-1.5">
+          <div className="text-[10px] text-muted-foreground">Audio</div>
+          {!preview ? (
+            <div className="text-[10px] text-muted-foreground/70">{previewLoading ? "Calculando…" : "—"}</div>
+          ) : preview.voices.length === 0 ? (
+            <div className="text-[10px] text-muted-foreground/70">Nadie habla en este plano.</div>
+          ) : (
+            <div className="space-y-1">
+              {preview.voices.map((v) => (
+                <ShotVoiceRow
+                  key={v.character_id}
+                  voice={v}
+                  language={graph.series.language}
+                  wanted={audioMode === "references" && preview.transport !== "legacy"}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Camino que sigue el modelo + bloqueos/avisos */}
+        {preview && (
+          <div className="space-y-1 border-t border-border/40 pt-1.5 text-[10px]">
+            <div className="text-muted-foreground">
+              {preview.transport === "legacy"
+                ? "Este modelo no admite referencias: las imágenes generan el fotograma inicial y se anima; las voces NO se envían (se describen en el texto)."
+                : audioMode === "references"
+                  ? "Por referencias: las imágenes y las voces se adjuntan al modelo de vídeo con su etiqueta."
+                  : "Por referencias: se adjuntan las imágenes. Voz «del modelo»: las voces se describen en el texto; elige «Voz por referencia» para adjuntarlas."}
+            </div>
+            {preview.blockers.map((b, i) => (
+              <div key={`b${i}`} className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
+                <AlertTriangle className="mt-0.5 size-3 shrink-0" />{b}
               </div>
-              );
-            })}
+            ))}
+            {preview.warnings
+              .filter((w) => !w.startsWith("Modelo sin reglas R2V"))
+              .map((w, i) => (
+                <div key={`w${i}`} className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-1.5 text-amber-300">
+                  <AlertTriangle className="mt-0.5 size-3 shrink-0" />{w}
+                </div>
+              ))}
           </div>
         )}
-        {wardrobeChars.length > 0 && (
-          <div className="space-y-1 border-t border-border/40 pt-1.5">
-            <div className="text-[10px] text-muted-foreground">Vestuario</div>
-            {wardrobeChars.map((c) => {
-              const looks = shotLooksFor(shot, c.id);
-              const start = isDefaultLook(looks[0]) ? DEFAULT_LOOK : looks[0];
-              const end = looks[1] ? (isDefaultLook(looks[1]) ? DEFAULT_LOOK : looks[1]) : "";
-              const options = [DEFAULT_LOOK, ...(c.wardrobe_variants ?? []).map((v) => v.name)];
-              const label = (o: string) => (o === DEFAULT_LOOK ? "Por defecto" : o) + (characterLookSheet(c, o) ? "" : " (sin hoja)");
-              const selectCls = "rounded border border-border bg-background px-1 py-0.5 text-[10px]";
-              return (
-                <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
-                  <span className="w-20 truncate text-foreground/80" title={c.name}>{c.name}</span>
-                  <select
-                    value={start}
-                    onChange={(e) => setLooks(c.id, end && end !== e.target.value ? [e.target.value, end] : [e.target.value])}
-                    className={selectCls}
-                    title="Vestuario que lleva en el plano"
-                  >
-                    {options.map((o) => <option key={o} value={o}>{label(o)}</option>)}
-                  </select>
-                  <span className="text-muted-foreground">→</span>
-                  <select
-                    value={end}
-                    onChange={(e) => setLooks(c.id, e.target.value ? [start, e.target.value] : [start])}
-                    className={selectCls}
-                    title="Si se transforma durante el plano: vestuario con el que termina (se adjuntan las dos hojas)"
-                  >
-                    <option value="">sin cambio</option>
-                    {options.filter((o) => o !== start).map((o) => <option key={o} value={o}>{label(o)}</option>)}
-                  </select>
-                </div>
-              );
-            })}
+        {previewError && (
+          <div className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-[10px] text-red-300">
+            <AlertTriangle className="mt-0.5 size-3 shrink-0" /> {previewError}
           </div>
         )}
       </div>
-
-      {/* Referencias R2V (reference-to-video): lo que se adjuntaría de verdad al proveedor para este
-          plano, con los ajustes locales (sin guardar) del editor. Solo lectura, nunca cobra. */}
-      <details
-        className="mt-2 rounded-md border border-dashed border-sky-500/40 bg-sky-500/5 p-2"
-        onToggle={(e) => {
-          if ((e.target as HTMLDetailsElement).open && !preview && !previewLoading) void fetchPreview();
-        }}
-      >
-        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-sky-400">
-          Referencias (R2V)
-        </summary>
-        <div className="mt-2 space-y-2 text-[10px]">
-          {previewLoading && <div className="text-muted-foreground">Calculando…</div>}
-          {previewError && (
-            <div className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
-              <AlertTriangle className="mt-0.5 size-3 shrink-0" /> {previewError}
-            </div>
-          )}
-          {preview && preview.transport === "legacy" && (
-            <div className="text-muted-foreground">Este modelo no usa referencias; sigue el flujo normal.</div>
-          )}
-          {preview && preview.transport !== "legacy" && (
-            <>
-              {preview.refs.length === 0 ? (
-                <div className="text-muted-foreground">Sin referencias `@alias` resueltas para este plano.</div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {preview.refs.map((r, i) => (
-                    <div key={`${r.alias ?? r.label}-${i}`} className="w-16">
-                      {r.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={r.url} alt={r.label} className="aspect-square w-full rounded border border-border object-cover" />
-                      ) : (
-                        <div className="flex aspect-square w-full items-center justify-center rounded border border-dashed border-amber-500/40 text-center text-[8px] text-amber-400">
-                          sin hoja
-                        </div>
-                      )}
-                      <div className="mt-0.5 truncate text-center text-[9px] text-foreground/80" title={r.label}>
-                        {r.tag ?? "—"} · {r.label}
-                      </div>
-                      {r.look && <div className="truncate text-center text-[8px] text-muted-foreground">{r.look}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {preview.blockers.length > 0 && (
-                <div className="space-y-1 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
-                  {preview.blockers.map((b, i) => (
-                    <div key={i} className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{b}</div>
-                  ))}
-                </div>
-              )}
-              {preview.warnings.length > 0 && (
-                <div className="space-y-1 rounded border border-amber-500/40 bg-amber-500/10 p-1.5 text-amber-300">
-                  {preview.warnings.map((w, i) => (
-                    <div key={i} className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{w}</div>
-                  ))}
-                </div>
-              )}
-              {audioMode === "references" && preview.voiceCheck && (
-                <div
-                  className={`rounded border p-1.5 ${
-                    preview.voiceCheck.ok
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                      : "border-amber-500/40 bg-amber-500/10 text-amber-300"
-                  }`}
-                >
-                  {preview.voiceCheck.ok
-                    ? "Voz por referencia: todos los que hablan tienen una referencia utilizable."
-                    : `Voz por referencia: falta una referencia utilizable para ${preview.voiceCheck.issues
-                        .map((i) => i.character_name)
-                        .join(", ")}.`}
-                </div>
-              )}
-            </>
-          )}
-          <button onClick={() => void fetchPreview()} className="text-[10px] text-primary hover:underline">
-            {preview ? "Actualizar" : "Ver referencias"}
-          </button>
-        </div>
-      </details>
 
       {/* Guión del clip: la descripción de la escena en lenguaje natural (acción + diálogo inline
           + estilo). Es el texto único que se envía al proveedor. */}

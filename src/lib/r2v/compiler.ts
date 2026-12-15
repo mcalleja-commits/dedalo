@@ -38,6 +38,50 @@ export interface CompiledShot {
    */
   blockers: string[];
   voiceCheck: VoiceCheckResult;
+  /** Quién habla en el plano y qué voz se adjunta (o no): fila «Audio» del panel Referencias. */
+  voices: VoicePlanItem[];
+}
+
+/** Voz de un personaje que habla en el plano, tal como se enviaría (o no) al modelo. */
+export interface VoicePlanItem {
+  character_id: string;
+  name: string;
+  /** Etiqueta en el prompt (`<AUDIO_0>`, `[Audio 1]`); `null` si no se adjunta en esta llamada. */
+  tag: string | null;
+  /** Lo que se mandaría: voice_id del proveedor o URL de la muestra; `null` si falta. */
+  value: string | null;
+  format: "voice_id" | "url" | null;
+  attached: boolean;
+  /** Muestra de ElevenLabs del personaje (para escucharla aunque el modelo use voice_id). */
+  sample_url: string | null;
+  /** Voz de Grok elegida, si la hay (para enseñar su preview). */
+  xai_voice_id: string | null;
+}
+
+/** Quien habla (diálogo o narración con personaje), en orden de primera intervención. */
+export function shotSpeakers(graph: SeriesGraph, orderedLines: DialogueLine[]): Character[] {
+  const ids = Array.from(new Set(orderedLines.filter((l) => l.character_id).map((l) => l.character_id as string)));
+  return ids.map((id) => graph.characters.find((c) => c.id === id)).filter((c): c is Character => !!c);
+}
+
+/** Plan de voces del plano. Sin `model` (flujo legacy) o sin regla de audio: nada se adjunta. */
+export function planVoices(speakers: Character[], model: R2VModelEntry | null, useVoiceRefs: boolean): VoicePlanItem[] {
+  const rule = model?.audio ?? null;
+  const providerId = model ? providerIdForTransport(transportForModel(model)) : null;
+  return speakers.map((s, idx) => {
+    const value = rule ? (rule.format === "voice_id" ? s.voice?.voice_ids?.[providerId!] : s.voice?.sample_url) ?? null : null;
+    const attached = !!(rule && useVoiceRefs && value);
+    return {
+      character_id: s.id,
+      name: s.name,
+      tag: attached ? rule!.template.replace("{n}", String(idx + rule!.start)) : null,
+      value,
+      format: rule?.format === "voice_id" ? "voice_id" : rule ? "url" : null,
+      attached,
+      sample_url: s.voice?.sample_url ?? null,
+      xai_voice_id: s.voice?.voice_ids?.xai ?? null,
+    };
+  });
 }
 
 const CONSISTENCY_FOOTER =
@@ -122,7 +166,7 @@ export function compileShot(opts: {
   const orderedLines = lines.slice().sort((a, b) => a.order_index - b.order_index);
 
   if (!requestedModel || !requestedModel.image) {
-    const speakerIds = Array.from(new Set(orderedLines.filter((l) => l.character_id).map((l) => l.character_id as string)));
+    const legacySpeakers = shotSpeakers(graph, orderedLines);
     return {
       prompt: buildShotActionText(shot),
       payload: { prompt: buildShotActionText(shot), duration_seconds: shot.duration_seconds },
@@ -133,7 +177,8 @@ export function compileShot(opts: {
       refs: [],
       warnings: ["Modelo sin reglas R2V registradas: se usa el flujo normal de un fotograma inicial, sin referencias múltiples."],
       blockers: [], // fallback documentado, nunca un bloqueo.
-      voiceCheck: checkVoiceReferences({ modelId, speakers: graph.characters.filter((c) => speakerIds.includes(c.id)) }),
+      voiceCheck: checkVoiceReferences({ modelId, speakers: legacySpeakers }),
+      voices: planVoices(legacySpeakers, null, false),
     };
   }
 
@@ -155,10 +200,14 @@ export function compileShot(opts: {
   const aliasMap: Record<string, string> = {};
   for (const r of refs) if (r.alias && r.tag) aliasMap[r.alias] = r.tag;
 
-  const speakerIds = Array.from(new Set(orderedLines.filter((l) => l.kind === "dialogue" && l.character_id).map((l) => l.character_id as string)));
-  const speakers = graph.characters.filter((c) => speakerIds.includes(c.id));
+  // Quien habla en el plano, en orden de primera intervención: diálogo Y narración con personaje
+  // asignado (el narrador es un personaje con su propia voz). El orden fija la etiqueta de audio
+  // (<AUDIO_0>, [Audio 1]…) y debe coincidir con el orden del array del payload.
+  const speakers = shotSpeakers(graph, orderedLines);
   const voiceCheck = checkVoiceReferences({ modelId, speakers });
-  const useVoiceRefs = shot.audio_mode === "references" && voiceCheck.ok && !!model.audio;
+  const audioMax = model.audio?.max ?? 0;
+  const tooManyVoices = shot.audio_mode === "references" && !!model.audio && speakers.length > audioMax;
+  const useVoiceRefs = shot.audio_mode === "references" && voiceCheck.ok && !!model.audio && !tooManyVoices;
 
   // La voz "por referencia" es una petición EXPLÍCITA del director: si no se puede honrar, no basta
   // con caer a describirla en texto (eso ya lo hace `buildPrompt`) — además es un bloqueo, porque el
@@ -167,6 +216,12 @@ export function compileShot(opts: {
   if (shot.audio_mode === "references" && !voiceCheck.ok && voiceCheck.issues.length > 0) {
     blockers.push(
       `Se pidió voz por referencia para este plano pero falta para: ${voiceCheck.issues.map((i) => i.character_name).join(", ")}.`,
+    );
+  }
+  if (tooManyVoices) {
+    blockers.push(
+      `Este modelo admite ${audioMax} voz(ces) de referencia por plano y aquí hablan ${speakers.length} ` +
+        `(${speakers.map((s) => s.name).join(", ")}): divide el plano o usa otro modelo.`,
     );
   }
 
@@ -184,6 +239,7 @@ export function compileShot(opts: {
     warnings: [...refWarnings.warnings.map((w) => w.message), ...promptWarnings],
     blockers,
     voiceCheck,
+    voices: planVoices(speakers, model, useVoiceRefs),
   };
 }
 
@@ -272,7 +328,13 @@ function buildPayload(opts: {
       .map((s) => (audioRule.format === "voice_id" ? s.voice?.voice_ids?.[providerId] : s.voice?.sample_url))
       .filter((v): v is string => !!v);
     if (audioValues.length > 0) {
-      payload[audioRule.field] = audioRule.format === "voice_id" ? audioValues.map((v) => ({ voice_id: v })) : audioValues;
+      // max 1 (Seedance vía Vulcano: `audio` es UNA URL, como documenta la guía) → valor suelto, no array.
+      payload[audioRule.field] =
+        audioRule.format === "voice_id"
+          ? audioValues.map((v) => ({ voice_id: v }))
+          : audioRule.max === 1
+            ? audioValues[0]
+            : audioValues;
     }
   }
 

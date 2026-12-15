@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 register("./_alias-loader.mjs", import.meta.url);
 
 const { compileShot } = await import("@/lib/r2v/compiler");
-const { maria, sinVoz, node, makeShot, makeLine, makeGraph } = await import("./_fixtures");
+const { maria, beekeeper, sinVoz, node, makeShot, makeLine, makeGraph } = await import("./_fixtures");
 
 const XAI = "grok_imagine_video_15_xai_direct";
 const SEEDANCE_WIRO = "seedance_25_vulcano_wiro"; // max 1 referencia de imagen.
@@ -151,3 +151,46 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
 }
 
 console.log("compiler.test.ts OK");
+
+// 9) Voz por referencia: narración con personaje cuenta como voz; límite de voces por modelo;
+// Seedance vía Vulcano (max 1) recibe UNA URL suelta, no un array.
+{
+  const narr = makeLine({ id: "line_n", kind: "narration", character_id: maria.id, text: "Aquel verano todo cambió." });
+  const shot = makeShot({ id: "shot_n", description: "Wide shot of the hives.", audio_mode: "references" });
+  const graph = makeGraph({ shots: [shot], lines: [narr] });
+  const x = compileShot({ graph, node, shot, lines: [narr], modelId: XAI });
+  assert.deepEqual(x.payload.reference_audios, [{ voice_id: "eve" }], "la narración de un personaje debe adjuntar su voz");
+  assert.ok(x.prompt.includes("speaks using <AUDIO_0>"));
+
+  const s = compileShot({ graph, node, shot, lines: [narr], modelId: SEEDANCE_WIRO });
+  assert.equal(s.payload.audio, "https://cdn.example.com/maria-voice.mp3", "max 1 → URL suelta");
+  assert.ok(s.prompt.includes("speaks using [Audio 1]"));
+
+  const two = makeShot({ id: "shot_2v", description: "@maria and @beekeeper talk.", audio_mode: "references" });
+  const l1 = makeLine({ id: "l1", character_id: maria.id, text: "Hola." });
+  const l2 = makeLine({ id: "l2", character_id: beekeeper.id, text: "Buenas." });
+  const g2 = makeGraph({ shots: [two], lines: [l1, l2] });
+  const over = compileShot({ graph: g2, node, shot: two, lines: [l1, l2], modelId: SEEDANCE_WIRO });
+  assert.ok(over.blockers.some((b) => b.includes("admite 1 voz")), "más voces que el máximo del modelo debe bloquear");
+  assert.equal("audio" in over.payload, false);
+}
+
+// 10) Plan de voces (fila «Audio» del panel Referencias): etiqueta y valor solo si se adjunta.
+{
+  const shot = makeShot({ id: "shot_v", description: "@maria speaks.", audio_mode: "references" });
+  const line = makeLine({ id: "lv", character_id: maria.id, text: "Hola." });
+  const graph = makeGraph({ shots: [shot], lines: [line] });
+  const on = compileShot({ graph, node, shot, lines: [line], modelId: XAI });
+  assert.deepEqual(
+    on.voices.map((v) => [v.name, v.tag, v.value, v.attached]),
+    [["Maria", "<AUDIO_0>", "eve", true]],
+  );
+  const offShot = { ...shot, audio_mode: "model" as const };
+  const off = compileShot({ graph, node, shot: offShot, lines: [line], modelId: XAI });
+  assert.equal(off.voices[0].attached, false);
+  assert.equal(off.voices[0].tag, null);
+  const legacy = compileShot({ graph, node, shot, lines: [line], modelId: NO_R2V });
+  assert.equal(legacy.voices.length, 1);
+  assert.equal(legacy.voices[0].attached, false);
+  assert.equal(legacy.voices[0].sample_url, "https://cdn.example.com/maria-voice.mp3");
+}

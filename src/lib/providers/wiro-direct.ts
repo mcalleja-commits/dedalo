@@ -48,9 +48,11 @@ export function buildWiroRequest(payload: JobPayload): WiroHttpRequest {
   const fields: Record<string, string | string[]> = {};
   if (payload.prompt) fields.prompt = String(payload.prompt);
 
-  const images = refUrls(payload["image"]);
+  // La entrada `seedance_25_wiro_direct` del registro ya compila con los nombres reales
+  // (`inputImage`/`inputAudio`); la de Vulcano usa `image`/`audio`. Se aceptan ambos.
+  const images = refUrls(payload["inputImage"] ?? payload["image"]);
   if (images.length > 0) fields.inputImage = images.length === 1 ? images[0] : images;
-  const audios = refUrls(payload["audio"]);
+  const audios = refUrls(payload["inputAudio"] ?? payload["audio"]);
   if (audios.length > 0) fields.inputAudio = audios.length === 1 ? audios[0] : audios;
 
   // `extra_params` (abstracción de Vulcano, puesta ahí por `compileShot` vía `model.defaults`) tiene

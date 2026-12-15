@@ -1,7 +1,7 @@
 import { getRepo } from "@/lib/repo";
 import { resolveEffectiveProduction, buildShotActionText } from "@/lib/production";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
-import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
+import { compileShot, planVoices, shotSpeakers, type CompiledShot, type VoicePlanItem } from "@/lib/r2v/compiler";
 import type { Shot } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -26,6 +26,8 @@ interface LegacyPreview {
   warnings: [];
   blockers: [];
   voiceCheck: null;
+  /** Quién habla y con qué voz (nada se adjunta: el flujo normal no envía audio de referencia). */
+  voices: VoicePlanItem[];
 }
 
 /**
@@ -89,6 +91,7 @@ export async function POST(
       warnings: [],
       blockers: [],
       voiceCheck: null,
+      voices: planVoices(shotSpeakers(graph, lines), null, false),
     };
     return Response.json(legacy);
   }
