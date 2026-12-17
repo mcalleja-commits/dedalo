@@ -44,6 +44,8 @@ export interface JsonVideoModel {
   references: { images?: RefRule | null; audios?: RefRule | null; videos?: RefRule | null } | null;
   r2v_entry: string | null;
   cost_per_second: number | null;
+  /** USD/s medido por resolución (las pruebas de pago); manda sobre `cost_per_second`. */
+  cost_per_second_by_resolution?: Record<string, number> | null;
   verified: boolean;
   notes?: string;
   sources: string[];
@@ -64,11 +66,13 @@ export function listJsonVideoProviders(): readonly JsonVideoProvider[] {
   return PROVIDERS;
 }
 
+/**
+ * Modos del clip que ofrece el modelo (ver `ClipMode` en production.ts): Omni Reference ("r2v") siempre
+ * —con referencias si el modelo las admite, o anclado con un fotograma compuesto si no— y Start & end
+ * frame ("first_last") solo si el JSON lo marca con `first_last_frame: true`.
+ */
 function modesFor(m: JsonVideoModel): GenerationMode[] {
-  const modes: GenerationMode[] = ["t2v", "i2v"];
-  if (m.references?.images) modes.push("r2v");
-  if (m.first_last_frame) modes.push("first_last");
-  return modes;
+  return m.first_last_frame ? ["r2v", "first_last"] : ["r2v"];
 }
 
 /** Un modelo del JSON → `ModelCapabilities` (el mismo formato que el catálogo de Vulcano). */
@@ -82,6 +86,7 @@ export function toModelCapabilities(p: JsonVideoProvider, m: JsonVideoModel): Mo
     durations: m.durations,
     generation_modes: modesFor(m),
     cost_per_second: m.cost_per_second ?? undefined,
+    cost_per_second_by_resolution: m.cost_per_second_by_resolution ?? undefined,
     supports_audio: m.native_audio,
     max_reference_images: m.references?.images?.max,
     vulcano_provider: p.provider,

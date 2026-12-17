@@ -364,7 +364,6 @@ export interface Shot {
    *   describirla por texto (nunca en silencio: ver `src/lib/r2v/validator.ts`).
    */
   audio_mode?: "references" | "model" | null;
-  frame_image_url?: string | null;
   clip_video_url?: string | null;
   provider?: string | null;
   model?: string | null;
@@ -372,8 +371,43 @@ export interface Shot {
   reference_mode?: string | null;
   reference_image_urls?: string[] | null;
   playback_speed: number;
+  /**
+   * Modo del clip (ver `resolveClipMode` en `production.ts` y `references/07-produccion.md`). Solo dos
+   * valores tienen efecto: "r2v" = Omni Reference (por defecto: ancla personajes, lugar, objetos y voces
+   * con referencias) y "first_last" = Start & end frame (el vídeo va de `start_frame_url` a
+   * `end_frame_url`). Cualquier otro valor guardado (t2v/i2v antiguos, o null) se trata como "r2v".
+   */
   generation_mode?: GenerationMode | null;
+  /**
+   * Primer fotograma del clip (el ÚNICO campo de inicio del plano; sustituye al antiguo `frame_image_url`).
+   * Se envía a Vulcano como `image` (ImageToVideo). Según el modo:
+   * - Omni Reference + "continue": lo fija la continuidad (`applyContinuity`) con el último fotograma
+   *   del clip anterior.
+   * - Omni Reference + "cut": vacío (solo referencias), salvo con un modelo sin referencias o un clip
+   *   sin `@menciones`, donde guarda el fotograma compuesto desde las fichas.
+   * - Start & end frame: la imagen de inicio que elige el usuario (vacía en un "continue" → el último
+   *   fotograma del anterior).
+   */
+  start_frame_url?: string | null;
+  /** Start & end frame: imagen con la que TERMINA el clip (la elige el usuario). Obligatoria en ese modo. Va como `last_frame`. */
+  end_frame_url?: string | null;
+  /** Último fotograma EXTRAÍDO del clip ya generado (salida, no entrada): lo usa el siguiente plano "continue". */
   last_frame_url?: string | null;
+  /**
+   * «Así termina» (contexto del último fotograma): estado PREVISTO al final de este clip, lo escribe el
+   * planificador junto al guion y va aparte de `description` para no ensuciarla. Quién se ve, dónde
+   * (izquierda/centro/derecha), de pie o sentado, qué lleva en las manos, los objetos que importan
+   * contados. El siguiente plano "continue" empieza aquí: el compilador lo usa como estado inicial de
+   * ese plano mientras no haya una comprobación con el fotograma real (`continuity_check`).
+   */
+  last_frame_context?: string | null;
+  /**
+   * Comprobación de continuidad de ESTE plano "continue" contra el último fotograma REAL del anterior
+   * (la hace el envío con un modelo de visión, ver `src/lib/continuity-check.ts`). `observed_state` es
+   * lo que se ve en ese fotograma (pasa a ser el estado inicial del prompt) y `conflicts`, lo que el
+   * guion de este plano contradice; con contradicciones el envío se bloquea salvo `ignored`.
+   */
+  continuity_check?: ContinuityCheck | null;
   reference_audio_urls?: string[] | null;
   // Transición desde el plano anterior al montar: "continue" = empieza en su último fotograma
   // (continuidad visual); "cut" = corte de cámara (empieza limpio). Por defecto "continue".
@@ -410,6 +444,23 @@ export interface Shot {
   updated_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Resultado de la comprobación de continuidad de un plano "continue" (ver `Shot.continuity_check`). */
+export interface ContinuityCheck {
+  /** Fotograma comprobado (el `last_frame_url` del plano anterior en ese momento). */
+  frame_url: string;
+  /** Lo que se ve en ese fotograma, en inglés (va tal cual al prompt como estado inicial). */
+  observed_state: string;
+  /** Contradicciones entre el fotograma y el guion de este plano (en español, para el Director). */
+  conflicts: string[];
+  /** Firma del guion comprobado (descripción + líneas): si cambia, hay que volver a comprobar. */
+  script_hash: string;
+  /** El usuario decidió generar igualmente con estas contradicciones (solo vale para este fotograma). */
+  ignored?: boolean;
+  model?: string | null;
+  cost_usd?: number;
+  checked_at: string;
 }
 
 export type LineKind = "narration" | "dialogue";

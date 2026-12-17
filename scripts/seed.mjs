@@ -70,7 +70,7 @@ const shots = [
     description: "Lucía de pie en el salón sostiene el contrato, duda.", frame_prompt: "Lucía Marín standing in the grand living room of Villa Montenegro at sunset, warm side light, holding a document, doubtful expression; blurred man in grey suit in background. Medium shot, vertical 9:16, cinematic.",
     motion_prompt: "Camera slowly pushes in on Lucía as she lowers her eyes to the contract then looks up with determination.",
     dialogue: "¿Y qué pides tú a cambio... de verdad?", character_ids: ["ch_lucia"], camera_motion: "slow push-in", requires_lip_sync: 0,
-    frame_image_url: null, clip_video_url: null, provider: "grok", status: "planned", cost_usd: 0, created_at: now, updated_at: now },
+    start_frame_url: null, clip_video_url: null, provider: "grok", status: "planned", cost_usd: 0, created_at: now, updated_at: now },
 ];
 
 const db = { series: [series], characters, locations, variables, nodes, choices, shots, sessions: [], messages: [] };

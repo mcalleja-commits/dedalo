@@ -98,12 +98,18 @@ async function dispatch(
       if (op === "update" && id) {
         let updated = await repo.updateShot(id, data);
         // Editar una frontera (fotograma inicial/final) o la transición rompe la continuidad.
-        const touchesBoundary = "frame_image_url" in data || "last_frame_url" in data || "transition" in data;
+        // Fronteras: el inicio (`start_frame_url`), el último fotograma, la transición y la imagen final.
+        const touchesBoundary = ["start_frame_url", "last_frame_url", "transition", "end_frame_url"].some((k) => k in data);
         if (touchesBoundary) {
           // Si el plano ya tenía clip, su frontera cambió → a regenerar.
           if (updated.clip_video_url && !updated.clip_stale && !("clip_stale" in data)) {
             updated = await repo.updateShot(id, { clip_stale: true });
           }
+          await applyContinuity(repo, updated.series_id, updated.node_id);
+        } else if ("generation_mode" in data) {
+          // Cambio de modo: al volver a Omni Reference, un encadenado recupera el último fotograma del
+          // anterior como inicio. Sin marcar a regenerar aquí (el editor envía el modo en cada guardado):
+          // `applyContinuity` solo lo marca si el inicio cambia de verdad.
           await applyContinuity(repo, updated.series_id, updated.node_id);
         }
         return updated;

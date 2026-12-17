@@ -86,7 +86,7 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
     const shots = graph.shots
       .filter((s) => s.node_id === n.id)
       .sort((a, b) => a.order_index - b.order_index)
-      .map((s) => ({ v: s.clip_video_url ?? null, p: s.frame_image_url ?? null }));
+      .map((s) => ({ v: s.clip_video_url ?? null, p: s.start_frame_url ?? null }));
     const choices = graph.choices
       .filter((c) => c.from_node_id === n.id)
       .sort((a, b) => a.order_index - b.order_index)

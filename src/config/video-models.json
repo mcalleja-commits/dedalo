@@ -1,6 +1,6 @@
 {
-  "_comment": "Lista blanca de modelos de VÍDEO por proveedor (fuente 'json' de DEDALO_VIDEO_MODEL_SOURCE). El primer modelo de cada proveedor es su modelo por defecto. ratios: solo los que Dedalo envía bien a Vulcano (1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2; 'adaptive' y 21:9 no). references: lo que admite el MODELO según su documentación oficial; r2v_entry: entrada del registro R2V con la que Dedalo YA compila esas referencias (null = de momento solo texto + primer fotograma). verified: probado de verdad en Dedalo con un clip de pago. Revisado el 15-12-2026.",
-  "updated_at": "2026-12-15",
+  "_comment": "Lista blanca de modelos de VÍDEO por proveedor (fuente 'json' de DEDALO_VIDEO_MODEL_SOURCE). El primer modelo de cada proveedor es su modelo por defecto. ratios: solo los que Dedalo envía bien a Vulcano (1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2; 'adaptive' y 21:9 no). references: lo que admite el MODELO según su documentación oficial; r2v_entry: entrada del registro R2V con la que Dedalo YA compila esas referencias (null = de momento solo texto + primer fotograma). verified: probado de verdad en Dedalo con un clip de pago. first_last_frame: true = el modelo admite primer y último fotograma (Start & end frame: image + last_frame en ImageToVideo) y esa opción aparece en el modo del clip; false = solo Omni Reference. Fuentes: OpenRouter supported_frame_images, llms.txt de Wiro (inputImageLast) y la guía de Vulcano (Grok 1.5, probado por Vulcano). Revisado el 15-12-2026; los 18 modelos probados de pago en Dedalo el 16-12-2026 (verified: Omni Reference; first_last_frame: el último fotograma se respeta de verdad; 2.ª tanda el mismo día con las referencias, que van siempre también en Start & end frame).",
+  "updated_at": "2026-12-16",
   "providers": [
     {
       "provider": "grok",
@@ -22,8 +22,9 @@
           },
           "r2v_entry": "grok_imagine_video_15_vulcano",
           "cost_per_second": 0.08,
+          "cost_per_second_by_resolution": { "480p": 0.08 },
           "verified": true,
-          "notes": "Pasar siempre resolution: sin ella sale a 400x736. 720p cuesta lo mismo que 480p.",
+          "notes": "Pasar siempre resolution: sin ella sale a 400x736. 720p cuesta lo mismo que 480p. Start & end frame con referencias (4 imágenes + 3 voces + image + last_frame, 16-12-2026): respeta inicio y final, 0,32 USD.",
           "sources": ["https://openrouter.ai/api/v1/videos/models (x-ai/grok-imagine-video-1.5)", "Guía Vulcano «Vídeo y audio», 15-12-2026", "Prueba Dedalo 15-12-2026 (1 y 3 personajes)"]
         }
       ]
@@ -49,9 +50,10 @@
           },
           "r2v_entry": "seedance_25_vulcano_wiro",
           "cost_per_second": 0.23,
+          "cost_per_second_by_resolution": { "480p": 0.104, "720p": 0.23 },
           "verified": true,
-          "notes": "resolution en minúscula y generate_audio obligatorios. ~0,10 USD/s a 480p, ~0,23 USD/s a 720p. Acepta caras reales en las fichas.",
-          "sources": ["https://wiro.ai/models/bytedance/seedance-2-5-reference/llms.txt", "Prueba Dedalo 15-12-2026 (1, 2 y 3 personajes)"]
+          "notes": "resolution en minúscula y generate_audio obligatorios. ~0,10 USD/s a 480p, ~0,23 USD/s a 720p. Acepta caras reales en las fichas. Start & end frame con referencias (16-12-2026; inicio y final como [Image 5]/[Image 6] tras las fichas, por TextToVideo): llega al final pero NO abre en el inicio.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/bytedance/seedance-2-5-reference/llms.txt", "Prueba Dedalo 15-12-2026 (1, 2 y 3 personajes)"]
         },
         {
           "model": "bytedance/seedance-v2-5-flash-reference",
@@ -67,10 +69,12 @@
             "audios": { "max": 5, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 30 },
             "videos": { "max": 5, "tag": "[Video {n}]" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "seedance_25_flash_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://wiro.ai/models/bytedance/seedance-v2-5-flash-reference/llms.txt"]
+          "cost_per_second_by_resolution": { "480p": 0.068 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: Omni Reference con 4 imágenes y 3 voces, 4 s a 480p = 0,27 USD. No admite Start & end frame: la imagen inicial entra como referencia y el final no se respeta. Start & end frame con referencias (16-12-2026; inicio y final como [Image 5]/[Image 6]): respetó inicio y final en la única prueba; sigue sin ofrecerse porque no tiene campo de fotogramas.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/bytedance/seedance-v2-5-flash-reference/llms.txt"]
         },
         {
           "model": "minimax/h3-max-r2v",
@@ -86,11 +90,12 @@
             "audios": { "max": 3, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15, "note": "No admite audio sin al menos una imagen o vídeo." },
             "videos": { "max": 3, "tag": "Video {n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "minimax_h3_r2v_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "Wiro pide la resolución en mayúscula (480P/768P).",
-          "sources": ["https://wiro.ai/models/minimax/h3-max-r2v/llms.txt"]
+          "cost_per_second_by_resolution": { "480p": 0.08 },
+          "verified": true,
+          "notes": "Wiro pide la resolución en mayúscula (480P/768P). Audio de referencia: 15 s en total (Dedalo recorta cada voz a su parte). Probado 16-12-2026: 5 s a 480p = 0,40 USD con 4 imágenes y 3 voces. No admite Start & end frame (el final no se respeta). Start & end frame con referencias (16-12-2026; inicio y final como Image 5/Image 6): respetó inicio y final en la única prueba, 5 s = 0,55 USD; sigue sin ofrecerse porque no tiene campo de fotogramas.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/minimax/h3-max-r2v/llms.txt"]
         },
         {
           "model": "alibaba/happywan-r2v",
@@ -106,11 +111,12 @@
             "audios": { "max": 10, "tag": "Audio {n}", "format": "url" },
             "videos": { "max": 10, "tag": "Video {n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "happywan_r2v_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "Audio de salida opcional (audioEnabled, por defecto desactivado). Duración mínima no documentada por Wiro: 2 s según OpenRouter.",
-          "sources": ["https://wiro.ai/models/alibaba/happywan-r2v/llms.txt", "https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
+          "cost_per_second_by_resolution": { "480p": 0.042 },
+          "verified": true,
+          "notes": "Audio de salida solo con audioEnabled (Dedalo lo manda en extra_params). Probado 16-12-2026: 4 s a 480p = 0,17 USD con 4 imágenes y 3 voces. No admite Start & end frame (el final no se respeta). Start & end frame con referencias (16-12-2026; inicio y final como Image 5/Image 6): respetó inicio y final en la única prueba; sigue sin ofrecerse porque no tiene campo de fotogramas.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/alibaba/happywan-r2v/llms.txt", "https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
         },
         {
           "model": "alibaba/wan-3-0-r2v",
@@ -126,11 +132,12 @@
             "audios": { "max": 5, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15 },
             "videos": { "max": 5, "tag": "Video {n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "wan_30_r2v_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "Audio de salida opcional (audioEnabled).",
-          "sources": ["https://wiro.ai/models/alibaba/wan-3-0-r2v/llms.txt"]
+          "cost_per_second_by_resolution": { "480p": 0.05 },
+          "verified": true,
+          "notes": "audioEnabled en extra_params; audios de referencia 15 s en total. Probado 16-12-2026: 4 s a 480p = 0,20 USD. No admite Start & end frame (el final no se respeta). Start & end frame con referencias (16-12-2026): abre en el inicio pero el final NO se respeta.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/alibaba/wan-3-0-r2v/llms.txt"]
         },
         {
           "model": "klingai/kling-v4-reference",
@@ -140,16 +147,18 @@
           "resolutions": ["720p", "1080p", "4k"],
           "durations": { "min": 3, "max": 30 },
           "native_audio": true,
-          "first_last_frame": true,
+          "first_last_frame": false,
           "references": {
             "images": { "max": 10, "tag": "@image_{n}" },
-            "audios": { "max": 3, "tag": "@voice_{n}", "format": "url", "note": "Voces de un solo hablante cada una (campo inputAll)." },
+            "audios": { "max": 3, "tag": "@voice_{n}", "format": "url", "note": "Voces de un solo hablante cada una (campo inputAll). En Wiro fallan (pexit=1, 16-12-2026): Dedalo no las envía." },
             "videos": { "max": 5, "tag": "@video_{n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "kling_v4_ref_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://wiro.ai/models/klingai/kling-v4-reference/llms.txt"]
+          "cost_per_second_by_resolution": { "720p": 0.157 },
+          "verified": true,
+          "notes": "Referencias en inputImageReference (extra_params). Las voces de referencia (inputAll) FALLAN en Wiro («Task failed with pexit=1», dos intentos el 16-12-2026, clips MP3 de 5,8-7,2 s de un solo hablante): Dedalo no las adjunta y describe la voz en el prompt. Probado 16-12-2026: Omni Reference sin voces 4 s a 720p = 0,63 USD; Start & end frame 0,63 USD, respeta inicio y final. Start & end frame CON referencias (16-12-2026, 2 intentos, el segundo diciendo en el prompt que @image_5/@image_6 son los fotogramas): llega al final pero NO abre en el inicio, así que deja de ofrecerse (las referencias van siempre).",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/klingai/kling-v4-reference/llms.txt"]
         },
         {
           "model": "klingai/kling-v4-flash-reference",
@@ -165,10 +174,12 @@
             "audios": null,
             "videos": { "max": 5, "tag": "@video_{n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "kling_v4_flash_ref_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://wiro.ai/models/klingai/kling-v4-flash-reference/llms.txt"]
+          "cost_per_second_by_resolution": { "720p": 0.094 },
+          "verified": true,
+          "notes": "Sin voces de referencia y siempre 720p. Probado 16-12-2026: 4 s = 0,38 USD con 4 imágenes. Sin Start & end frame (sin inputImageLast; el final no se respeta). Start & end frame con referencias (16-12-2026): abre en el inicio; el final no se respeta (Cástor se cae, pero en otro encuadre).",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/klingai/kling-v4-flash-reference/llms.txt"]
         },
         {
           "model": "klingai/kling-v4-5-preview",
@@ -182,9 +193,10 @@
           "references": null,
           "r2v_entry": null,
           "cost_per_second": null,
-          "verified": false,
-          "notes": "Sin imágenes de referencia: solo primer y último fotograma (@image_1, @image_2).",
-          "sources": ["https://wiro.ai/models/klingai/kling-v4-5-preview/llms.txt"]
+          "cost_per_second_by_resolution": { "480p": 0.049 },
+          "verified": true,
+          "notes": "Sin imágenes de referencia: solo primer y último fotograma (@image_1, @image_2). En Omni Reference Dedalo le compone un fotograma desde las fichas. Probado 16-12-2026: 4 s a 480p = 0,20 USD; Start & end frame respeta inicio y final. Start & end frame (16-12-2026, sin referencias: el modelo no las admite): respeta inicio y final.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/klingai/kling-v4-5-preview/llms.txt"]
         },
         {
           "model": "sandai/magi-2",
@@ -200,11 +212,12 @@
             "audios": { "max": 5, "tag": "@Audio{n}", "format": "url" },
             "videos": { "max": 5, "tag": "@Video{n}" }
           },
-          "r2v_entry": null,
+          "r2v_entry": "magi_2_vulcano_wiro",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "El primer fotograma no se puede combinar con referencias. Sin parámetro de resolución (sale a 1080p).",
-          "sources": ["https://wiro.ai/models/sandai/magi-2/llms.txt"]
+          "cost_per_second_by_resolution": { "1080p": 0.08 },
+          "verified": true,
+          "notes": "Referencias y audios en inputImageReference/inputAudio (extra_params); sin parámetro de resolución (sale a 1080p). Probado 16-12-2026: Omni Reference 4 s = 0,32 USD. Start & end frame: la llamada funciona pero el último fotograma NO se respeta (aunque la doc lo admite), así que no se ofrece. Start & end frame CON referencias (16-12-2026; inputImage/inputImageLast junto a inputImageReference/inputAudio en extra_params, por TextToVideo): respetó inicio y final, 0,32 USD, aunque la doc dice que el primer fotograma no combina con referencias. Una sola prueba: se ofrece de nuevo.",
+          "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/sandai/magi-2/llms.txt"]
         }
       ]
     },
@@ -228,8 +241,9 @@
           },
           "r2v_entry": "seedance_25_vulcano_openrouter",
           "cost_per_second": 0.23,
+          "cost_per_second_by_resolution": { "480p": 0.104 },
           "verified": true,
-          "notes": "Rechaza fichas que parezcan personas reales (solo acepta caras generadas con Seedream en OpenRouter); las de anime pasan. Tarda ~5 min un clip de 6 s.",
+          "notes": "Rechaza fichas que parezcan personas reales (solo acepta caras generadas con Seedream en OpenRouter); las de anime pasan. Tarda ~5 min un clip de 6 s. Start & end frame con referencias (16-12-2026): respeta inicio y final, 0,42 USD.",
           "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.5)", "Prueba Dedalo 15-12-2026 (1 y 3 personajes)"]
         },
         {
@@ -241,12 +255,16 @@
           "durations": { "min": 4, "max": 30 },
           "native_audio": true,
           "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "references": {
+            "images": { "max": 9, "tag": "[Image {n}]" },
+            "audios": { "max": 5, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 30 }
+          },
+          "r2v_entry": "seedance_25_flash_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "OpenRouter anuncia referencias multimodales; límites y nomenclatura sin confirmar.",
-          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.5-flash)"]
+          "cost_per_second_by_resolution": { "480p": 0.068 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: reference_images y reference_audios llegan (el clip reproduce las fichas); 4 s a 480p = 0,27 USD. Start & end frame respeta inicio y final. Con referencias (16-12-2026) también respeta inicio y final.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.5-flash)"]
         },
         {
           "model": "bytedance/seedance-2.0",
@@ -257,12 +275,16 @@
           "durations": { "min": 4, "max": 15 },
           "native_audio": true,
           "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "references": {
+            "images": { "max": 9, "tag": "[Image {n}]" },
+            "audios": { "max": 3, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 15 }
+          },
+          "r2v_entry": "seedance_20_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "Buzzy indica 9 imágenes y 3 audios de referencia; sin probar en Dedalo.",
-          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0)", "buzzy.now"]
+          "cost_per_second_by_resolution": { "480p": 0.071 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: referencias de imagen y voz aceptadas; 4 s a 480p = 0,28 USD. Start & end frame respeta inicio y final. Con referencias (16-12-2026) también respeta inicio y final.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0)", "buzzy.now"]
         },
         {
           "model": "bytedance/seedance-2.0-fast",
@@ -273,11 +295,16 @@
           "durations": { "min": 4, "max": 15 },
           "native_audio": true,
           "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "references": {
+            "images": { "max": 9, "tag": "[Image {n}]" },
+            "audios": { "max": 3, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 15 }
+          },
+          "r2v_entry": "seedance_20_fast_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-fast)"]
+          "cost_per_second_by_resolution": { "480p": 0.057 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: referencias aceptadas; 4 s a 480p = 0,23 USD. Start & end frame respeta inicio y final. Con referencias (16-12-2026) también respeta inicio y final.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-fast)"]
         },
         {
           "model": "bytedance/seedance-2.0-mini",
@@ -287,12 +314,17 @@
           "resolutions": ["480p", "720p"],
           "durations": { "min": 4, "max": 15 },
           "native_audio": true,
-          "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 9, "tag": "[Image {n}]" },
+            "audios": { "max": 3, "tag": "[Audio {n}]", "format": "url", "max_total_seconds": 15 }
+          },
+          "r2v_entry": "seedance_20_mini_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-mini)"]
+          "cost_per_second_by_resolution": { "480p": 0.036 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: referencias aceptadas; 4 s a 480p = 0,14 USD. Start & end frame: el inicio se respeta pero el último fotograma NO (aunque OpenRouter lo anuncia), así que no se ofrece. Con referencias (16-12-2026) tampoco llega al final.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (bytedance/seedance-2.0-mini)"]
         },
         {
           "model": "minimax/hailuo-3",
@@ -302,13 +334,17 @@
           "resolutions": ["2K"],
           "durations": { "min": 5, "max": 15 },
           "native_audio": true,
-          "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 9, "tag": "Image {n}" },
+            "audios": { "max": 3, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15 }
+          },
+          "r2v_entry": "hailuo_3_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "notes": "OpenRouter solo lo publica a 2K.",
-          "sources": ["https://openrouter.ai/api/v1/videos/models (minimax/hailuo-3)"]
+          "cost_per_second_by_resolution": { "2K": 0.13 },
+          "verified": true,
+          "notes": "OpenRouter solo lo publica a 2K. Probado 16-12-2026: referencias aceptadas (el clip reproduce las fichas); 5 s = 0,65 USD (no se cobró aparte por imagen de referencia). Start & end frame respeta inicio y final. Start & end frame CON referencias rechazado por OpenRouter (16-12-2026): «MiniMax Hailuo video generations do not support frame_images and input_references in the same request». Como las referencias van siempre, deja de ofrecerse.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (minimax/hailuo-3)"]
         },
         {
           "model": "alibaba/happywan",
@@ -318,12 +354,17 @@
           "resolutions": ["480p", "720p", "1080p"],
           "durations": { "min": 2, "max": 45 },
           "native_audio": true,
-          "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 50, "tag": "Image {n}" },
+            "audios": { "max": 10, "tag": "Audio {n}", "format": "url" }
+          },
+          "r2v_entry": "happywan_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
+          "cost_per_second_by_resolution": { "480p": 0.05 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: referencias aceptadas; 4 s a 480p = 0,20 USD. Start & end frame respeta inicio y final. Start & end frame CON referencias rechazado por OpenRouter (16-12-2026): «Alibaba video generations do not accept input_references alongside frame_images». Como las referencias van siempre, deja de ofrecerse.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
         },
         {
           "model": "alibaba/wan-3.0",
@@ -333,12 +374,17 @@
           "resolutions": ["480p", "720p", "1080p"],
           "durations": { "min": 2, "max": 30 },
           "native_audio": true,
-          "first_last_frame": true,
-          "references": null,
-          "r2v_entry": null,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 10, "tag": "Image {n}" },
+            "audios": { "max": 5, "tag": "Audio {n}", "format": "url", "max_total_seconds": 15 }
+          },
+          "r2v_entry": "wan_30_vulcano_openrouter",
           "cost_per_second": null,
-          "verified": false,
-          "sources": ["https://openrouter.ai/api/v1/videos/models (alibaba/wan-3.0)"]
+          "cost_per_second_by_resolution": { "480p": 0.03 },
+          "verified": true,
+          "notes": "Probado 16-12-2026: referencias aceptadas; 4 s a 480p = 0,12 USD. Start & end frame respeta inicio y final. Start & end frame CON referencias rechazado por OpenRouter (16-12-2026): «Alibaba video generations do not accept input_references alongside frame_images». Como las referencias van siempre, deja de ofrecerse.",
+          "sources": ["Prueba Dedalo 16-12-2026 (Omni Reference y Start & end frame)", "https://openrouter.ai/api/v1/videos/models (alibaba/wan-3.0)"]
         }
       ]
     }

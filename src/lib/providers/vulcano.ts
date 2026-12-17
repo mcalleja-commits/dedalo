@@ -71,6 +71,13 @@ function pollResultFromVulcano(result: VulcanoResult, fallbackCost?: number): Po
 }
 
 /**
+ * Vulcano respondió, pero con error (`success:false`): es una respuesta definitiva del proveedor (p. ej.
+ * «Task failed with pexit=1» de Wiro al sondear), no un fallo de red. Al sondear se trata como `failed`
+ * para no reintentar hasta agotar `MAX_CONSECUTIVE_POLL_ERRORS` con un mensaje de «error de red».
+ */
+export class VulcanoRejectedError extends Error {}
+
+/**
  * Llama a Vulcano por su dirección interna y devuelve su `result`.
  * Lanza si la env no está configurada, si la red falla o si Vulcano devuelve error.
  */
@@ -103,7 +110,7 @@ async function callVulcano(route: string, body: Record<string, unknown>): Promis
   const ok = d.success ?? !d.error;
   if (!ok) {
     const errs = (d.result as VulcanoResult | undefined)?.errors ?? d.errors ?? d.error ?? d;
-    throw new Error("Vulcano no pudo: " + JSON.stringify(errs).slice(0, 300));
+    throw new VulcanoRejectedError("Vulcano no pudo: " + JSON.stringify(errs).slice(0, 300));
   }
   return d.result ?? {};
 }
@@ -208,6 +215,13 @@ function applyVideoProviderParams(provider: string, body: Record<string, unknown
         body.resolution = /^(bytedance|klingai)\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
       }
       if (job.generate_audio) body.generate_audio = true;
+      // Start & end frame: en Wiro el fotograma final se llama `inputImageLast` (Kling 4.0 Reference,
+      // Kling 4.5 Preview, MAGI-2; llms.txt de cada modelo). Además de la clave común `last_frame`, va en
+      // `extra_params`, que Vulcano reenvía tal cual a Wiro y tiene prioridad (guía del MCP, 15-12-2026).
+      if (typeof job.last_frame === "string" && job.last_frame) {
+        const extra = (body.extra_params as Record<string, unknown> | undefined) ?? {};
+        body.extra_params = { ...extra, inputImageLast: job.last_frame };
+      }
       break;
     case "imagerouter": {
       // El gateway lee el modelo real en `model` (el alias "imagerouter_dynamic" de config.model
@@ -320,6 +334,11 @@ export class VulcanoVideoProvider implements VideoProvider {
     };
     if (job.resolution) body.resolution = job.resolution;
     if (base) body.image = base;
+    // Parámetros propios del modelo (Wiro: `audioEnabled`, `inputImageReference`…; ver `R2VRefRule.via`
+    // en r2v/registry.ts). Vulcano los reenvía tal cual al proveedor y tienen prioridad.
+    if (job.extra_params && typeof job.extra_params === "object" && !Array.isArray(job.extra_params)) {
+      body.extra_params = { ...(job.extra_params as Record<string, unknown>) };
+    }
 
     // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
     applyVideoProviderParams(provider, body, job, duration);
@@ -355,9 +374,15 @@ export class VulcanoVideoProvider implements VideoProvider {
   }
 
   async poll(extId: string): Promise<PollResult> {
-    const result = await callVulcano("tool/get_async_response", {
-      result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
-    });
+    let result: VulcanoResult;
+    try {
+      result = await callVulcano("tool/get_async_response", {
+        result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
+      });
+    } catch (e) {
+      if (e instanceof VulcanoRejectedError) return { status: "failed", error: e.message };
+      throw e; // red/5xx: lo reintenta jobs/poll.ts
+    }
     return pollResultFromVulcano(result);
   }
 }

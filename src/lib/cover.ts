@@ -20,6 +20,7 @@
 import type { Repo } from "@/lib/repo";
 import type { Character, Prop, Series, SeriesLocation } from "@/lib/types";
 import { isActiveJobStatus } from "@/lib/types";
+import { seriesVisualStyleText } from "@/lib/production";
 import {
   NANO_BANANA_3_4K_CATALOG_COST_USD,
   NANO_BANANA_3_4K_ESTIMATED_COST_USD,
@@ -166,6 +167,8 @@ export function buildCoverFinalPrompt(opts: {
   titleText: string;
   negativePrompt?: string | null;
   references: CoverReference[];
+  /** Estilo visual guardado de la serie (`seriesVisualStyleText`); se añade si el prompt no lo lleva. */
+  seriesStyle?: string | null;
 }): string {
   const refMap = opts.references.length
     ? `\n\nReference images, in order:\n${opts.references
@@ -177,7 +180,11 @@ export function buildCoverFinalPrompt(opts: {
     "custom cinematic typography (not a generic caption). Reproduce it letter for letter as written, " +
     "preserving uppercase/lowercase, accents and punctuation exactly — do not translate, abbreviate or alter it.";
   const negBlock = opts.negativePrompt ? `\n\nAvoid: ${opts.negativePrompt}` : "";
-  return `${opts.prompt}${refMap}${titleBlock}${negBlock}`;
+  const style = opts.seriesStyle?.trim();
+  const styleBlock = style && !opts.prompt.includes(style)
+    ? `\n\nVisual style of the whole series, mandatory (the cover must look like the episodes): ${style}`
+    : "";
+  return `${opts.prompt}${styleBlock}${refMap}${titleBlock}${negBlock}`;
 }
 
 export interface BuildCoverJobInput {
@@ -186,6 +193,7 @@ export interface BuildCoverJobInput {
   conceptName: string;
   prompt: string;
   negativePrompt?: string | null;
+  seriesStyle?: string | null;
   characterRefs: CoverCharacterRefInput[];
   locationIds: string[];
   propIds: string[];
@@ -215,6 +223,7 @@ export function buildCoverJob(input: BuildCoverJobInput): BuildCoverJobResult {
     titleText: input.titleText,
     negativePrompt: input.negativePrompt,
     references,
+    seriesStyle: input.seriesStyle,
   });
   const refUrls = references.map((r) => r.url);
 
@@ -260,7 +269,7 @@ function oneLine(desc?: string | null): string {
 
 /** Prompt de una frase, sin dirección creativa: solo para el rescate de emergencia (ver cabecera). */
 export function buildCoverPrompt(
-  series: Pick<Series, "title" | "logline" | "genre" | "tone">,
+  series: Pick<Series, "title" | "logline" | "genre" | "tone"> & Partial<Pick<Series, "visual_style" | "visual_style_spec">>,
   characters: Character[],
   hasRef: boolean,
 ): string {
@@ -272,13 +281,16 @@ export function buildCoverPrompt(
   const genre = series.genre ? `, a ${series.genre}` : "";
   const tone = series.tone ? ` (${series.tone})` : "";
   const hook = series.logline ? ` ${series.logline}` : "";
+  const style = seriesVisualStyleText({ visual_style: series.visual_style ?? null, visual_style_spec: series.visual_style_spec ?? null });
   const refNote = hasRef
     ? " Keep the exact face, features and wardrobe of the reference person as the protagonist; do not invent a different face."
     : "";
   return (
     `Vertical 9:16 cinematic key art poster for "${series.title}"${genre}${tone}.${hook}${cast}${refNote} ` +
-    `Dramatic composition, bold cinematic lighting, rich color grading, photorealistic film still, ` +
-    `strong focal subject, moody atmosphere, no text, no title, no watermark, 35mm`
+    (style
+      ? `Dramatic composition, strong focal subject, no text, no title, no watermark. Visual style of the whole series, mandatory: ${style}`
+      : `Dramatic composition, bold cinematic lighting, rich color grading, photorealistic film still, ` +
+        `strong focal subject, moody atmosphere, no text, no title, no watermark, 35mm`)
   );
 }
 

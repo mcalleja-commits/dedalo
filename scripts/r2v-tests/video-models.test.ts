@@ -44,8 +44,11 @@ for (const p of providers) {
       const resolved = findR2VEntryByNativeModel({ provider: p.provider, model: m.model });
       assert.ok(resolved, `${where}: el registro no resuelve este modelo`);
     }
-    // Lo verificado en Dedalo tiene que compilar referencias (es lo que probamos).
-    if (m.verified) assert.ok(m.r2v_entry, `${where}: verified sin r2v_entry`);
+    // Lo verificado en Dedalo compila referencias (es lo que probamos), salvo un modelo SIN referencias
+    // (Kling 4.5 Preview), que va por la ruta de fotograma compuesto.
+    if (m.verified) assert.ok(m.r2v_entry || !m.references, `${where}: verified sin r2v_entry`);
+    // Un modelo con referencias en la lista blanca debe tener su entrada R2V (si no, se mandaría sin ellas).
+    if (m.references?.images) assert.ok(m.r2v_entry, `${where}: anuncia referencias pero no tiene r2v_entry`);
   }
 }
 

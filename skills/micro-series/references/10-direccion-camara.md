@@ -6,9 +6,13 @@ propósito por lo que debe sentir el espectador.
 
 ## Vocabulario de movimientos
 
-Usa el **verbo exacto** de la columna "Escribe" en el prompt del clip.
+El movimiento va en el campo **`camera_motion`** del clip, **nunca en la descripción**. El encuadre
+(plano medio, primer plano…) sí va en la descripción, al empezar: es parte de la escena. El compilador
+pone la cámara justo detrás del estilo, que es donde el modelo la obedece.
 
-| Movimiento | Escribe (en el prompt) | Emoción que transmite | Úsalo para |
+Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (barridos, crash zoom, pedestal, slider, arco, walk-and-talk, snorricam, FPV, time-lapse…), con su prompt de cámara en inglés listo para `camera_motion` y si sirve para cerrar un clip que se encadena, está en `references/10b-catalogo-movimientos.md`.
+
+| Movimiento | Verbo (en `camera_motion`) | Emoción que transmite | Úsalo para |
 |---|---|---|---|
 | Acercamiento | *slow dolly push-in* / lento travelling de avance | Intimidad, revelación, tensión que crece | Una frase clave, darse cuenta de algo, una amenaza que se acerca |
 | Alejamiento | *slow dolly pull-out* / lento travelling de retroceso | Soledad, abandono, consecuencia | El final de una escena, el personaje queda solo con lo que ha pasado |
@@ -38,8 +42,11 @@ Usa el **verbo exacto** de la columna "Escribe" en el prompt del clip.
 
 ## Las tres reglas
 
-1. **El verbo de movimiento va primero.** Colócalo entre las **primeras 8-10 palabras** del prompt. Si lo
-   dejas al final, se ignora.
+1. **La cámara va en su campo, nunca en la descripción.** Escribe el movimiento en `camera_motion`; el
+   compilador lo pone **justo detrás del estilo**, al principio del prompt. Si va al final, el modelo lo
+   ignora: el 16/17-12-2026, el mismo clip con «truck right» en Seedance
+   2.5 Reference hizo el movimiento con la cámara detrás del estilo y se quedó quieto con la cámara
+   detrás de la descripción. Si además lo escribes en la descripción, se duplica o se contradice.
 2. **Un movimiento por clip.** La mayoría de los modelos hacen mucho mejor un único movimiento limpio que
    dos. Si necesitas un acercamiento y luego una órbita, son **dos clips** (encadenados si es la misma
    toma). Algunos modelos (p. ej. MiniMax H3) pueden encadenar movimientos dentro de un clip si se da a
@@ -56,18 +63,23 @@ Usa el **verbo exacto** de la columna "Escribe" en el prompt del clip.
 
 ## Ejemplo: el mismo sujeto, tres emociones
 
-Con la misma imagen inicial (una figura sola al borde de un acantilado), solo cambia la línea de cámara:
+Con la misma descripción (*"Una figura sola al borde del acantilado; el viento mueve la hierba. Luz
+dorada de atardecer. Sonido: viento y gaviotas lejanas."*), solo cambia `camera_motion`:
 
-1. *"Slow dolly push-in on the figure at the cliff edge. Wind moves the grass. Ambient sound: wind,
-   distant gulls."* → intimidad, algo va a pasar.
-2. *"Camera slowly orbits the figure at the cliff edge, left to right. The sea churns below. Ambient
-   sound: wind, waves."* → duda, momento decisivo.
-3. *"Crane up and back from the figure at the cliff edge, revealing the full coastline. Golden-hour
-   light. Ambient sound: wind."* → pequeñez frente al mundo.
+1. `dolly_in`: *"Camera: dolly in. Movement: move the camera physically forward in a straight line toward
+   the main subject…"* → intimidad, algo va a pasar.
+2. `orbit_cw`: *"Camera: clockwise orbit. Movement: circle clockwise around the main subject at a
+   consistent radius…"* → duda, momento decisivo.
+3. `crane_up`: *"Camera: crane up. Movement: travel smoothly upward through open space…"* → pequeñez
+   frente al mundo.
+
+La descripción no cambia: es la escena. Los textos completos de cada movimiento están en
+`10b-catalogo-movimientos.md`.
 
 ## Errores típicos
 
 - Ningún movimiento indicado: la cámara deambula al azar.
+- El movimiento de cámara escrito en la descripción en vez de en `camera_motion`.
 - Dos o tres movimientos en el mismo clip.
 - Movimientos rápidos sin necesidad: imagen deformada.
 - El mismo movimiento en todos los clips del episodio: el episodio se vuelve plano.

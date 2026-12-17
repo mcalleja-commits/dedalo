@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   buildShotJobData, resolveEffectiveProduction, resolveEffectiveModelLimits,
   isDefaultLook, findWardrobeVariant, characterLookSheet, shotsMissingLookSheets, estimateShotCost,
+  planClipFrames, resolveVideoModelCaps, shotHasMentionReferences, type ClipFramePlan,
 } from "@/lib/production";
 import type { Character, Shot, SeriesLocation, Prop, SeriesGraph } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
@@ -16,6 +17,7 @@ import {
 import { resolveMentions } from "@/lib/elements/alias";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
+import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -113,13 +115,20 @@ function syncMentionsIntoShot(
 }
 
 const SHOT_SCHEMA = z.object({
-  shot_type: z.string().optional().describe("close_up, wide, two_shot... (opcional; mejor descríbelo en el guión)"),
   duration_seconds: z.number().optional(),
-  description: z.string().describe("EL GUIÓN del clip: descripción de la escena en español con el diálogo anotado inline"),
+  description: z
+    .string()
+    .describe(
+      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: el encuadre (plano medio, primer plano…), quién sale y " +
+        "dónde (posición en el plano), qué hace, los objetos que importan, la luz y el sonido ambiente; en español " +
+        "con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
+        "ni el «así termina» (`last_frame_context`): todo eso lo añade el compilador. En un \"continue\", parte " +
+        "del «así termina» del clip anterior: no hagas entrar ni sentarse a quien ya está.",
+    ),
   characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
   props: z.array(z.string()).optional().describe("nombres (exactos) de los objetos del inventario que aparecen en el plano (máx. 1-2)"),
   wardrobe: WARDROBE_SCHEMA,
-  camera_motion: z.string().optional().describe("el movimiento de cámara, con su verbo (ver references/10-direccion-camara.md)"),
+  camera_motion: z.string().optional().describe("el movimiento de cámara, EN INGLÉS y uno solo: copia el prompt del movimiento de references/10b-catalogo-movimientos.md (Camera… Movement… Speed… Framing… End…); para elegirlo, references/10-direccion-camara.md. Va aquí y NO en la descripción: el compilador lo pone justo detrás del estilo"),
   requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
   audio_mode: z
     .enum(["references", "model"])
@@ -140,6 +149,16 @@ const SHOT_SCHEMA = z.object({
     .optional()
     .describe('Música de este clip: omite para usar el ajuste de la serie; "none" para silenciarlo; cualquier otro texto para personalizarla.'),
   lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas del clip (narración o diálogo), en orden"),
+  last_frame_context: z
+    .string()
+    .optional()
+    .describe(
+      "«Así termina»: cómo queda el ÚLTIMO fotograma de este clip, en 1-3 frases y con @alias: quién se ve y dónde " +
+        "(izquierda/centro/derecha), de pie o sentado, qué tiene en las manos, los objetos que importan contados " +
+        "(«queda UNA manzana en el plato») y quién ha salido de cuadro. Va aparte de `description` (no la ensucies " +
+        "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
+        "Escríbelo en TODOS los clips.",
+    ),
 });
 
 /**
@@ -241,7 +260,7 @@ export const SHOT_TOOLS: ToolDef[] = [
 
       // REEMPLAZO (no acumulación): si el nodo ya tiene planos, volver a planificar los sustituye.
       const existing = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id);
-      const generated = existing.filter((s) => s.clip_video_url || s.frame_image_url);
+      const generated = existing.filter((s) => s.clip_video_url || s.start_frame_url);
       if (existing.length && generated.length && !i.replace) {
         return (
           `El nodo ${i.node_code} ya tiene ${existing.length} plano(s), ${generated.length} con imagen/vídeo YA generado. ` +
@@ -309,6 +328,10 @@ export const SHOT_TOOLS: ToolDef[] = [
 
         const duration = sh.duration_seconds ?? 5;
         totalDuration += duration;
+        const speechNeeded = dialogueSecondsNeeded(sh.lines ?? []);
+        if (speechNeeded > duration + 0.2) {
+          warnings.push(`Clip ${order + 1}: el habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${duration} s: alárgalo, acorta las réplicas o repártelas.`);
+        }
         if (limits) {
           if (duration < limits.min_duration_seconds || duration > limits.max_duration_seconds) {
             warnings.push(
@@ -320,6 +343,9 @@ export const SHOT_TOOLS: ToolDef[] = [
         const transition = sh.transition ?? "cut";
         if (transition === "continue") {
           if (order === 0) warnings.push(`Clip 1: no puede ser "continue" (es el primero del episodio); se trata como "cut".`);
+          if (order > 0 && !i.shots[order - 1].last_frame_context?.trim()) {
+            warnings.push(`Clip ${order + 1}: es "continue" pero el clip ${order} no tiene «así termina» (last_frame_context): escríbelo para saber de qué estado parte.`);
+          }
           chainRun++;
           if (chainRun > maxChain) warnings.push(`Clip ${order + 1}: cadena de "continue" de más de ${maxChain} clips seguidos; mete un corte para reanclar la identidad.`);
         } else {
@@ -327,13 +353,14 @@ export const SHOT_TOOLS: ToolDef[] = [
         }
 
         const shot = await ctx.repo.createShot({
-          series_id: sid, node_id: node.id, order_index: order, shot_type: sh.shot_type,
+          series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
           camera_motion: sh.camera_motion,
           character_ids: shotCharIds.length ? shotCharIds : null,
           wardrobe_looks: wardrobeLooks,
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
+          last_frame_context: sh.last_frame_context?.trim() || null,
           context: sh.context ?? null,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
@@ -384,19 +411,25 @@ export const SHOT_TOOLS: ToolDef[] = [
     description:
       "Modifica campos de un solo plano sin replanificar el episodio entero. Si cambia algo que afecta " +
       "a la imagen inicial (descripción, personajes, vestuario, localización, objetos, transición, contexto), marca " +
-      "el clip como desfasado (`clip_stale`) y también el siguiente si está encadenado con él.",
+      "el clip como desfasado (`clip_stale`) y también el siguiente si está encadenado con él. " +
+      "`lines` REEMPLAZA solo las líneas de ESTE plano (no toca los demás, a diferencia de `plan_shots`): " +
+      "pásale la lista completa de intervenciones que debe tener (narración o diálogo); el diálogo va aquí, " +
+      "NUNCA escrito entre llaves u otra marca dentro de `description` (eso no lo lee el compilador de voz).",
     schema: z.object({
       shot_id: z.string(),
-      shot_type: z.string().optional(),
       duration_seconds: z.number().optional(),
-      description: z.string().optional(),
+      description: z
+        .string()
+        .optional()
+        .describe("Solo la descripción de la escena (encuadre, quién, dónde, qué hace, luz, con @alias); sin estilo, movimiento de cámara ni diálogo"),
       characters: z.array(z.string()).optional(),
+      lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas de ESTE plano (narración o diálogo), en orden; reemplaza las que tuviera."),
       wardrobe: WARDROBE_SCHEMA.describe(
         "Vestuario de cada personaje del plano (sustituye al anterior; [] = todos con el por defecto). " +
           "Si cambias la descripción y cambia lo que lleva alguien, actualízalo también.",
       ),
       props: z.array(z.string()).optional(),
-      camera_motion: z.string().optional(),
+      camera_motion: z.string().optional().describe("El movimiento de cámara en inglés, del catálogo references/10b-catalogo-movimientos.md; nunca en la descripción"),
       requires_lip_sync: z.boolean().optional(),
       audio_mode: z
         .enum(["references", "model"])
@@ -410,13 +443,47 @@ export const SHOT_TOOLS: ToolDef[] = [
       context: z.string().optional(),
       location: z.string().optional(),
       music_override: z.string().optional(),
+      generation_mode: z
+        .enum(["r2v", "first_last"])
+        .optional()
+        .describe(
+          'Modo del clip: "r2v" = Omni Reference (por defecto: ancla personajes, lugar, objetos y voces con ' +
+            'referencias); "first_last" = Start & end frame (las mismas referencias más start_frame_url y end_frame_url: el vídeo va de una a otra; ' +
+            "solo con modelos que lo admiten, ver list_video_models). Solo si el usuario lo pide.",
+        ),
+      start_frame_url: z.string().url().nullable().optional().describe("Primer fotograma del clip (imagen https, va como `image`). En Start & end frame, la imagen de inicio (vacío en un 'continue' = último fotograma del anterior). En Omni Reference encadenado lo fija solo la continuidad: no lo toques"),
+      end_frame_url: z.string().url().nullable().optional().describe("Start & end frame: imagen https con la que termina el clip (obligatoria en ese modo)"),
+      last_frame_context: z
+    .string()
+    .optional()
+    .describe(
+      "«Así termina»: cómo queda el ÚLTIMO fotograma de este clip, en 1-3 frases y con @alias: quién se ve y dónde " +
+        "(izquierda/centro/derecha), de pie o sentado, qué tiene en las manos, los objetos que importan contados " +
+        "(«queda UNA manzana en el plato») y quién ha salido de cuadro. Va aparte de `description` (no la ensucies " +
+        "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
+        "Si cambias la acción y cambia cómo acaba, actualízalo; revisa también el clip siguiente si es \"continue\".",
+    ),
+      ignore_continuity_conflicts: z
+        .boolean()
+        .optional()
+        .describe(
+          "Solo si el usuario lo decide tras ver el aviso de continuidad (el guion contradice el último fotograma real del " +
+            "clip anterior): true = generar igualmente con esas contradicciones. Vale solo para la comprobación actual.",
+        ),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const { shot_id, characters, props, location, wardrobe, ...rest } = i;
+      const { shot_id, characters, props, location, wardrobe, lines, ignore_continuity_conflicts, ...rest } = i;
+      const warnings0: string[] = [];
       const patch: Record<string, unknown> = { ...rest };
-      const warnings: string[] = [];
-      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "context", "location"].some(
+      if (rest.last_frame_context !== undefined) patch.last_frame_context = rest.last_frame_context.trim() || null;
+      if (ignore_continuity_conflicts !== undefined) {
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        if (current?.continuity_check) patch.continuity_check = { ...current.continuity_check, ignored: ignore_continuity_conflicts };
+        else warnings0.push("ignore_continuity_conflicts: este plano aún no tiene comprobación de continuidad; no hay nada que ignorar.");
+      }
+      const warnings: string[] = warnings0;
+      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "context", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
         (k) => (i as Record<string, unknown>)[k] !== undefined,
       );
 
@@ -480,9 +547,34 @@ export const SHOT_TOOLS: ToolDef[] = [
           }
         }
       }
-      if (affectsImage) patch.clip_stale = true;
+      if (affectsImage || lines !== undefined) patch.clip_stale = true;
 
       const shot = await ctx.repo.updateShot(shot_id, patch);
+
+      // `lines` reemplaza SOLO las de este plano (plan_shots hace lo mismo pero para todo el nodo).
+      if (lines !== undefined || i.duration_seconds !== undefined) {
+        const cur = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        const textLines = lines ?? (await ctx.repo.getGraph(sid))?.lines.filter((l) => l.shot_id === shot_id) ?? [];
+        const dur = i.duration_seconds ?? cur?.duration_seconds ?? 0;
+        const speechNeeded = dialogueSecondsNeeded(textLines);
+        if (dur && speechNeeded > dur + 0.2) {
+          warnings.push(`El habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${dur} s: alárgalo, acorta las réplicas o repártelas.`);
+        }
+      }
+      if (lines !== undefined) {
+        await ctx.repo.deleteLinesOfShot(shot_id);
+        const chars = await ctx.repo.listCharacters(sid);
+        let lineOrder = 0;
+        for (const line of lines) {
+          const characterId = line.character ? (chars.find((c) => c.name === line.character)?.id ?? null) : null;
+          if (line.character && !characterId) warnings.push(`Plano: línea de "${line.character}" ignorada (no existe ese personaje).`);
+          await ctx.repo.createLine({
+            series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
+            kind: line.kind, character_id: characterId, speaker: line.character ?? (line.kind === "narration" ? "Narrador" : null),
+            text: line.text,
+          });
+        }
+      }
 
       // Si el siguiente plano del nodo está encadenado (continue) con este, también queda desfasado:
       // su fotograma inicial depende del fotograma final de este.
@@ -495,6 +587,13 @@ export const SHOT_TOOLS: ToolDef[] = [
         if (next && (next.transition ?? "continue") === "continue" && next.clip_video_url) {
           await ctx.repo.updateShot(next.id, { clip_stale: true });
         }
+      }
+
+      // Cambio de modo o de transición: la continuidad vuelve a fijar el inicio de los encadenados en
+      // Omni Reference (`start_frame_url` = último fotograma del anterior).
+      if (i.generation_mode !== undefined || i.transition !== undefined) {
+        const { applyContinuity } = await import("@/lib/continuity");
+        await applyContinuity(ctx.repo, sid, shot.node_id);
       }
 
       ctx.emit({ type: "patch", seriesId: sid });
@@ -772,9 +871,11 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     const shot = targetShots[0];
     const idx = allShots.findIndex((s) => s.id === shot.id);
     const prev = idx > 0 ? allShots[idx - 1] : null;
-    const isContinue = (shot.transition ?? "continue") === "continue";
+    // Solo bloquea si el clip necesita de verdad el último fotograma del anterior (Omni Reference
+    // encadenado, o Start & end frame sin imagen inicial propia).
+    const needsPrevFrame = framePlanForShot(shot, graph, caps, !!prev).fromPreviousShot;
     const prevPending = !!prev && !prev.clip_video_url;
-    if (isContinue && prevPending) {
+    if (needsPrevFrame && prevPending) {
       if (input.break_chain) {
         breakChainShotId = shot.id;
       } else if (input.generate_chain) {
@@ -814,6 +915,26 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
       message:
         `Para generar con Buzzy hay que conectar la cuenta primero (OAuth). Ofrece este enlace: ${BUZZY_AUTH_LINK} ` +
         `(o cambia el proveedor de producción a Vulcano, que no requiere login).`,
+    };
+  }
+
+  // Start & end frame: sin las dos imágenes no se puede generar (el inicio puede salir del clip
+  // anterior si el plano encadena). Se para antes de encolar nada, con lo que falta en cada plano.
+  const missingFrames = targetShots
+    .map((s) => {
+      const forJob = breakChainShotId === s.id ? ({ ...s, transition: "cut" as const }) : s;
+      const hasPrev = allShots.some((o) => o.order_index < s.order_index);
+      return { shot: s, plan: framePlanForShot(forJob, graph, caps, hasPrev) };
+    })
+    .filter((x) => x.plan.mode === "first_last" && x.plan.missing.length > 0);
+  if (missingFrames.length) {
+    return {
+      status: "blocked",
+      code: "first_last_frames_missing",
+      message:
+        `Modo Start & end frame sin imágenes: ` +
+        missingFrames.map((x) => `plano #${x.shot.order_index + 1} (falta ${x.plan.missing.join(" y ")})`).join("; ") +
+        `. Elige las imágenes en el editor del plano (o con update_shot: start_frame_url / end_frame_url), o vuelve a Omni Reference.`,
     };
   }
 
@@ -1008,16 +1129,16 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
 
   for (const shot of targetShots) {
     const shotForJob = breakChainShotId === shot.id ? ({ ...shot, transition: "cut" as const }) : shot;
-    const generationMode = shotForJob.generation_mode ?? "i2v";
-    const needsFrame = generationMode === "i2v" || generationMode === "first_last";
-    const isContinue = (shotForJob.transition ?? "continue") === "continue";
-    // Los clips "continue" encadenados NO llevan job de fotograma propio: su fotograma inicial es el
-    // último fotograma del anterior, que el motor inyecta en el job de vídeo al arrancarlo
-    // (payload.depends_on_shot_id, ver production.ts/buildShotJobData y jobs/submit.ts).
-    const skipFrameJob = isContinue && needsFrame && !shotForJob.frame_image_url;
-    // "regenerate" solo fuerza un fotograma NUEVO en planos no encadenados: uno "continue" siempre
-    // parte del último fotograma del anterior, nunca se compone uno propio.
-    const createFrame = needsFrame && !skipFrameJob && (!shotForJob.frame_image_url || (forceSingle && !isContinue));
+    // Modo del clip (`planClipFrames`): solo se compone fotograma en Omni Reference con un corte y un
+    // modelo sin referencias. Los encadenados NO llevan job de fotograma propio: su fotograma inicial es
+    // el último del anterior, que el motor inyecta en el job de vídeo al arrancarlo
+    // (payload.depends_on_shot_id, ver production.ts/buildShotJobData y jobs/submit.ts). Start & end
+    // frame usa las imágenes elegidas.
+    const hasPrev = allShots.some((o) => o.order_index < shot.order_index);
+    const framePlan = framePlanForShot(shotForJob, graph, caps, hasPrev);
+    const waitsForPrevVideo = framePlan.fromPreviousShot && (framePlan.mode === "first_last" || !shotForJob.start_frame_url);
+    // "regenerate" fuerza un fotograma NUEVO solo cuando se compone.
+    const createFrame = framePlan.composeFrame && (!shotForJob.start_frame_url || forceSingle);
 
     const est = estimateShotCost(shotForJob, graph, caps);
     totalCost += est.cost_usd ?? 0;
@@ -1045,7 +1166,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     // el primer plano de un episodio dentro de `generate_episodes`, además espera al episodio anterior.
     const dependsOn: string[] = [...(frameJobId ? [] : extraDeps)];
     if (frameJobId) dependsOn.push(frameJobId);
-    else if (skipFrameJob) {
+    else if (waitsForPrevVideo) {
       const dependsOnShotId = chainDependsOnShotId(shotForJob, graph, caps);
       const prevVideoId = dependsOnShotId ? videoJobIdByShotId.get(dependsOnShotId) : undefined;
       if (prevVideoId) dependsOn.push(prevVideoId);
@@ -1104,6 +1225,13 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
 
 /** De qué plano anterior depende la cadena "continue" de este plano (si la hay), según
  * `buildShotJobData("video", …)`: para enlazar el job de vídeo nuevo al job de vídeo del anterior. */
+/** Plan de fotogramas de un plano con su modelo EFECTIVO (ver `planClipFrames` en production.ts). */
+function framePlanForShot(shot: Shot, graph: SeriesGraph, caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null, hasPreviousShot: boolean): ClipFramePlan {
+  const eff = resolveEffectiveProduction(shot, graph.series);
+  const modelCaps = resolveVideoModelCaps(caps, eff.provider, eff.model || null);
+  return planClipFrames(shot, { modelCaps, provider: eff.provider, model: eff.model, hasPreviousShot, hasReferences: shotHasMentionReferences(shot, graph) });
+}
+
 function chainDependsOnShotId(shot: Shot, graph: SeriesGraph, caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null): string | null {
   const d = buildShotJobData("video", { shot, graph, caps });
   return (d.payload.depends_on_shot_id as string | null) ?? null;

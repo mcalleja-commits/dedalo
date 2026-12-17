@@ -6,19 +6,61 @@ narrador.
 
 ## Objetivo
 
-Que cada clip con habla suene como **una sola persona hablando**, con lip-sync solo donde toca, y que
-la serie sepa resolver esa voz con el modelo elegido: generándola desde el texto o, cuando se puede,
-con la voz real del personaje.
+Que en cada clip con habla cada personaje suene con **su** voz y en su turno, con lip-sync solo donde
+toca, y que la serie sepa resolver esas voces con el modelo elegido: generándolas desde el texto o,
+cuando se puede, con la voz real de cada personaje.
 
-## 1. Un hablante por clip
+## 1. Cuántos hablantes por clip
 
-Un clip tiene como máximo **un personaje hablando** (ver `09-planificacion-clips.md`, punto 3): el
-modelo de vídeo solo sincroniza labios de una cara a la vez, y dos voces en el mismo clip salen
-desincronizadas o mezcladas. Si una escena tiene una conversación, se rueda en plano/contraplano: un
-clip por réplica.
+Un clip puede tener **varios personajes hablando por turnos**, todos en el mismo plano, si se cumplen
+las tres condiciones:
 
-La voz en off (narración) es la excepción: puede sonar sobre cualquier plano, hable o no alguien en
-pantalla, porque no necesita sincronizarse con ninguna boca.
+1. **`audio_mode: "references"`** y un modelo que admita referencias de voz (Grok, Seedance 2.5 por
+   Wiro u OpenRouter). Cada voz va atada a su personaje, así que el modelo sabe quién dice qué.
+   Probado con 3 personajes en el mismo plano, cada uno en su turno.
+2. **Todos los que hablan salen en el encuadre**: un plano medio o de conjunto donde se les ve la cara.
+3. **No pasas del límite de voces del modelo**: Grok admite 3 voces por clip; Seedance, ~30 s de audio
+   de referencia sumando todas (cada recorte dura ≤ 8 s, así que caben 3). Si te pasas, el compilador
+   bloquea el clip y pide dividirlo o cambiar de modelo.
+
+Pon en `lines` cada réplica en el orden en que se oye, con su `character`. El texto de **todas** las
+réplicas tiene que caber en la duración del clip (punto 3), con ~0,5 s de pausa entre turnos.
+
+Usa **un solo hablante** por clip cuando:
+
+- La escena solo muestra a un personaje (un monólogo, un primer plano).
+- Quieres el **primer plano de cada réplica**: entonces es plano/contraplano, un clip por réplica (ver
+  `09-planificacion-clips.md`, relación B).
+- El clip va en `audio_mode: "model"`: sin voces de referencia, el modelo genera las voces a partir
+  del texto y es fácil que las mezcle o que no sincronice la boca correcta.
+
+La voz en off (narración) puede sonar sobre cualquier plano, hable o no alguien en pantalla, porque no
+necesita sincronizarse con ninguna boca.
+
+### Que hable quien debe, en su turno
+
+Los fallos típicos con varios personajes: dos bocas moviéndose para una sola voz, voces cruzadas, o un
+personaje que dice también la réplica del otro. Para evitarlos:
+
+- **Cada hablante en un sitio fijo y distinto del encuadre**, escrito en la descripción (*"@dani a la
+  izquierda, de pie; @lucia a la derecha, sentada"*). El modelo ata mejor voz y boca cuando cada
+  personaje tiene su sitio.
+- **Como mucho 2 hablantes** en una conversación importante; 3 solo en planos de conjunto, aunque el
+  modelo admita más voces.
+- **Nunca dos hablantes muy parecidos** (mismo sexo, pelo y ropa) en el mismo clip: el modelo los
+  confunde.
+- Si importa quién dice cada frase, **plano y contraplano**: un clip por réplica, con la cara del que
+  habla.
+- Con varios hablantes, **siempre `audio_mode: "references"`**.
+- **Réplicas cortas**: cada una cabe holgada en su turno (punto 3). Una réplica larga que no cabe se
+  come el turno del siguiente.
+
+El compilador hace el resto solo (punto 10):
+
+- ata cada réplica a la cara y a la voz de quien la dice;
+- le da su turno en segundos;
+- fija el orden de los turnos;
+- pide que quien no habla tenga la boca cerrada.
 
 ## 2. Las líneas del clip (`lines`)
 
@@ -32,7 +74,7 @@ orden en que se oye. Cada línea tiene:
 | `text` | El texto exacto que se oye, en `series.language` (ver punto 9) |
 
 El habla va **solo** aquí, nunca también en el texto de `description` (punto 6 de
-`09-planificacion-clips.md`): `description` es acción, encuadre y luz; `lines` es la única fuente del
+`09-planificacion-clips.md`): `description` es solo la escena; `lines` es la única fuente del
 diálogo y la narración. Escribirlo en los dos sitios lo duplicaría — ver la sección siguiente, «Qué
 escribes tú y qué monta el compilador».
 
@@ -191,24 +233,35 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
 
 | Campo | Qué es |
 |---|---|
-| `description` | Acción, encuadre y luz, con `@alias` para los elementos. Nunca diálogo, nunca una etiqueta de modelo |
-| `camera_motion` | El movimiento de cámara |
+| `description` | Solo la descripción de la escena (encuadre, quién, dónde, qué hace, luz), con `@alias` para los elementos. Nunca estilo, movimiento de cámara, diálogo ni etiquetas de modelo |
+| `camera_motion` | El movimiento de cámara, en inglés, del catálogo `10b-catalogo-movimientos.md` |
 | `lines` | Las intervenciones habladas (único sitio para el diálogo/voz en off) |
 | `requires_lip_sync` | Si el encuadre muestra la cara con claridad |
 | `audio_mode` | `"model"` o `"references"` (punto 7) |
 | `wardrobe` | Qué vestuario lleva cada personaje en el clip |
+| `last_frame_context` | «Así termina»: cómo queda el último fotograma (ver `09-planificacion-clips.md`, relación A) |
 
 **Lo que monta el compilador**, en este orden exacto, para el modelo elegido:
 
 1. **Cabecera de identificación**: una línea por cada `@alias` que aparece por primera vez
    (`"${tag} is ${Nombre}"`) y, si se adjunta una voz real (punto 7), la asociación voz-personaje.
-2. **Tu `description`**, con cada `@alias` sustituido por `Nombre from TAG` la primera vez que aparece
+2. **El estilo visual** guardado de la serie (`set_visual_style`).
+3. **La cámara** (`camera_motion`), como frase propia, justo detrás del estilo: es donde el modelo la
+   obedece (al final la ignora).
+4. En un continue, **el estado inicial**: dónde acabó el clip anterior (su último fotograma real
+   comprobado o su «así termina») y que nadie entra ni aparece dos veces; y la pose mantenida un
+   segundo si el clip lleva el fotograma del anterior.
+5. **El recuento**: qué personajes salen, una sola vez cada uno.
+6. **Tu `description`**, con cada `@alias` sustituido por `Nombre from TAG` la primera vez que aparece
    y solo `TAG` las siguientes veces.
-3. **La cámara** (`camera_motion`), como frase propia, después de la descripción.
-4. **El bloque de diálogo/voz en off**, construido a partir de `lines`.
-5. **Una línea de idioma** (de `series.language`) y la restricción de audio ("No other speech or
-   music.") cuando hay `lines`.
-6. **El pie de consistencia** (identidad, vestuario, no reproducir la hoja de referencia).
+7. **El bloque de diálogo/voz en off**, construido a partir de `lines`. Cada réplica va atada a la cara
+   (`the person from TAG`) y a la voz (`with the voice of AUDIO`) de quien la dice. Si hay varias, cada
+   una lleva su turno en segundos (~2,5 palabras/s).
+8. **Una línea de idioma** (de `series.language`), el orden de los turnos y quién no habla (con la boca
+   cerrada); la narración, como voz en off que nadie en pantalla vocaliza. Cierra con «No other
+   speech.»
+9. **El pie de consistencia** (identidad, vestuario, no reproducir la hoja de referencia), el de estilo
+   y la música (o «No background music.»).
 
 **Nunca hagas tú**:
 
@@ -220,24 +273,34 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
   describirla con las palabras de la ficha (`voice.description`), tú no tienes que repetirlo.
 - Restatear el idioma en `description` ("en español", "in English"…): la línea de idioma la añade el
   compilador a partir de `series.language`.
+- Escribir en `description` el estilo o el movimiento de cámara: van en `set_visual_style` y
+  `camera_motion`. La descripción es solo la escena que ve el usuario, con su encuadre.
 
 **Ejemplo** — entrada tuya:
 
 ```
-description: "@maria observa a @max mientras enciende la lámpara."
-camera_motion: "Lento acercamiento."
+description: "Plano medio de conjunto: @maria, a la izquierda, observa a @max mientras enciende la lámpara de la mesa."
+camera_motion: "Camera: dolly in. Movement: move the camera physically forward in a straight line toward the main subject. Speed: slow and gentle. End: stop on a stable framing."
 lines: [{ kind: "dialogue", character: "Max", text: "Ya casi está." }]
 requires_lip_sync: true
 audio_mode: "model"
 ```
 
-Salida compilada (modelo xAI directo, en inglés — es lo que espera el proveedor):
+Salida compilada (modelo xAI directo, en inglés — es lo que espera el proveedor; serie con estilo
+guardado «Cálido drama realista, luz de tungsteno»):
 
 ```
-<IMAGE_0> is Maria. <IMAGE_1> is Max. Maria from <IMAGE_0> watches Max from <IMAGE_1> as he turns on
-the lamp. Slow push-in. Max says: "Ya casi está." Natural dialogue in Spanish from Spain. No other
-speech or music. Preserve each character's identity, clothing and appearance from their reference
-images. Do not reproduce the reference sheet layout or its white background.
+<IMAGE_0> is Maria. <IMAGE_1> is Max. Visual style of the whole series, mandatory in every frame:
+Cálido drama realista, luz de tungsteno. Camera: dolly in. Movement: move the camera physically
+forward in a straight line toward the main subject. Speed: slow and gentle. End: stop on a stable
+framing. The characters in this shot are exactly 2: Maria and Max. Each of them appears only once:
+never show the same person twice. Plano medio de conjunto: Maria from <IMAGE_0>, a la izquierda,
+observa a Max from <IMAGE_1> mientras enciende la lámpara de la mesa. Max (the person from <IMAGE_1>) says: "Ya casi
+está." Natural dialogue in Spanish from Spain. Only Max speaks in this clip. Maria does not speak at
+any point and keeps their mouth closed. No other speech. Preserve each character's and location's
+identity, clothing and appearance from their reference images. Do not reproduce the reference sheet
+layout or its white background. Keep the series visual style above in every frame, also in shots
+without characters; never switch to another look. No background music.
 ```
 
 El payload exacto (prompt compilado + parámetros + referencias) que se envió o se enviaría para
@@ -246,7 +309,8 @@ adelantado con `dry_run` en `generate_shot`/`generate_episode` — nunca hace fa
 
 ## Errores típicos
 
-- Dos personajes hablando en el mismo clip.
+- Varios hablantes en un clip con `audio_mode: "model"`, o con alguno de ellos fuera del encuadre.
+- Más hablantes por clip de las voces que admite el modelo (punto 1).
 - Marcar `requires_lip_sync: true` en un plano general o de espaldas, donde no hay cara que sincronizar.
 - Crear un narrador con retrato o intentar adjuntarlo como referencia visual de un clip.
 - Dejar `voice.description` vacío "porque no hay audio real": siempre ayuda, incluso sin referencia.
@@ -259,3 +323,7 @@ adelantado con `dry_run` en `generate_shot`/`generate_episode` — nunca hace fa
   las asigna el compilador, nunca tú.
 - Poner el texto del diálogo en `description` además de en `lines` (quedaría duplicado).
 - Restatear el idioma o describir la voz en `description` cuando ya lo resuelve el compilador (punto 10).
+- Hablantes sin un sitio fijo en el encuadre, o dos hablantes muy parecidos en el mismo clip: el modelo
+  cruza voces y bocas.
+- Una réplica que da por hecho algo que no se ve («la última manzana» con un plato lleno): la
+  descripción debe cuadrar con lo que se dice (`09-planificacion-clips.md`, punto 6).

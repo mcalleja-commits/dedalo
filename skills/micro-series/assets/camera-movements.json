@@ -1,0 +1,467 @@
+{
+  "source": "https://aicameramovements.com/ (Camera Movement AI Prompts, librería gratuita del vídeo de YouTube que acompaña la web). Prompts copiados tal cual el 16-12-2026; sin licencia publicada en la web.",
+  "format": "Camera: <movimiento>. Movement: … Speed: … Framing: … End: …",
+  "ends_for_continue": "sí = termina quieto en un encuadre estable, sirve para el último clip antes de un continue; con pausa = vale si se añade que la cámara se detiene en el último segundo; no = no lo uses en un clip que se encadena",
+  "moves": [
+    {
+      "id": "static",
+      "source_id": "shot-01",
+      "group": "Pan/Tilt",
+      "name": "Static shot",
+      "name_es": "Cámara fija",
+      "use_es": "Diálogos, reacciones, peso de una frase; el mejor final para encadenar",
+      "ends_for_continue": "sí",
+      "prompt": "Camera: locked-off static shot. Movement: hold one fixed camera position for the full clip. Speed: still and steady. Framing: keep the same angle, height, lens distance and composition. End: finish with the same framing and camera position."
+    },
+    {
+      "id": "pan_right",
+      "source_id": "shot-02",
+      "group": "Pan/Tilt",
+      "name": "Pan right",
+      "name_es": "Paneo a la derecha",
+      "use_es": "Recorrer un espacio, descubrir quién está",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: pan right. Movement: rotate the camera horizontally from left to right from one fixed point. Speed: smooth constant rotation. Framing: keep the horizon level while new space enters from the right side of the frame. End: settle on a clear final composition."
+    },
+    {
+      "id": "pan_left",
+      "source_id": "shot-02b",
+      "group": "Pan/Tilt",
+      "name": "Pan left",
+      "name_es": "Paneo a la izquierda",
+      "use_es": "Recorrer un espacio, descubrir quién está",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: pan left. Movement: rotate the camera horizontally from right to left from one fixed point. Speed: smooth constant rotation. Framing: keep the horizon level while new space enters from the left side of the frame. End: settle on a clear final composition."
+    },
+    {
+      "id": "whip_pan_right",
+      "source_id": "shot-03",
+      "group": "Pan/Tilt",
+      "name": "Whip pan right",
+      "name_es": "Barrido rápido a la derecha",
+      "use_es": "Saltar de golpe a otro personaje u objeto, comedia, sorpresa",
+      "ends_for_continue": "no",
+      "prompt": "Camera: whip pan right. Movement: rotate rapidly from the starting direction toward a new target on the right. Speed: fast snap with brief motion blur during the rotation. Framing: begin on one readable composition and land on a second readable target. End: settle into a sharp final frame."
+    },
+    {
+      "id": "whip_pan_left",
+      "source_id": "shot-03b",
+      "group": "Pan/Tilt",
+      "name": "Whip pan left",
+      "name_es": "Barrido rápido a la izquierda",
+      "use_es": "Saltar de golpe a otro personaje u objeto, comedia, sorpresa",
+      "ends_for_continue": "no",
+      "prompt": "Camera: whip pan left. Movement: rotate rapidly from the starting direction toward a new target on the left. Speed: fast snap with brief motion blur during the rotation. Framing: begin on one readable composition and land on a second readable target. End: settle into a sharp final frame."
+    },
+    {
+      "id": "tilt_up",
+      "source_id": "shot-04",
+      "group": "Pan/Tilt",
+      "name": "Tilt up",
+      "name_es": "Panorámica vertical hacia arriba",
+      "use_es": "Revelar la altura de algo o de alguien; presentar a quien impone",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: tilt up. Movement: rotate the camera upward from one fixed point. Speed: smooth constant tilt. Framing: keep the vertical subject or architecture centered as the frame travels upward. End: land on the upper target."
+    },
+    {
+      "id": "tilt_down",
+      "source_id": "shot-04b",
+      "group": "Pan/Tilt",
+      "name": "Tilt down",
+      "name_es": "Panorámica vertical hacia abajo",
+      "use_es": "Bajar de la cara a lo que tiene en las manos, o del cielo al lugar",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: tilt down. Movement: rotate the camera downward from one fixed point. Speed: smooth constant tilt. Framing: keep the vertical subject or architecture centered as the frame travels downward. End: land on the lower target."
+    },
+    {
+      "id": "slow_zoom_in",
+      "source_id": "shot-05",
+      "group": "Zoom/Lens",
+      "name": "Slow zoom in",
+      "name_es": "Zoom lento hacia dentro",
+      "use_es": "Tensión que crece sin mover la cámara; darse cuenta de algo",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: slow zoom in. Movement: slowly increase lens focal length toward a tighter frame. Speed: gradual and even. Framing: keep the main visual target readable as it becomes larger in frame. End: finish on a stable tighter composition."
+    },
+    {
+      "id": "slow_zoom_out",
+      "source_id": "shot-05b",
+      "group": "Zoom/Lens",
+      "name": "Slow zoom out",
+      "name_es": "Zoom lento hacia fuera",
+      "use_es": "Revelar el contexto; dejar al personaje pequeño",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: slow zoom out. Movement: slowly decrease lens focal length toward a wider frame. Speed: gradual and even. Framing: keep the main visual target readable as more surrounding space appears. End: finish on a stable wider composition."
+    },
+    {
+      "id": "fast_zoom_in",
+      "source_id": "shot-06",
+      "group": "Zoom/Lens",
+      "name": "Fast zoom in",
+      "name_es": "Zoom rápido hacia dentro",
+      "use_es": "Énfasis brusco en una reacción o un objeto",
+      "ends_for_continue": "no",
+      "prompt": "Camera: fast zoom in. Movement: quickly increase lens focal length toward the main visual target. Speed: quick decisive zoom. Framing: keep the target centered or clearly readable during the scale change. End: finish on a stable tighter composition."
+    },
+    {
+      "id": "fast_zoom_out",
+      "source_id": "shot-06b",
+      "group": "Zoom/Lens",
+      "name": "Fast zoom out",
+      "name_es": "Zoom rápido hacia fuera",
+      "use_es": "Revelar de golpe una situación",
+      "ends_for_continue": "no",
+      "prompt": "Camera: fast zoom out. Movement: quickly decrease lens focal length away from the main visual target. Speed: quick decisive zoom. Framing: keep the target readable as the surrounding space appears. End: finish on a stable wider composition."
+    },
+    {
+      "id": "crash_zoom_in",
+      "source_id": "shot-07a",
+      "group": "Zoom/Lens",
+      "name": "Crash zoom in",
+      "name_es": "Crash zoom hacia dentro",
+      "use_es": "Golpe cómico o de shock; muy marcado (anime, comedia)",
+      "ends_for_continue": "no",
+      "prompt": "Camera: crash zoom in. Movement: snap the lens rapidly toward the main visual target. Speed: very fast and punchy. Framing: keep the target readable through the sudden scale change. End: land on a bold tighter composition."
+    },
+    {
+      "id": "crash_zoom_out",
+      "source_id": "shot-07b",
+      "group": "Zoom/Lens",
+      "name": "Crash zoom out",
+      "name_es": "Crash zoom hacia fuera",
+      "use_es": "Revelación brusca, gag",
+      "ends_for_continue": "no",
+      "prompt": "Camera: crash zoom out. Movement: snap the lens rapidly away from the main visual target. Speed: very fast and punchy. Framing: keep the target readable as the surrounding space appears. End: land on a bold wider composition."
+    },
+    {
+      "id": "dolly_in",
+      "source_id": "shot-08",
+      "group": "Dolly/Track",
+      "name": "Dolly in",
+      "name_es": "Travelling de avance",
+      "use_es": "Intimidad, revelación, una frase clave",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: dolly in. Movement: move the camera physically forward in a straight line toward the main subject. Speed: smooth controlled push. Framing: keep camera height, lens direction and subject position consistent while distance closes. End: finish in a tighter composition."
+    },
+    {
+      "id": "dolly_out",
+      "source_id": "shot-09",
+      "group": "Dolly/Track",
+      "name": "Dolly out",
+      "name_es": "Travelling de retroceso",
+      "use_es": "Soledad, consecuencia, final de escena",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: dolly out. Movement: move the camera physically backward in a straight line away from the main subject. Speed: smooth controlled retreat. Framing: keep lens direction and camera height consistent while more environment enters frame. End: finish in a wider composition."
+    },
+    {
+      "id": "truck_right",
+      "source_id": "shot-10",
+      "group": "Physical Moves",
+      "name": "Truck right",
+      "name_es": "Travelling lateral a la derecha",
+      "use_es": "Recorrer una fila de personajes o un escaparate sin girar la cámara",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: truck right. Movement: move the camera physically to the right on a straight horizontal path. Speed: smooth constant lateral travel. Framing: keep the lens facing the same direction while the scene slides across frame. End: finish on a clean lateral composition."
+    },
+    {
+      "id": "truck_left",
+      "source_id": "shot-10b",
+      "group": "Physical Moves",
+      "name": "Truck left",
+      "name_es": "Travelling lateral a la izquierda",
+      "use_es": "Recorrer una fila de personajes o un escaparate sin girar la cámara",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: truck left. Movement: move the camera physically to the left on a straight horizontal path. Speed: smooth constant lateral travel. Framing: keep the lens facing the same direction while the scene slides across frame. End: finish on a clean lateral composition."
+    },
+    {
+      "id": "pedestal_up",
+      "source_id": "shot-11a",
+      "group": "Physical Moves",
+      "name": "Pedestal up",
+      "name_es": "Subida de cámara (pedestal)",
+      "use_es": "Subir de la mesa a las caras sin inclinar la cámara",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: pedestal up. Movement: move the entire camera vertically upward in a straight line. Speed: smooth constant lift. Framing: keep the lens level and pointed in the same direction during the vertical move. End: finish with the higher framing clearly readable."
+    },
+    {
+      "id": "pedestal_down",
+      "source_id": "shot-11b",
+      "group": "Physical Moves",
+      "name": "Pedestal down",
+      "name_es": "Bajada de cámara (pedestal)",
+      "use_es": "Bajar de las caras a la mesa o al suelo",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: pedestal down. Movement: move the entire camera vertically downward in a straight line. Speed: smooth constant descent. Framing: keep the lens level and pointed in the same direction during the vertical move. End: finish with the lower framing clearly readable."
+    },
+    {
+      "id": "slider_right",
+      "source_id": "shot-12",
+      "group": "Physical Moves",
+      "name": "Slider right",
+      "name_es": "Slider a la derecha",
+      "use_es": "Movimiento corto y elegante con profundidad; planos de detalle o de ambiente",
+      "ends_for_continue": "sí",
+      "prompt": "Camera: slider right. Movement: slide the camera a small distance to the right. Speed: slow controlled constant motion. Framing: keep foreground, subject and background layers readable as parallax shifts. End: finish on a refined composition with the new right-side angle visible."
+    },
+    {
+      "id": "slider_left",
+      "source_id": "shot-12b",
+      "group": "Physical Moves",
+      "name": "Slider left",
+      "name_es": "Slider a la izquierda",
+      "use_es": "Movimiento corto y elegante con profundidad; planos de detalle o de ambiente",
+      "ends_for_continue": "sí",
+      "prompt": "Camera: slider left. Movement: slide the camera a small distance to the left. Speed: slow controlled constant motion. Framing: keep foreground, subject and background layers readable as parallax shifts. End: finish on a refined composition with the new left-side angle visible."
+    },
+    {
+      "id": "push_past",
+      "source_id": "shot-13",
+      "group": "Physical Moves",
+      "name": "Push past / pass-by shot",
+      "name_es": "Avance pasando un primer término",
+      "use_es": "Entrar en una escena pasando junto a una puerta, una columna o una planta",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: push past. Movement: move forward past a visible foreground object, edge or opening. Speed: smooth forward glide. Framing: let the foreground pass close to the lens while the space beyond becomes clearer. End: arrive inside or beyond the foreground layer."
+    },
+    {
+      "id": "arc_right",
+      "source_id": "shot-14",
+      "group": "Physical Moves",
+      "name": "Arc right",
+      "name_es": "Arco corto a la derecha",
+      "use_es": "Dar volumen a un personaje en un diálogo sin una órbita completa",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: arc right. Movement: move on a shallow curved path around the main subject toward the right side. Speed: smooth measured curve. Framing: keep distance, height and subject readability consistent while the angle changes. End: finish from a new right-side angle."
+    },
+    {
+      "id": "arc_left",
+      "source_id": "shot-14b",
+      "group": "Physical Moves",
+      "name": "Arc left",
+      "name_es": "Arco corto a la izquierda",
+      "use_es": "Dar volumen a un personaje en un diálogo sin una órbita completa",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: arc left. Movement: move on a shallow curved path around the main subject toward the left side. Speed: smooth measured curve. Framing: keep distance, height and subject readability consistent while the angle changes. End: finish from a new left-side angle."
+    },
+    {
+      "id": "orbit_cw",
+      "source_id": "shot-15",
+      "group": "Physical Moves",
+      "name": "Orbit clockwise",
+      "name_es": "Órbita en sentido horario",
+      "use_es": "Momento decisivo, confrontación, transformación",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: clockwise orbit. Movement: circle clockwise around the main subject at a consistent radius. Speed: smooth controlled orbit. Framing: keep the subject centered while the background rotates around them. End: complete the intended arc or full circle with stable framing."
+    },
+    {
+      "id": "orbit_ccw",
+      "source_id": "shot-15b",
+      "group": "Physical Moves",
+      "name": "Orbit counterclockwise",
+      "name_es": "Órbita en sentido antihorario",
+      "use_es": "Momento decisivo, confrontación, transformación",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: counterclockwise orbit. Movement: circle counterclockwise around the main subject at a consistent radius. Speed: smooth controlled orbit. Framing: keep the subject centered while the background rotates around them. End: complete the intended arc or full circle with stable framing."
+    },
+    {
+      "id": "tracking",
+      "source_id": "shot-16",
+      "group": "Dolly/Track",
+      "name": "Tracking shot",
+      "name_es": "Travelling de seguimiento",
+      "use_es": "Acompañar a un personaje que va hacia algo",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: tracking shot. Movement: move through the scene with the main subject. Speed: match the subject's pace. Framing: keep the subject consistently readable while the environment moves around them. End: maintain a clear moving composition."
+    },
+    {
+      "id": "follow_ots",
+      "source_id": "shot-17",
+      "group": "Dolly/Track",
+      "name": "Follow shot / over-the-shoulder",
+      "name_es": "Seguimiento por detrás / sobre el hombro",
+      "use_es": "Ver lo que ve el personaje mientras avanza; entrar con él en un sitio",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: follow shot from behind. Movement: move behind the subject along their route at shoulder height. Speed: match the subject's pace. Framing: keep the back, shoulder or head as the foreground guide while the route ahead stays readable. End: continue following with the subject leading the frame."
+    },
+    {
+      "id": "reverse_tracking",
+      "source_id": "shot-18",
+      "group": "Dolly/Track",
+      "name": "Reverse tracking / walk-and-talk",
+      "name_es": "Travelling de retroceso delante (walk-and-talk)",
+      "use_es": "Caminar y hablar de frente a cámara",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: reverse tracking shot. Movement: move backward in front of the walking subject. Speed: match the subject's forward pace. Framing: keep front-facing face and body framing stable as the background moves behind them. End: hold a clear front-facing moving composition."
+    },
+    {
+      "id": "side_tracking",
+      "source_id": "shot-19",
+      "group": "Dolly/Track",
+      "name": "Side tracking",
+      "name_es": "Travelling lateral de seguimiento",
+      "use_es": "Carreras y paseos de perfil; dos personajes que avanzan juntos",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: side tracking shot. Movement: move parallel beside the subject along their direction of travel. Speed: match the subject's motion. Framing: keep the subject in side profile or three-quarter profile at a stable distance. End: continue the parallel movement with clear horizontal motion."
+    },
+    {
+      "id": "low_tracking",
+      "source_id": "shot-20",
+      "group": "Dolly/Track",
+      "name": "Low tracking",
+      "name_es": "Travelling bajo",
+      "use_es": "Pies que corren, ruedas, un animal; tensión a ras de suelo",
+      "ends_for_continue": "no",
+      "prompt": "Camera: low tracking shot. Movement: move at ground or below-waist height alongside the subject's movement path. Speed: match the subject, footsteps or wheels. Framing: keep the low detail readable while the ground plane moves through frame. End: finish with the low perspective clearly maintained."
+    },
+    {
+      "id": "vehicle_tracking",
+      "source_id": "shot-21",
+      "group": "Dolly/Track",
+      "name": "Vehicle tracking",
+      "name_es": "Seguimiento de vehículo",
+      "use_es": "Coches, carros, caballos en marcha",
+      "ends_for_continue": "no",
+      "prompt": "Camera: vehicle tracking shot. Movement: move with the vehicle along its route. Speed: match the vehicle's pace. Framing: keep the vehicle stable in frame while the road or environment moves past. End: maintain a clear moving vehicle composition."
+    },
+    {
+      "id": "chase",
+      "source_id": "shot-22",
+      "group": "Dolly/Track",
+      "name": "Chase shot",
+      "name_es": "Persecución",
+      "use_es": "Huidas y persecuciones, energía y caos",
+      "ends_for_continue": "no",
+      "prompt": "Camera: chase shot. Movement: follow a moving subject quickly along the action route. Speed: fast, reactive and physically close. Framing: keep the subject visible while allowing energetic reframing. End: stay connected to the subject in motion."
+    },
+    {
+      "id": "handheld",
+      "source_id": "shot-23",
+      "group": "Human Camera",
+      "name": "Handheld shot",
+      "name_es": "Cámara en mano",
+      "use_es": "Urgencia, realismo, pánico, peleas",
+      "ends_for_continue": "no",
+      "prompt": "Camera: handheld shot. Movement: hold the camera at human operator height with natural body movement. Speed: responsive and organic. Framing: keep the subject readable while the frame has subtle sway and micro-adjustments. End: finish with a natural handheld composition."
+    },
+    {
+      "id": "snorricam",
+      "source_id": "shot-24",
+      "group": "Human Camera",
+      "name": "Body-mounted camera / Snorricam",
+      "name_es": "Cámara pegada al cuerpo (snorricam)",
+      "use_es": "Mareo, pánico, borrachera, un personaje fuera de sí",
+      "ends_for_continue": "no",
+      "prompt": "Camera: body-mounted Snorricam. Movement: keep the camera fixed relative to the subject's torso or face while the subject moves. Speed: match the subject's body motion. Framing: keep the subject close, centered and facing the camera as the background moves around them. End: finish with the subject still locked in frame."
+    },
+    {
+      "id": "crane_up",
+      "source_id": "shot-25",
+      "group": "Drone/Crane",
+      "name": "Crane up",
+      "name_es": "Grúa hacia arriba",
+      "use_es": "Revelar el entorno, cerrar una secuencia, pequeñez",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: crane up. Movement: travel smoothly upward through open space. Speed: slow controlled vertical lift. Framing: keep the subject or location readable as the camera rises. End: finish with the higher scale clearly visible."
+    },
+    {
+      "id": "crane_down",
+      "source_id": "shot-25b",
+      "group": "Drone/Crane",
+      "name": "Crane down",
+      "name_es": "Grúa hacia abajo",
+      "use_es": "Bajar del lugar a los personajes; abrir una escena",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: crane down. Movement: travel smoothly downward through open space. Speed: slow controlled vertical descent. Framing: keep the subject or location readable as the camera descends. End: finish with the lower subject or destination clearly visible."
+    },
+    {
+      "id": "drone_push_in",
+      "source_id": "shot-26",
+      "group": "Drone/Crane",
+      "name": "Drone push in",
+      "name_es": "Avance aéreo con dron",
+      "use_es": "Llegar a un lugar al abrir un episodio",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: drone push in. Movement: fly smoothly forward through open space toward the subject or destination. Speed: controlled aerial glide. Framing: keep the route and destination readable as the camera approaches. End: arrive at a closer aerial composition."
+    },
+    {
+      "id": "drone_pull_back",
+      "source_id": "shot-26b",
+      "group": "Drone/Crane",
+      "name": "Drone pull back",
+      "name_es": "Retroceso aéreo con dron",
+      "use_es": "Revelar el paisaje; cerrar un episodio",
+      "ends_for_continue": "con pausa",
+      "prompt": "Camera: drone pull back. Movement: fly smoothly backward away from the subject or destination. Speed: controlled aerial retreat. Framing: keep the subject readable as more landscape appears. End: finish on a wider aerial composition."
+    },
+    {
+      "id": "helicopter",
+      "source_id": "shot-27",
+      "group": "Drone/Crane",
+      "name": "Helicopter shot",
+      "name_es": "Plano de helicóptero",
+      "use_es": "Escala épica, viajes, ciudades, ejércitos",
+      "ends_for_continue": "no",
+      "prompt": "Camera: helicopter-style aerial shot. Movement: move from high altitude along a broad gradual flight path. Speed: steady controlled aerial motion. Framing: keep the landscape or distant moving subject readable at wide scale. End: finish on a stable high-altitude composition."
+    },
+    {
+      "id": "fpv",
+      "source_id": "shot-s1",
+      "group": "Specials",
+      "name": "First-person view",
+      "name_es": "Primera persona (POV)",
+      "use_es": "Ver por los ojos del personaje; terror, descubrimiento",
+      "ends_for_continue": "no",
+      "prompt": "Camera: first-person view. Movement: move forward at human eye height from the character's perspective. Speed: natural walking or reaching pace. Framing: use visible hands, arms or body edges as the viewer's physical reference. End: arrive at the next point of action from the same point of view."
+    },
+    {
+      "id": "tilt_shift",
+      "source_id": "shot-s2",
+      "group": "Specials",
+      "name": "Tilt-shift",
+      "name_es": "Tilt-shift (efecto maqueta)",
+      "use_es": "Ciudades o multitudes vistas como una maqueta; transiciones de tiempo",
+      "ends_for_continue": "sí",
+      "prompt": "Camera: tilt-shift miniature view. Movement: hold or glide from a high angled view over the scene. Speed: small precise movement. Framing: keep a narrow band of sharp focus across the key subject area with soft blur above and below. End: finish with the miniature-scale view intact."
+    },
+    {
+      "id": "infinite_zoom",
+      "source_id": "shot-s3",
+      "group": "Specials",
+      "name": "Infinite zoom",
+      "name_es": "Zoom infinito",
+      "use_es": "Transición entre mundos o escalas; aperturas y cierres muy estilizados",
+      "ends_for_continue": "no",
+      "prompt": "Camera: infinite zoom. Movement: zoom continuously inward toward the exact center target. Speed: smooth accelerating zoom. Framing: keep the circular target centered as it expands. End: finish when the next visual world fills the frame."
+    },
+    {
+      "id": "earth_zoom_out",
+      "source_id": "shot-s4",
+      "group": "Specials",
+      "name": "Earth zoom out",
+      "name_es": "Alejamiento hasta el planeta",
+      "use_es": "Escala cósmica; cierre épico o apertura",
+      "ends_for_continue": "no",
+      "prompt": "Camera: earth zoom out. Movement: pull upward from the starting point through street, city, landscape and planet scale. Speed: rapid expanding zoom out. Framing: keep the original location centered as scale grows. End: finish on a planet-scale view with the starting point still implied at center."
+    },
+    {
+      "id": "timelapse",
+      "source_id": "shot-s5",
+      "group": "Specials",
+      "name": "Time-lapse",
+      "name_es": "Time-lapse",
+      "use_es": "Paso del tiempo: día a noche, una espera larga",
+      "ends_for_continue": "no",
+      "prompt": "Camera: locked-camera time-lapse. Movement: hold one fixed camera position while time moves rapidly forward. Speed: fast time compression with a stable camera. Framing: keep the same composition and horizon as motion passes through the frame. End: finish from the same camera angle with visible passage of time."
+    },
+    {
+      "id": "pass_through",
+      "source_id": "shot-s6",
+      "group": "Specials",
+      "name": "Pass-through objects",
+      "name_es": "Atravesar objetos",
+      "use_es": "Entrar en un sitio atravesando una ventana, una pared o un ojo",
+      "ends_for_continue": "no",
+      "prompt": "Camera: pass-through movement. Movement: move forward toward a visible object, surface or barrier and continue into the space beyond. Speed: smooth centered glide. Framing: keep the opening or surface centered as the transition point. End: arrive inside the revealed space beyond."
+    }
+  ]
+}

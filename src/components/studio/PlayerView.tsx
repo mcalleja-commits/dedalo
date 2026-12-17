@@ -115,7 +115,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   );
 
   const locImg = current?.location_id ? graph.locations.find((l) => l.id === current.location_id)?.image_url : undefined;
-  const poster = shots[0]?.frame_image_url || current?.frame_image_url || locImg || undefined;
+  const poster = shots[0]?.start_frame_url || current?.frame_image_url || locImg || undefined;
   const audible = lines.filter((l) => l.audio_url);
 
   const activeLine = playIdx >= 0 ? lines[playIdx] : undefined;
@@ -442,7 +442,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
           <>
             <video
               ref={vA}
-              poster={currentShot?.frame_image_url || poster}
+              poster={currentShot?.start_frame_url || poster}
               muted={!soundOn || active !== 0}
               playsInline
               onEnded={() => { if (activeRef.current === 0) onVideoEnded(); }}
@@ -453,7 +453,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
             />
             <video
               ref={vB}
-              poster={currentShot?.frame_image_url || poster}
+              poster={currentShot?.start_frame_url || poster}
               muted={!soundOn || active !== 1}
               playsInline
               onEnded={() => { if (activeRef.current === 1) onVideoEnded(); }}
@@ -465,9 +465,9 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
             {/* Placeholder si el plano actual aún no tiene clip */}
             {currentShot && !hasClip && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-zinc-900 to-black">
-                {currentShot.frame_image_url ? (
+                {currentShot.start_frame_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={currentShot.frame_image_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-30" />
+                  <img src={currentShot.start_frame_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-30" />
                 ) : null}
                 <div className="relative z-10 text-white/50"><Loader2 className="size-8 animate-spin" /></div>
               </div>

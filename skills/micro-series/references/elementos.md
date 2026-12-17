@@ -54,6 +54,16 @@ bloqueado**: **un único párrafo en inglés, sin viñetas**, que fije cada capa
 reutilizable de todo lo que se genere de ese elemento. Guárdalo en el elemento (`locked_prompt`).
 
 - Respeta el **medium** del estilo visual (paso 2): fotorrealista, ilustrado, 3D…
+- En una serie **no fotorrealista** no uses jerga de cámara ni de foto en el prompt bloqueado
+  (lente, 35mm, Hasselblad, RAW, *film still*, *product photo*, poros de la piel): arrastra la
+  imagen a foto.
+- El sistema añade **solo** el estilo visual guardado de la serie al final de cada retrato, imagen
+  maestra y hoja. En series dibujadas también cambia las colas fotográficas de las hojas por «mismo
+  estilo de dibujo que la referencia». Por eso el estilo tiene que estar guardado
+  (`set_visual_style`) **antes** de generar ningún elemento.
+- **Si cambias el estilo de la serie, regenera primero la imagen maestra y después la hoja.** La
+  hoja copia la maestra: rehacer solo la hoja con una maestra del estilo viejo vuelve a dar el estilo
+  viejo.
 - Fondo **neutro de estudio con luz suave y uniforme** para personajes y objetos (la hoja tiene que
   aislar al elemento, no al mundo). Las localizaciones son la excepción: ellas son el mundo.
 
@@ -78,13 +88,13 @@ Guarda la hoja en el elemento. A partir de ahí el elemento se invoca **por su n
 cualquier prompt de imagen o vídeo, en lugar de volver a describirlo:
 
 - En la planificación de clips, lista los elementos del plano (`characters`, `location`, `props`) con
-  su nombre exacto. El backend adjunta sus hojas y compone el fotograma inicial con ellas.
+  su nombre exacto. El backend adjunta sus hojas como referencias del clip (modo Omni Reference).
 - En el texto del clip, nómbralos tal como están guardados.
 
-> **Cómo se usan las hojas en la generación.** Con Grok vía Vulcano, el vídeo solo acepta **una**
-> imagen de entrada (el fotograma inicial). Por eso las hojas no van al vídeo directamente: se usan
-> para **componer el fotograma inicial** con Nano Banana multi-referencia, y ese fotograma es el que
-> anima Grok. El backend lo hace solo. Ver `07-produccion.md`.
+> **Cómo se usan las hojas en la generación.** En el modo Omni Reference (el de siempre), las hojas
+> van al modelo de vídeo como **referencias**, cada una con su etiqueta en el prompt. Solo con un
+> modelo que no admite referencias se usan para componer antes un fotograma inicial con Nano Banana.
+> El backend lo hace solo. Ver `07-produccion.md`.
 
 ## Coste y aprobación
 

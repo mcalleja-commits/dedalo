@@ -6,7 +6,7 @@ import type { ModelLimits } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
 import { getVideoModelSource } from "@/lib/models/video-source";
 import { buildCoverJob, COVER_COST_USD } from "@/lib/cover";
-import { estimateShotCost } from "@/lib/production";
+import { estimateShotCost, seriesVisualStyleText } from "@/lib/production";
 import { def, needSeries, budgetCap, BUZZY_AUTH_LINK, isConfirmationMessage, type ToolDef } from "./shared";
 import { appendJobsMarker } from "../jobs-marker";
 
@@ -39,7 +39,7 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
     name: "list_video_models",
     description:
       "Modelos de vídeo disponibles con sus límites: duración mínima y máxima por clip, resoluciones, " +
-      "ratios admitidos, si generan audio nativo, precio por segundo y referencias que admiten. La lista " +
+      "ratios admitidos, si generan audio nativo, precio por segundo, referencias que admiten y modos de clip (`clip_modes`: r2v = Omni Reference, siempre; first_last = Start & end frame, solo si el modelo lo admite). La lista " +
       "sale de la FUENTE configurada (`source`): `json` = lista blanca curada (Grok, Wiro, OpenRouter; el " +
       "primero de cada proveedor es su modelo por defecto) o `vulcano` = catálogo en vivo. Léelos siempre " +
       "de aquí, no los supongas ni ofrezcas otros: la planificación de clips los necesita. Preséntalos con " +
@@ -58,6 +58,8 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
           resolutions: m.resolutions,
           aspect_ratios: m.ratios,
           native_audio: !!m.supports_audio,
+          // Modos del clip: Omni Reference siempre; Start & end frame (`first_last`) solo si el modelo lo admite.
+          clip_modes: m.generation_modes.includes("first_last") ? ["r2v", "first_last"] : ["r2v"],
           // Precio real: $/s para modelos base; para routers (sin $/s fiable) el precio de catálogo
           // por clip. estimate_production_cost usa esta MISMA fuente (resolveVideoModelCaps): si aquí
           // sale null, ahí también se marca como "sin precio conocido".
@@ -291,6 +293,7 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
         conceptName: i.concept_name,
         prompt: i.prompt,
         negativePrompt: i.negative_prompt,
+        seriesStyle: seriesVisualStyleText(series),
         characterRefs: i.character_refs ?? [],
         locationIds: i.location_ids ?? [],
         propIds: i.prop_ids ?? [],

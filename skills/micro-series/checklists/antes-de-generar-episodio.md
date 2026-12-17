@@ -36,11 +36,25 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] Ningún clip supera la **duración máxima** del modelo ni baja de la mínima.
 - [ ] Cada clip con personajes los lista en `characters`; los lugares distintos del dominante, en
       `location`; los objetos clave, en `props`.
-- [ ] **Un hablante por clip**, con el habla entre llaves y `requires_lip_sync: true`.
+- [ ] Clips con **varios hablantes**: van en `audio_mode: "references"`, todos salen en el encuadre y no
+      pasan del límite de voces del modelo (`14-dialogo-y-voz.md`, punto 1). Si no, un hablante por clip.
+- [ ] Diálogo en pantalla con `requires_lip_sync: true` solo si se ve la cara de quien habla.
 - [ ] Cada frase cabe en su clip (~2,5 palabras/s de diálogo, ~2 de voz en off).
-- [ ] El **movimiento de cámara** está en las primeras 8-10 palabras de la descripción, y es uno solo.
-- [ ] Clips encadenados (`continue`): el anterior termina en **pose quieta con cámara fija** y este
-      empieza **manteniendo esa pose un segundo**.
+- [ ] La **descripción es solo la escena** (encuadre, quién, dónde, qué hace, luz): sin estilo, sin
+      movimiento de cámara y sin diálogo. El **movimiento de cámara** está en `camera_motion`, del
+      catálogo `10b-catalogo-movimientos.md`, y es uno solo. Si el payload avisa de que la descripción
+      habla del movimiento de cámara, límpiala.
+- [ ] Clips encadenados (`continue`): el anterior termina en **pose quieta con cámara fija** (un
+      movimiento que cierra con «sí» o «con pausa» en el catálogo); la pose mantenida del siguiente la
+      añade el compilador.
+- [ ] **Todos** los clips tienen su «así termina» (`last_frame_context`): quién se ve y dónde, postura,
+      qué tiene en las manos, objetos contados.
+- [ ] Cada clip `continue` **parte del «así termina» del anterior**: nadie que ya está en cuadro entra,
+      llega o se vuelve a sentar; si hace falta una entrada, es un corte.
+- [ ] **Ninguna línea da por hecho algo que la descripción contradiga** (cantidades, estados, lugares,
+      quién está): «la última manzana» → «queda UNA manzana en el plato».
+- [ ] Cada hablante tiene un **sitio fijo y distinto** en el encuadre, escrito en la descripción; como
+      mucho 2 hablantes en una conversación importante y nunca dos muy parecidos en el mismo clip.
 - [ ] Ninguna cadena supera **4 clips** seguidos sin un corte que reancle.
 - [ ] Ningún contraplano está marcado como `continue`.
 - [ ] Los clips de una misma escena distinta a la dominante comparten **exactamente** el mismo `context`.

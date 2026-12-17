@@ -226,7 +226,8 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 > photography quality, character design sheet, turnaround sheet, model sheet, orthographic reference.
 
    En un estilo no fotorrealista, quita la cámara (*Hasselblad… RAW photography*) y la textura de poros,
-   y pide el mismo *turnaround sheet* en el medium de la serie.
+   y pide el mismo *turnaround sheet* en el medium de la serie. `generate_character_sheet` ya lo hace
+   solo cuando el estilo guardado de la serie es dibujado, y añade el estilo de la serie al final.
 
 3. **Guardar** la hoja como referencia del personaje. Desde ese momento es el elemento `@Rafi`.
 4. Si tiene **vestuarios alternativos**, una hoja más por cada uno (ver abajo).

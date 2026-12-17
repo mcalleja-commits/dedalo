@@ -14,6 +14,8 @@ import type {
 import type { ProviderCapabilities, ModelCapabilities } from "@/lib/providers/types";
 import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
+import { extractMentions } from "@/lib/elements/alias";
+import { languagePhraseForCode } from "@/lib/r2v/language";
 
 export interface SceneRef {
   label: string;
@@ -93,6 +95,10 @@ function characterRefNote(c: Character, look: string, position: "only" | "before
     // El vestuario pedido aún no tiene hoja: la imagen solo sirve para la identidad.
     parts.push("Use only the face and hair from this image; IGNORE its clothes. Do not use the white background or the multi-view sheet.");
   }
+  // Identidad en texto además de en la hoja: con varias referencias el modelo de imagen tiende a
+  // homogeneizar rasgos (16-12-2026: Cástor, pelo naranja en su ficha, salió moreno en los dos fotogramas).
+  if (c.hair) parts.push(`Hair (must match the sheet exactly): ${c.hair.replace(/\.$/, "")}.`);
+  if (c.face) parts.push(`Face: ${c.face.replace(/\.$/, "")}.`);
   if (outfit) parts.push(`Outfit${variant ? ` "${variant.name}"` : ""}: ${outfit.replace(/\.$/, "")}.`);
   if (position === "before") parts.push("This is the outfit at the START of the shot, before the transformation.");
   if (position === "after") parts.push("This is the outfit at the END of the shot, after the transformation.");
@@ -112,6 +118,111 @@ export const MODE_LABELS: Record<GenerationMode, string> = {
   i2v: "Imagen inicial",
   t2v: "Solo texto",
 };
+
+/**
+ * Modos de un CLIP con efecto real (los únicos del selector del editor):
+ * - "r2v" · Omni Reference (por defecto): ancla personajes, lugar, objetos y voces con referencias
+ *   para mantener la consistencia. Un "continue" empieza en el último fotograma del clip anterior; un
+ *   "cut" no lleva fotograma inicial (solo referencias), salvo con un modelo SIN referencias, que
+ *   recibe un fotograma compuesto desde las fichas (la única forma de anclarlo).
+ * - "first_last" · Start & end frame: el usuario fija la imagen de inicio y la de final, y el modelo
+ *   rellena el movimiento entre ambas. Lleva las MISMAS referencias que Omni Reference (siempre): el modo
+ *   solo añade los dos fotogramas (`image` + `last_frame`). Solo
+ *   aparece con modelos que lo admiten (`first_last_frame` en `src/config/video-models.json`).
+ */
+export type ClipMode = "r2v" | "first_last";
+export const CLIP_MODES: ClipMode[] = ["r2v", "first_last"];
+
+/** ¿El modelo admite Start & end frame? (lo anuncia en sus `generation_modes`). */
+export function modelSupportsFirstLast(modelCaps: Pick<ModelCapabilities, "generation_modes"> | null | undefined): boolean {
+  return !!modelCaps?.generation_modes?.includes("first_last");
+}
+
+/** Modos que ofrece el selector para un modelo: siempre Omni Reference, y Start & end frame si lo admite. */
+export function clipModesFor(modelCaps: Pick<ModelCapabilities, "generation_modes"> | null | undefined): ClipMode[] {
+  return modelSupportsFirstLast(modelCaps) ? ["r2v", "first_last"] : ["r2v"];
+}
+
+/**
+ * Modo EFECTIVO del clip: "first_last" solo si está pedido y el modelo lo admite (sin catálogo a mano,
+ * `modelCaps` null, se respeta lo guardado); todo lo demás —incluidos t2v/i2v antiguos o null— es "r2v".
+ */
+export function resolveClipMode(shot: Pick<Shot, "generation_mode">, modelCaps?: Pick<ModelCapabilities, "generation_modes"> | null): ClipMode {
+  if (shot.generation_mode !== "first_last") return "r2v";
+  if (!modelCaps) return "first_last";
+  return modelSupportsFirstLast(modelCaps) ? "first_last" : "r2v";
+}
+
+/** ¿El modelo efectivo envía referencias (tiene reglas R2V, no el flujo legacy de un fotograma)? */
+export function modelUsesReferences(provider: string | null | undefined, model: string | null | undefined): boolean {
+  const entry = findR2VEntryByNativeModel({ provider, model });
+  return !!entry && !!entry.image && entry.transport !== "legacy";
+}
+
+/**
+ * ¿El clip menciona con `@alias` algún elemento de la serie? El compilador R2V solo adjunta como
+ * referencia lo que se menciona así: un plano antiguo sin menciones no enviaría ninguna, y entonces se
+ * le compone el fotograma desde las fichas (como siempre). Sin datos del grafo, se asume que sí.
+ */
+export function shotHasMentionReferences(
+  shot: Pick<Shot, "id" | "description">,
+  graph: Partial<Pick<SeriesGraph, "characters" | "locations" | "props" | "lines">>,
+): boolean {
+  if (!graph.characters) return true;
+  const aliases = new Set(
+    [...(graph.characters ?? []), ...(graph.locations ?? []), ...(graph.props ?? [])]
+      .map((e) => (e as { alias?: string | null }).alias?.toLowerCase())
+      .filter((a): a is string => !!a),
+  );
+  const text = [shot.description ?? "", ...(graph.lines ?? []).filter((l) => l.shot_id === shot.id).map((l) => l.text)].join("\n");
+  return extractMentions(text).some((m) => aliases.has(m.toLowerCase()));
+}
+
+/** De dónde sale cada fotograma del clip, según su modo y su transición. */
+export interface ClipFramePlan {
+  mode: ClipMode;
+  /** Hay que componer un fotograma nuevo (job de imagen desde las fichas) antes del vídeo. */
+  composeFrame: boolean;
+  /** El fotograma inicial es el último del plano anterior (cadena "continue"). */
+  fromPreviousShot: boolean;
+  /** Start & end frame: imágenes elegidas (null si faltan). */
+  startFrameUrl: string | null;
+  endFrameUrl: string | null;
+  /** Lo que falta para poder generar (solo Start & end frame). Vacío = se puede generar. */
+  missing: string[];
+}
+
+export function planClipFrames(
+  shot: Pick<Shot, "generation_mode" | "transition" | "start_frame_url" | "end_frame_url">,
+  opts: {
+    modelCaps?: Pick<ModelCapabilities, "generation_modes"> | null;
+    provider?: string | null;
+    model?: string | null;
+    hasPreviousShot?: boolean;
+    /** El clip menciona elementos con `@alias` (ver `shotHasMentionReferences`). Por defecto, sí. */
+    hasReferences?: boolean;
+  },
+): ClipFramePlan {
+  const mode = resolveClipMode(shot, opts.modelCaps);
+  const isContinue = (shot.transition ?? "continue") === "continue" && opts.hasPreviousShot !== false;
+  if (mode === "first_last") {
+    const startFrameUrl = shot.start_frame_url || null;
+    const endFrameUrl = shot.end_frame_url || null;
+    const fromPreviousShot = !startFrameUrl && isContinue;
+    const missing: string[] = [];
+    if (!startFrameUrl && !fromPreviousShot) missing.push("fotograma inicial");
+    if (!endFrameUrl) missing.push("fotograma final");
+    return { mode, composeFrame: false, fromPreviousShot, startFrameUrl, endFrameUrl, missing };
+  }
+  return {
+    mode,
+    composeFrame: !isContinue && (!modelUsesReferences(opts.provider, opts.model) || opts.hasReferences === false),
+    fromPreviousShot: isContinue,
+    startFrameUrl: null,
+    endFrameUrl: null,
+    missing: [],
+  };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Producción POR PLANO (modo montaje): cada clip tiene su propio guion técnico.
@@ -208,7 +319,7 @@ export function withCameraMotionFirst(action: string, cameraMotion?: string | nu
   if (!motion) return desc;
   if (!desc) return motion;
   if (desc.toLowerCase().startsWith(motion.toLowerCase())) return desc;
-  return `${motion}. ${desc}`;
+  return `${motion.replace(/[.\s]+$/, "")}. ${desc}`;
 }
 
 /** Frase que el backend antepone a los clips "continue" para que empalmen con el fotograma inicial. */
@@ -216,9 +327,9 @@ export const HOLD_POSE_SENTENCE =
   "Start by holding the exact pose and framing of the input frame for one second, with a static camera, then continue the action.";
 
 /**
- * Guion de ACCIÓN de un plano: movimiento de cámara antepuesto (si procede) y, si el plano es
- * "continue", la frase de pose mantenida al principio (para que el clip empalme con el fotograma final
- * del anterior).
+ * Guion de ACCIÓN de un plano (flujo legacy/i2v): movimiento de cámara antepuesto a la descripción de
+ * la escena y, si el plano es "continue", la frase de pose mantenida al principio (para que el clip
+ * empalme con el fotograma final del anterior).
  */
 export function buildShotActionText(shot: Shot): string {
   const base = withCameraMotionFirst(buildShotPrompt(shot), shot.camera_motion);
@@ -248,6 +359,44 @@ export function buildSoundtrackClause(shot: Pick<Shot, "music_override">, series
 export function clampDuration(seconds: number, limits?: ModelLimits | null): number {
   if (!limits) return seconds;
   return Math.min(Math.max(seconds, limits.min_duration_seconds), limits.max_duration_seconds);
+}
+
+/**
+ * Estilo visual de TODA la serie, el mismo texto en cada clip e imagen: la ficha estructurada
+ * (`visual_style_spec`, compilada) si existe, si no el texto de `set_visual_style` (`visual_style`).
+ * null si la serie no tiene estilo guardado.
+ */
+export function seriesVisualStyleText(series: Pick<Series, "visual_style" | "visual_style_spec">): string | null {
+  const text = series.visual_style_spec ? compileVisualStyleSpec(series.visual_style_spec) : series.visual_style;
+  return text?.trim() || null;
+}
+
+/**
+ * ¿La serie es de imagen real (foto/live action)? Sin estilo guardado se asume que sí: es el
+ * comportamiento histórico. Decide si los prompts de elementos pueden llevar jerga fotográfica
+ * (lente, Hasselblad, RAW, film still, poros…), que en una serie dibujada arrastra la imagen a foto.
+ */
+export function isPhotorealStyle(series: Pick<Series, "visual_style" | "visual_style_spec"> | null | undefined): boolean {
+  if (!series) return true;
+  const medium = series.visual_style_spec?.medium ?? series.visual_style ?? "";
+  if (!medium.trim()) return true;
+  const drawn = /\b(anime|cartoon|cel[- ]?shad|cel animation|illustrat|drawn|painted|painting|2d|3d|cgi|pixar|claymation|stop[- ]motion|watercolou?r|comic|manga|pixel art|low[- ]poly|animated|animation)\b/i;
+  const photo = /\b(photoreal\w*|photograph\w*|live[- ]action|film still|35mm|cinematic realism)\b/i;
+  if (drawn.test(medium)) return false;
+  return photo.test(medium) || !series.visual_style_spec;
+}
+
+/**
+ * Añade el estilo visual de la serie a un prompt de imagen de elemento (retrato, hoja, imagen
+ * maestra…), salvo que ya lo lleve. Sin estilo guardado, devuelve el prompt tal cual.
+ */
+export function withSeriesStyle(prompt: string, series: Pick<Series, "visual_style" | "visual_style_spec"> | null | undefined): string {
+  const style = series ? seriesVisualStyleText(series) : null;
+  if (!style || prompt.includes(style)) return prompt;
+  const drawnNote = isPhotorealStyle(series)
+    ? ""
+    : " It is NOT a photograph and NOT a 3D render: keep that drawn look in the whole image.";
+  return `${prompt.trim()} Visual style of the whole series, mandatory: ${style}${drawnNote}`;
 }
 
 /**
@@ -367,22 +516,33 @@ export function estimateShotCost(shot: Shot, graph: Pick<SeriesGraph, "series">,
   // Modelos de transporte directo (xai_direct/imagerouter/wiro_direct) no están en el catálogo de
   // Vulcano (`caps`): si no hay precio ahí, se prueba el precio por segundo del registro R2V (solo
   // cuando está confirmado, ver `R2VModelEntry.pricePerSecond`/`verified` en `r2v/registry.ts`).
+  // Precio por segundo de la resolución EFECTIVA del plano si está medido (480p suele costar menos de la
+  // mitad que 720p: con un único precio, el de 720p, la estimación salía más del doble de lo real).
+  const byRes = modelCaps?.cost_per_second_by_resolution ?? null;
+  const resKey = effective.resolution ? Object.keys(byRes ?? {}).find((k) => k.toLowerCase() === String(effective.resolution).toLowerCase()) : undefined;
+  const perSecond = resKey != null ? byRes![resKey] : (modelCaps?.cost_per_second ?? null);
   const r2vPricePerSecond =
-    modelCaps?.catalog_cost == null && modelCaps?.cost_per_second == null
+    modelCaps?.catalog_cost == null && perSecond == null
       ? (findR2VEntryByNativeModel({ provider: effective.provider, model: effective.model })?.pricePerSecond ?? null)
       : null;
   const videoCost =
     modelCaps?.catalog_cost != null
       ? modelCaps.catalog_cost
-      : modelCaps?.cost_per_second != null
-        ? modelCaps.cost_per_second * duration
+      : perSecond != null
+        ? perSecond * duration
         : r2vPricePerSecond != null
           ? r2vPricePerSecond * duration
           : null;
 
-  const needsFrame = (shot.generation_mode ?? "i2v") === "i2v" || (shot.generation_mode ?? "i2v") === "first_last";
-  const isContinue = (shot.transition ?? "continue") === "continue";
-  const needsFrameCost = needsFrame && !shot.frame_image_url && !isContinue;
+  // Solo se cobra el fotograma si hay que COMPONERLO (Omni Reference en un corte con un modelo sin
+  // referencias) y el plano no tiene ya uno. Start & end frame usa las imágenes elegidas: no compone.
+  const framePlan = planClipFrames(shot, {
+    modelCaps,
+    provider: effective.provider,
+    model: effective.model,
+    hasReferences: shotHasMentionReferences(shot, graph as Partial<SeriesGraph>),
+  });
+  const needsFrameCost = framePlan.composeFrame && !shot.start_frame_url;
   const frameCost = needsFrameCost ? FRAME_IMAGE_COST_USD : 0;
 
   return {
@@ -414,6 +574,37 @@ export interface ShotJobSettings {
 }
 
 const NO_TEXT_SUFFIX = "\n\n(No subtitles, no captions, no on-screen text or words, no watermark.)";
+
+/**
+ * Prompt de VÍDEO de la ruta sin referencias (modelos sin entrada R2V, p. ej. Kling 4.5 Preview): los
+ * `@alias` se cambian por el nombre del elemento (el modelo no recibe sus imágenes, y un `@patio` crudo
+ * se confunde con la sintaxis `@image_1` de algunos modelos) y se añaden las líneas de diálogo del plano
+ * con su idioma y la voz descrita en la ficha (sin esto el clip salía mudo). Los modelos con referencias
+ * no usan este texto: el compilador R2V construye el suyo.
+ */
+function legacyVideoText(shot: Shot, graph: SeriesGraph, actionText: string): string {
+  const names = new Map<string, string>();
+  for (const e of [...(graph.characters ?? []), ...(graph.locations ?? []), ...(graph.props ?? [])] as { alias?: string | null; name: string }[]) {
+    if (e.alias) names.set(e.alias.toLowerCase(), e.name);
+  }
+  const text = actionText.replace(/@([a-z][a-z0-9_]*)/gi, (full, a: string) => names.get(a.toLowerCase()) ?? full);
+  const lines = (graph.lines ?? []).filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
+  if (lines.length === 0) return text;
+  const parts: string[] = [];
+  const speakers: Character[] = [];
+  for (const l of lines) {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) ?? null : null;
+    if (c && !speakers.includes(c)) speakers.push(c);
+    const narration = l.kind === "narration" || c?.kind === "narrator";
+    parts.push(narration ? `Narration (voice-over): "${l.text}"` : `${c?.name ?? l.speaker ?? "Someone"} says: "${l.text}"`);
+  }
+  parts.push(`Natural dialogue in ${languagePhraseForCode(graph.series.language)}.`);
+  for (const c of speakers) {
+    const desc = c.voice?.description || c.voice_description;
+    if (desc) parts.push(`${c.name}'s voice: ${desc.replace(/\.$/, "")}.`);
+  }
+  return `${text} ${parts.join(" ")}`;
+}
 
 /**
  * Prompt VISUAL del fotograma: quita el DIÁLOGO hablado de la descripción. El guion anota el habla
@@ -516,9 +707,7 @@ export function buildShotJobData(
   // referencias de imagen fijan las CARAS; este texto fija el MUNDO. Si hay ficha estructurada
   // (`visual_style_spec`), se prefiere sobre el texto ya compilado (`visual_style`): puede estar más
   // al día. Si no hay ficha, `visual_style` (el texto que compila `set_visual_style`) sigue igual.
-  const visualStyleText = graph.series.visual_style_spec
-    ? compileVisualStyleSpec(graph.series.visual_style_spec)
-    : graph.series.visual_style;
+  const visualStyleText = seriesVisualStyleText(graph.series);
   const styleSuffix = visualStyleText ? `\n\nEstilo visual (obligatorio): ${visualStyleText}` : "";
   // Continuidad POR CONTEXTO. El "contexto efectivo" de un plano es `shot.context` si lo fija (cambia de
   // lugar/hora/luz a propósito) o, si no, la continuidad del nodo (el contexto dominante de la escena).
@@ -548,13 +737,30 @@ export function buildShotJobData(
   const soundtrackSuffix = kind === "video" ? `\n\n${buildSoundtrackClause(shot, graph.series)}` : "";
 
   // Encadenado ("clips encadenados", contrato fijado en la sección 5): un clip "continue" cuyo plano
-  // anterior aún no tiene fotograma final (`frame_image_url` todavía sin fijar por `applyContinuity`)
+  // anterior aún no tiene fotograma final (`start_frame_url` todavía sin fijar por `applyContinuity`)
   // se encola SIN fotograma propio; el tick (`/api/jobs/tick`) espera a que el anterior tenga
   // `last_frame_url` y entonces inyecta ese fotograma como inicial. Si el plano ya tiene
-  // `frame_image_url` (p. ej. la cadena ya avanzó o se regenera un clip suelto), se manda tal cual.
-  const effectiveTransition = shot.transition ?? "continue";
+  // `start_frame_url` (p. ej. la cadena ya avanzó o se regenera un clip suelto), se manda tal cual.
+  //
+  // Modo del clip (Omni Reference / Start & end frame, ver `planClipFrames`): decide qué fotograma
+  // inicial lleva el vídeo y, en Start & end frame, el final (`last_frame`, como lo pide Vulcano).
+  const framePlan = planClipFrames(
+    { ...shot, generation_mode: generationMode },
+    { modelCaps, provider, model, hasPreviousShot: !!prevShot, hasReferences: shotHasMentionReferences(shot, graph) },
+  );
+  // `frame_source` le dice al motor de jobs (`jobs/submit.ts`) si puede recoger el fotograma guardado
+  // del plano: solo cuando se compone ("composed") o se encadena ("previous"); nunca en un corte de
+  // Omni Reference con referencias (iría solo con ellas) ni en Start & end frame (va la imagen elegida).
+  const frameSource: "composed" | "previous" | "user" | "none" =
+    framePlan.mode === "first_last"
+      ? framePlan.fromPreviousShot ? "previous" : "user"
+      : framePlan.fromPreviousShot ? "previous" : framePlan.composeFrame ? "composed" : "none";
+  const videoFrameUrl =
+    framePlan.mode === "first_last"
+      ? framePlan.startFrameUrl
+      : frameSource === "none" ? null : (shot.start_frame_url ?? null);
   const dependsOnShotId =
-    kind === "video" && effectiveTransition === "continue" && prevShot && !shot.frame_image_url ? prevShot.id : null;
+    kind === "video" && framePlan.fromPreviousShot && prevShot && !videoFrameUrl ? prevShot.id : null;
 
   return {
     kind,
@@ -566,9 +772,14 @@ export function buildShotJobData(
       prompt:
         kind === "image"
           ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${refsLegend}${continuitySuffix}${styleSuffix}${NO_TEXT_SUFFIX}`
-          : `${buildShotActionText(shot)}${continuitySuffix}${styleSuffix}${soundtrackSuffix}`,
-      generation_mode: generationMode,
-      frame_image_url: shot.frame_image_url,
+          : `${legacyVideoText(shot, graph, buildShotActionText(shot))}${continuitySuffix}${styleSuffix}${soundtrackSuffix}`,
+      generation_mode: kind === "video" ? framePlan.mode : generationMode,
+      // `frame_image_url` es el campo de TRANSPORTE del job (el proveedor lo envía como `image`); el
+      // del plano es `start_frame_url`.
+      frame_image_url: kind === "video" ? videoFrameUrl : shot.start_frame_url,
+      frame_source: kind === "video" ? frameSource : undefined,
+      // Start & end frame: imagen final (clave `last_frame` de ImageToVideo en Vulcano).
+      last_frame: kind === "video" && framePlan.mode === "first_last" ? framePlan.endFrameUrl : undefined,
       last_frame_url: shot.last_frame_url,
       depends_on_shot_id: dependsOnShotId,
       reference_image_urls: httpsRefs,

@@ -1,0 +1,212 @@
+/**
+ * Continuidad de los clips encadenados ("continue"): de dónde parte un clip y si su guion choca con
+ * el final REAL del anterior.
+ *
+ * - Al PLANIFICAR no hay fotogramas: el Director escribe en cada clip su «así termina»
+ *   (`Shot.last_frame_context`) y el clip siguiente "continue" parte de ahí (`startStateFor`).
+ * - Al GENERAR un "continue" ya existe el último fotograma del anterior (el encadenado espera a que
+ *   termine). `ensureContinuityCheck` se lo pasa a un modelo de visión junto con el guion del clip:
+ *   devuelve lo que se ve (pasa a ser el estado inicial del prompt) y las contradicciones (p. ej. el
+ *   guion pide que alguien «entre y se siente» y en el fotograma ya está sentado). Con contradicciones
+ *   el envío se bloquea: si se enviara, el modelo de vídeo intentaría cumplir las dos cosas (personaje
+ *   duplicado o salto brusco). El compilador NO reescribe la acción: lo resuelve el Director.
+ *
+ * El resultado se guarda en el propio clip (`Shot.continuity_check`) y se reutiliza mientras no
+ * cambien ni el fotograma ni el guion. Desactivable con `DEDALO_CONTINUITY_CHECK=off`; en modo demo
+ * (sin LLM) no se comprueba. Un fallo de la llamada nunca bloquea la generación.
+ */
+import { createHash } from "crypto";
+import type { Character, ContinuityCheck, DialogueLine, SeriesGraph, Shot } from "@/lib/types";
+import { runOneShot, type OneShotBlock } from "@/lib/director/llm";
+import { characterLookSheet, characterRefImage, shotLooksFor } from "@/lib/production";
+
+/** Plano anterior de la misma escena (por `order_index`), o null si es el primero. */
+export function previousShotInNode(shot: Shot, shots: Shot[]): Shot | null {
+  const siblings = shots.filter((s) => s.node_id === shot.node_id).sort((a, b) => a.order_index - b.order_index);
+  const idx = siblings.findIndex((s) => s.id === shot.id);
+  return idx > 0 ? siblings[idx - 1] : null;
+}
+
+/** Firma del guion de un plano (descripción + líneas): si cambia, la comprobación guardada ya no vale. */
+export function scriptHash(shot: Shot, lines: DialogueLine[]): string {
+  const text = [shot.description ?? "", ...lines.map((l) => `${l.character_id ?? l.speaker ?? ""}:${l.text}`)].join("\n");
+  return createHash("sha1").update(text).digest("hex").slice(0, 16);
+}
+
+export interface StartState {
+  text: string;
+  /** "observed" = visto en el fotograma real del anterior; "planned" = el «así termina» del planificador. */
+  source: "observed" | "planned";
+}
+
+/**
+ * Estado con el que EMPIEZA un plano "continue": lo observado en el último fotograma real del anterior
+ * si ya se comprobó ese mismo fotograma, o si no el «así termina» previsto del anterior. null en un
+ * corte, en el primer plano o si no hay ninguno de los dos.
+ */
+export function startStateFor(shot: Shot, graph: Pick<SeriesGraph, "shots">): StartState | null {
+  if ((shot.transition ?? "continue") !== "continue") return null;
+  const prev = previousShotInNode(shot, graph.shots);
+  if (!prev) return null;
+  const check = shot.continuity_check;
+  if (check?.observed_state && prev.last_frame_url && check.frame_url === prev.last_frame_url) {
+    return { text: check.observed_state, source: "observed" };
+  }
+  const planned = prev.last_frame_context?.trim();
+  return planned ? { text: planned, source: "planned" } : null;
+}
+
+const SYSTEM = `You check visual continuity between two consecutive clips of a vertical live-action micro-drama.
+The next clip starts EXACTLY on the last frame of the previous clip (it is used as its first frame).
+You receive the character reference sheets (to recognise who is who), that last frame, and the script of the next clip.
+Answer ONLY with one JSON object, no prose, no code fences:
+{"observed_state": string, "conflicts": string[]}
+- observed_state (English, 2-4 short sentences): who is visible, by name, where in the frame (left / centre / right, foreground / background), posture (standing, sitting, lying), what each one holds, the objects that matter to the script with exact counts when the script depends on a quantity, and which characters of the next clip are NOT in the frame. Describe only what is visible; never guess.
+- conflicts (Spanish, one short sentence each): only real contradictions between the frame and what the next clip asks for or takes for granted AS ITS STARTING POINT. Examples: the script makes someone enter, walk in or sit down who is already seated in the frame; the dialogue says "the last apple" while the frame shows a full plate; a character the script needs in shot is missing and is not said to enter; a character is in a different place or posture than the action assumes at its start. Changes that happen DURING the clip are fine (someone seated may stand up). Return [] when there are none. Do not report style, lighting or camera differences.`;
+
+/** Descarga una imagen y la devuelve en base64 (null si falla, no es imagen o pesa demasiado). */
+async function imageBlock(url: string): Promise<OneShotBlock | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    const ext = url.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
+    const media =
+      type === "image/png" || ext === "png" ? "image/png" : type === "image/webp" || ext === "webp" ? "image/webp" : "image/jpeg";
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 4.5 * 1024 * 1024) return null; // límite de la API: 5 MB por imagen
+    return { type: "image", source: { type: "base64", media_type: media, data: buf.toString("base64") } };
+  } catch {
+    return null;
+  }
+}
+
+/** `@alias` → nombre (el modelo de visión no conoce los alias). */
+function aliasesToNames(text: string, graph: SeriesGraph): string {
+  return text.replace(/@([a-z][a-z0-9_]*)/gi, (full, raw: string) => {
+    const a = raw.toLowerCase();
+    const hit =
+      graph.characters.find((c) => c.alias?.toLowerCase() === a) ??
+      graph.locations.find((l) => l.alias?.toLowerCase() === a) ??
+      graph.props.find((p) => p.alias?.toLowerCase() === a);
+    return hit ? hit.name : raw;
+  });
+}
+
+/** Saca el primer objeto JSON del texto (tolera vallas de código o texto alrededor). */
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Comprueba el plano "continue" contra el fotograma `frameUrl` (último del anterior). Devuelve el
+ * resultado (aún sin guardar) o null si la comprobación está desactivada, no hay LLM o falló.
+ */
+export async function checkContinuity(opts: {
+  graph: SeriesGraph;
+  shot: Shot;
+  lines: DialogueLine[];
+  prev: Shot;
+  frameUrl: string;
+}): Promise<ContinuityCheck | null> {
+  if ((process.env.DEDALO_CONTINUITY_CHECK ?? "").toLowerCase() === "off") return null;
+  // Sin LLM (modo demo) no hay comprobación: ni siquiera se descargan las imágenes.
+  if (!["bedrock", "anthropic"].includes((process.env.DEDALO_LLM || "demo").toLowerCase())) return null;
+  const { graph, shot, lines, prev, frameUrl } = opts;
+
+  const frame = await imageBlock(frameUrl);
+  if (!frame) return null;
+
+  // Fichas de quien sale en este plano o en el anterior (para reconocerlos), como mucho 6.
+  const ids = Array.from(new Set([...(shot.character_ids ?? []), ...(prev.character_ids ?? [])]));
+  const chars = ids
+    .map((id) => graph.characters.find((c) => c.id === id))
+    .filter((c): c is Character => !!c && c.kind !== "narrator")
+    .slice(0, 6);
+  const content: OneShotBlock[] = [];
+  for (const c of chars) {
+    // La misma imagen que recibe el modelo de vídeo (hoja del vestuario de este plano, o la de siempre).
+    const look = shotLooksFor(shot, c.id)[0] ?? null;
+    const url = (look ? characterLookSheet(c, look) : null) ?? characterRefImage(c);
+    const img = url ? await imageBlock(url) : null;
+    if (!img) continue;
+    content.push({ type: "text", text: `Reference sheet of ${c.name}:` }, img);
+  }
+  content.push({ type: "text", text: "LAST FRAME of the previous clip (= first frame of the next clip):" }, frame);
+
+  const names = (list: string[] | null | undefined) =>
+    (list ?? []).map((id) => graph.characters.find((c) => c.id === id)?.name).filter(Boolean).join(", ") || "(none)";
+  const script = [
+    `Previous clip, planned ending: ${prev.last_frame_context ? aliasesToNames(prev.last_frame_context, graph) : "(not written)"}`,
+    `Next clip characters: ${names(shot.character_ids)}`,
+    `Next clip action (${shot.duration_seconds}s): ${aliasesToNames(shot.description ?? "", graph)}`,
+    ...(shot.camera_motion ? [`Next clip camera: ${shot.camera_motion}`] : []),
+    ...(lines.length
+      ? ["Next clip spoken lines, in order:", ...lines.map((l) => `- ${graph.characters.find((c) => c.id === l.character_id)?.name ?? l.speaker ?? "Narrator"}: "${l.text}"`)]
+      : ["Next clip has no spoken lines."]),
+  ].join("\n");
+  content.push({ type: "text", text: script });
+
+  try {
+    const out = await runOneShot({ system: SYSTEM, content, maxTokens: 8000, effort: "low" });
+    if (!out) return null;
+    const parsed = parseJsonObject(out.text);
+    const observed = typeof parsed?.observed_state === "string" ? parsed.observed_state.trim() : "";
+    if (!observed) {
+      console.warn(`[continuidad] respuesta sin observed_state (stop=${out.stopReason}): ${out.text.slice(0, 200)}`);
+      return null;
+    }
+    const conflicts = Array.isArray(parsed?.conflicts) ? parsed!.conflicts.filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
+    return {
+      frame_url: frameUrl,
+      observed_state: observed,
+      conflicts,
+      script_hash: scriptHash(shot, lines),
+      model: out.model,
+      cost_usd: Number(out.costUsd.toFixed(4)),
+      checked_at: new Date().toISOString(),
+    };
+  } catch (e) {
+    console.warn(`[continuidad] no se pudo comprobar el plano ${shot.id}: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * La que usa el envío: reutiliza la comprobación guardada si es del mismo fotograma y del mismo guion;
+ * si no, comprueba de nuevo y la guarda en el plano (`updateShot`). Devuelve la vigente o null.
+ */
+export async function ensureContinuityCheck(opts: {
+  graph: SeriesGraph;
+  shot: Shot;
+  lines: DialogueLine[];
+  frameUrl: string;
+  updateShot: (id: string, patch: Partial<Shot>) => Promise<unknown>;
+}): Promise<ContinuityCheck | null> {
+  const { graph, shot, lines, frameUrl } = opts;
+  if ((shot.transition ?? "continue") !== "continue") return null;
+  const prev = previousShotInNode(shot, graph.shots);
+  if (!prev) return null;
+  const saved = shot.continuity_check;
+  if (saved && saved.frame_url === frameUrl && saved.script_hash === scriptHash(shot, lines)) return saved;
+  const fresh = await checkContinuity({ graph, shot, lines, prev, frameUrl });
+  if (!fresh) return null;
+  await opts.updateShot(shot.id, { continuity_check: fresh });
+  return fresh;
+}
+
+/** Mensaje de bloqueo para el Director cuando el guion contradice el fotograma real. */
+export function continuityBlockMessage(check: ContinuityCheck): string {
+  return (
+    `Continuidad con el clip anterior: su último fotograma no cuadra con este guion (${check.conflicts.join(" ")}). ` +
+    `En el fotograma se ve: ${check.observed_state} Opciones: adaptar la acción a ese estado (update_shot), pasar el clip a "cut", ` +
+    `regenerar el clip anterior o, si es un falso aviso, generar igualmente (update_shot con ignore_continuity_conflicts:true).`
+  );
+}

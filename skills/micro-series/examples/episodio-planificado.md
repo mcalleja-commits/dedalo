@@ -26,28 +26,48 @@ del clip anterior.
 
 ## Descripciones de dos clips encadenados
 
+La descripción es solo la escena, lo que ve el usuario, empezando por el encuadre. El movimiento de
+cámara va en `camera_motion` y el compilador lo pone justo detrás del estilo.
+
 **Clip 2** (`transition: cut`, abre la escena dominante):
 
-> Lento travelling de avance hacia @José Agustín, pelo canoso despeinado y gafas de seguridad en la
-> frente, de pie ante la celda de contención de cristal blindado en el @Laboratorio subterráneo. Dentro,
-> una masa de sustancia negra y brillante se mueve sola, ondulando como si respirara. Él la observa con
-> el bolígrafo detenido sobre la libreta. En los dos últimos segundos se queda completamente inmóvil,
-> mirándola fijamente, y la cámara se detiene. Sonido: zumbido eléctrico, un tubo fluorescente
-> chisporroteando.
+- `camera_motion` (catálogo, `dolly_in`, con la pausa final para encadenar): *"Camera: dolly in.
+  Movement: move the camera physically forward in a straight line toward José Agustín. Speed: slow and
+  gentle. … The camera comes to a complete stop for the last second."*
 
-**Clip 3** (`transition: continue`):
+> Plano medio de @jose_agustin, pelo canoso despeinado y gafas de seguridad en la frente, de pie ante la celda de
+> contención de cristal blindado en el @laboratorio. Dentro, una masa de sustancia negra y brillante se
+> mueve sola, ondulando como si respirara. Él la observa con el bolígrafo detenido sobre la libreta. En
+> los dos últimos segundos se queda completamente inmóvil, mirándola fijamente. Sonido: zumbido
+> eléctrico, un tubo fluorescente chisporroteando.
 
-> Cámara fija: manteniendo exactamente la misma pose del fotograma inicial durante un segundo, @José
-> Agustín, pelo canoso despeinado, da un paso hacia el cristal y la cámara avanza muy despacio con él.
-> Acerca la cara a la celda; mueve los labios y dice en español con lip-sync, con su voz grave y
-> cansada: {¿Qué eres… y por qué me estás mirando?} Sonido: zumbido eléctrico, su respiración.
+`last_frame_context` («así termina»): *"@jose_agustin de pie en el centro, a un metro de la celda de
+cristal, de perfil, con la libreta en la mano izquierda y el bolígrafo en la derecha; la sustancia negra
+dentro de la celda; nadie más en cuadro."*
+
+**Clip 3** (`transition: continue`): parte de ese estado. José Agustín ya está ante la celda, así que
+no «llega»: da un paso.
+
+- `camera_motion` (catálogo, `dolly_in`, más lento): *"Camera: dolly in. Movement: move the camera
+  physically forward in a straight line toward José Agustín. Speed: very slow. …"*
+- La pose mantenida del primer segundo no se escribe: la añade el compilador porque el clip lleva el
+  último fotograma del 2.
+
+> Plano medio corto de @jose_agustin, que da un paso hacia el cristal, acerca la cara a la celda y mueve los labios despacio.
+> Sonido: zumbido eléctrico, su respiración.
+
+`lines`: `[{ kind: "dialogue", character: "José Agustín", text: "¿Qué eres… y por qué me estás mirando?" }]`
+(el diálogo va **solo** aquí, nunca dentro de `description`; su voz sale de la ficha).
+
+`last_frame_context`: *"@jose_agustin en primer plano, la cara casi pegada al cristal, a la derecha del
+encuadre; la sustancia negra pegada al otro lado del cristal, a la izquierda."*
 
 ## Por qué está planificado así
 
 - **Clip 1** abre el mundo con rótulo y voz en off: es el primer episodio.
 - **2 → 3** es la misma toma: el clip 2 termina en pose quieta con la cámara fija y el 3 la mantiene un
   segundo antes de moverse. El corte no se nota.
-- **4 y 5** son cortes: cambia el encuadre, así que su fotograma se compone de nuevo desde las hojas,
+- **4 y 5** son cortes: cambia el encuadre, así que no heredan imagen y arrancan desde las referencias,
   con el mismo contexto. Además, el clip 5 reancla la cara del protagonista.
-- **Un hablante por clip** y cada frase cabe en su duración (clip 3: 8 palabras en 10 s, con el segundo de pausa inicial).
-- **Un movimiento por clip**, siempre en las primeras palabras.
+- **Un hablante por clip** (aquí solo habla José Agustín; en una conversación con varios personajes en el mismo plano y `audio_mode: "references"`, podrían hablar por turnos en un solo clip) y cada frase cabe en su duración (clip 3: 8 palabras en 10 s, con el segundo de pausa inicial).
+- **Un movimiento por clip**, en `camera_motion` y nunca en la descripción.

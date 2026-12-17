@@ -116,8 +116,9 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
   );
 }
 
-// 8) Orden de montaje del prompt: cabecera → descripción (con "Name from TAG") → cámara (incluida la
-// pose mantenida en "continue") → diálogo → idioma/restricción → cierre de consistencia.
+// 8) Orden de montaje del prompt: cabecera → estilo → cámara (justo detrás del estilo) →
+// estado inicial y pose mantenida en "continue" → descripción (con "Name from TAG") → diálogo →
+// idioma/restricción → cierre de consistencia.
 {
   const shot = makeShot({
     transition: "continue",
@@ -126,33 +127,53 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
   });
   const line = makeLine({ character_id: maria.id, text: "Mira cuánta miel han producido." });
   const graph = makeGraph({ shots: [shot], lines: [line] });
-  const compiled = compileShot({ graph, node, shot, lines: [line], modelId: XAI });
+  graph.series.visual_style = "Hand-painted anime";
+  // Con el fotograma del anterior de verdad (Grok vía Vulcano: va aparte, en `image`; las etiquetas
+  // empiezan en <IMAGE_0>): solo entonces se pide mantener la pose.
+  const compiled = compileShot({ graph, node, shot, lines: [line], modelId: GROK_VULCANO, previousShotLastFrameUrl: "https://x/prev-last.png" });
 
   const p = compiled.prompt;
   const idxHeader = p.indexOf("<IMAGE_0> is Beekeeper.");
-  const idxDescription = p.indexOf("Beekeeper from <IMAGE_0> gently lifts");
-  const idxPose = p.indexOf("Start by holding the exact pose");
+  const idxStyle = p.indexOf("Visual style of the whole series");
   const idxCamera = p.indexOf("Slow dolly push-in.");
-  const idxDialogue = p.indexOf('Maria says: "Mira cuánta miel han producido."');
+  const idxPose = p.indexOf("Start by holding the exact pose");
+  const idxDescription = p.indexOf("Beekeeper from <IMAGE_0> gently lifts");
+  const idxDialogue = p.indexOf('Maria (the person from <IMAGE_1>) says: "Mira cuánta miel han producido."');
   const idxLanguage = p.indexOf("Natural dialogue in Spanish from Spain.");
   const idxFooter = p.indexOf("Preserve each character's and location's identity");
   for (const [label, idx] of [
     ["header", idxHeader],
-    ["description", idxDescription],
-    ["pose", idxPose],
+    ["style", idxStyle],
     ["camera", idxCamera],
+    ["pose", idxPose],
+    ["description", idxDescription],
     ["dialogue", idxDialogue],
     ["language", idxLanguage],
     ["footer", idxFooter],
   ] as const) {
     assert.ok(idx >= 0, `no se encontró el fragmento esperado para "${label}" en: ${p}`);
   }
-  assert.ok(idxHeader < idxDescription, "la cabecera debe ir antes que la descripción");
-  assert.ok(idxDescription < idxPose, "la descripción debe ir antes que la cámara");
-  assert.ok(idxPose < idxCamera, "la pose mantenida va antes que el resto de la frase de cámara");
-  assert.ok(idxCamera < idxDialogue, "la cámara debe ir antes que el diálogo");
+  assert.ok(idxHeader < idxStyle, "la cabecera debe ir antes que el estilo");
+  assert.ok(idxStyle < idxCamera, "la cámara va justo detrás del estilo");
+  assert.ok(idxCamera < idxPose, "la cámara va antes que el estado inicial y la pose mantenida");
+  assert.ok(idxPose < idxDescription, "la pose mantenida va antes que la descripción");
+  assert.ok(idxDescription < idxDialogue, "la descripción debe ir antes que el diálogo");
   assert.ok(idxDialogue < idxLanguage, "el diálogo debe ir antes que la línea de idioma");
   assert.ok(idxLanguage < idxFooter, "el idioma/restricción debe ir antes que el cierre de consistencia");
+  assert.equal(p.split("Slow dolly push-in").length - 1, 1, "la cámara sale una sola vez");
+  assert.ok(!compiled.warnings.some((w) => w.includes("movimiento de cámara")), "una descripción solo de escena no avisa");
+}
+
+// 8b) El encuadre va en la descripción (no avisa); el movimiento de cámara en ella sí avisa. No se
+// compila ningún encuadre aparte a partir de `shot_type`.
+{
+  const ok = makeShot({ shot_type: "close_up", camera_motion: "Camera: static.", description: "Plano medio de @maria junto a la colmena." });
+  const a = compileShot({ graph: makeGraph({ shots: [ok], lines: [] }), node, shot: ok, lines: [], modelId: GROK_VULCANO });
+  assert.ok(!a.prompt.includes("Shot:"), a.prompt);
+  assert.ok(!a.warnings.some((w) => w.includes("movimiento de cámara")), JSON.stringify(a.warnings));
+  const bad = makeShot({ camera_motion: "Camera: static.", description: "Lento travelling de avance hacia @maria junto a la colmena." });
+  const b = compileShot({ graph: makeGraph({ shots: [bad], lines: [] }), node, shot: bad, lines: [], modelId: GROK_VULCANO });
+  assert.ok(b.warnings.some((w) => w.includes("«travelling»")), JSON.stringify(b.warnings));
 }
 
 console.log("compiler.test.ts OK");
@@ -294,6 +315,76 @@ console.log("compiler.test.ts OK");
   // Tags empiezan en 0
   assert.equal(compiled.aliasMap.maria, "<IMAGE_0>");
   assert.equal(compiled.aliasMap.beekeeper, "<IMAGE_1>");
+}
+
+// 14) Continuidad y turnos (16-12-2026): estado inicial de un "continue", recuento de personas, cada
+//     réplica atada a su cara/voz con su turno, quién calla, y sin «No other speech or music».
+{
+  const { lineTimings } = await import("@/lib/r2v/compiler");
+  const shot = makeShot({ id: "shot_cont", transition: "continue", duration_seconds: 6, description: "@maria hands the honeycomb to @beekeeper." });
+  const l1 = makeLine({ id: "l1", character_id: maria.id, text: "Toma, es la última que queda." });
+  const l2 = makeLine({ id: "l2", order_index: 1, character_id: beekeeper.id, speaker: "Beekeeper", text: "Gracias, María." });
+  const graph = makeGraph({ shots: [shot], lines: [l1, l2] });
+  const startState = { text: "@maria stands on the left holding ONE honeycomb; @beekeeper sits on the right.", source: "planned" as const };
+
+  const withFrame = compileShot({ graph, node, shot, lines: [l1, l2], modelId: GROK_VULCANO, previousShotLastFrameUrl: "https://x/prev.png", startState });
+  const p = withFrame.prompt;
+  const iState = p.indexOf("The clip opens exactly on the input frame, where the previous clip ended: Maria stands on the left holding ONE honeycomb; Beekeeper sits on the right.");
+  const iCount = p.indexOf("The characters in this shot are exactly 2: Maria and Beekeeper.");
+  const iDesc = p.indexOf("Maria from <IMAGE_0> hands the honeycomb");
+  assert.ok(iState >= 0 && iCount > iState && iDesc > iCount, `orden estado → recuento → descripción: ${p}`);
+  assert.ok(p.includes("nobody walks in, sits down again or appears twice"), p);
+  assert.ok(/holding the exact pose/i.test(p), "con fotograma real sí se pide mantener la pose");
+  assert.ok(/From 0\.3 s to [\d.]+ s, Maria \(the person from <IMAGE_0>\) says: "Toma, es la última que queda\."/.test(p), p);
+  assert.ok(/From [\d.]+ s to [\d.]+ s, Beekeeper \(the person from <IMAGE_1>\) says: "Gracias, María\."/.test(p), p);
+  assert.ok(p.includes("Only one person speaks at a time, in this order: Maria, then Beekeeper."), p);
+  assert.ok(!p.includes("No other speech or music"), "la música la decide solo la cláusula de banda sonora");
+
+  // Sin fotograma del anterior: el estado inicial va igual, pero no se habla de «input frame» ni de pose.
+  const noFrame = compileShot({ graph, node, shot, lines: [l1, l2], modelId: GROK_VULCANO, startState });
+  assert.ok(noFrame.prompt.includes("At the start of the clip, exactly where the previous clip ended: Maria stands"), noFrame.prompt);
+  assert.ok(!/input frame|holding the exact pose/i.test(noFrame.prompt), noFrame.prompt);
+
+  // Un corte no hereda estado inicial aunque se le pase.
+  const cut = compileShot({ graph, node, shot: { ...shot, transition: "cut" }, lines: [l1, l2], modelId: GROK_VULCANO, startState });
+  assert.ok(!cut.prompt.includes("previous clip ended"), cut.prompt);
+
+  // Voz por referencia: la etiqueta de audio va en la misma frase que la cara y el texto.
+  const refShot = { ...shot, audio_mode: "references" as const };
+  const g2 = makeGraph({ shots: [refShot], lines: [l1] });
+  const withVoice = compileShot({ graph: g2, node, shot: refShot, lines: [l1], modelId: SEEDANCE_WIRO });
+  assert.ok(/Maria \(the person from \[Image \d+\]\), with the voice of \[Audio 1\], says: "Toma/.test(withVoice.prompt), withVoice.prompt);
+  assert.ok(withVoice.prompt.includes("Beekeeper does not speak at any point and keeps their mouth closed."), withVoice.prompt);
+
+  // Turnos: ~2,5 palabras/s y comprimidos si no caben en el clip.
+  const t = lineTimings([{ text: "uno dos tres cuatro cinco" }, { text: "seis siete" }], 10);
+  assert.deepEqual(t[0], { start: 0.3, end: 2.3 });
+  assert.ok(t[1].start > t[0].end);
+  const tight = lineTimings([{ text: "a b c d e f g h i j" }, { text: "k l m n o p q r s t" }], 4);
+  assert.ok(tight[1].end <= 4, `comprimido al clip: ${JSON.stringify(tight)}`);
+  // Y si no cabe, se avisa (no se bloquea).
+  const long = makeLine({ id: "l3", order_index: 2, character_id: maria.id, text: "Esta réplica es demasiado larga para un clip de seis segundos con otras dos delante." });
+  const crowded = compileShot({ graph: makeGraph({ shots: [shot], lines: [l1, l2, long] }), node, shot, lines: [l1, l2, long], modelId: GROK_VULCANO });
+  assert.ok(crowded.warnings.some((w) => /no cabe holgada en 6 s/.test(w)), JSON.stringify(crowded.warnings));
+  assert.ok(!withFrame.warnings.some((w) => /no cabe/.test(w)), "dos réplicas cortas caben en 6 s");
+}
+
+// 15) Estilo visual de la serie en TODOS los clips, también sin personajes (16-12-2026: un plano de
+//     establecimiento salió fotorrealista en una serie de anime porque el prompt no llevaba el estilo).
+{
+  const { series } = await import("./_fixtures");
+  const shot = makeShot({ id: "shot_est", description: "Plano general del colmenar al amanecer." });
+  const styled = makeGraph({ shots: [shot], series: { ...series, visual_style: "Anime shōnen de los 90, cel shading, colores vivos" } });
+  const a = compileShot({ graph: styled, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(a.prompt.includes("Visual style of the whole series, mandatory in every frame: Anime shōnen de los 90, cel shading, colores vivos."), a.prompt);
+  assert.ok(a.prompt.indexOf("Visual style") < a.prompt.indexOf("Plano general"), "el estilo va antes que la descripción");
+  assert.ok(a.prompt.includes("Keep the series visual style above in every frame"), a.prompt);
+  assert.ok(!a.warnings.some((w) => /estilo visual/.test(w)));
+  // Sin estilo guardado: el género como pista, y aviso.
+  const unstyled = makeGraph({ shots: [shot], series: { ...series, visual_style: null, visual_style_spec: null, genre: "anime shōnen de aventuras" } });
+  const b = compileShot({ graph: unstyled, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(b.prompt.includes("mandatory in every frame: anime shōnen de aventuras."), b.prompt);
+  assert.ok(b.warnings.some((w) => /no tiene estilo visual guardado/.test(w)), JSON.stringify(b.warnings));
 }
 
 console.log("compiler.test.ts OK");

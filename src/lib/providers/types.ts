@@ -73,6 +73,8 @@ export interface ModelCapabilities {
   durations: { min: number; max: number }; // segundos
   generation_modes: GenerationMode[]; // t2v, i2v, r2v, first_last
   cost_per_second?: number; // USD/s (vídeo) o USD/unidad (imagen). Ausente = precio no expuesto (p. ej. Buzzy, por créditos)
+  /** USD/s medido por resolución (p. ej. { "480p": 0.104, "720p": 0.23 }); manda sobre `cost_per_second` si hay precio para la resolución del plano. */
+  cost_per_second_by_resolution?: Record<string, number>;
   supports_audio?: boolean; // audio nativo (true) o solo post-producción
   max_reference_images?: number; // máximo de imágenes de referencia (Omni). 0/undefined = sin dato
   // ── Enrutado Vulcano (cómo se ejecuta este modelo por la API HTTP) ──

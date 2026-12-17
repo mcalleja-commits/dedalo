@@ -288,6 +288,43 @@ export function getLlm(): LlmProvider {
   return singleton;
 }
 
+/** Bloque de contenido de una llamada suelta: texto o imagen en base64 (vale en Bedrock y en Anthropic). */
+export type OneShotBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif"; data: string } };
+
+/**
+ * Llamada SUELTA (sin herramientas ni historial) con el mismo backend del Director: la usa la
+ * comprobación de continuidad (fotograma + guion → JSON). `null` en modo demo (no hay LLM). El
+ * modelo es `DEDALO_VISION_MODEL` o, si no, el del Director; esfuerzo bajo, sin streaming (respuesta corta).
+ */
+export async function runOneShot(opts: {
+  system: string;
+  content: OneShotBlock[];
+  maxTokens?: number;
+  effort?: "low" | "medium" | "high";
+}): Promise<{ text: string; model: string; costUsd: number; stopReason: string | null } | null> {
+  const kind = (process.env.DEDALO_LLM || "demo").toLowerCase();
+  if (kind !== "bedrock" && kind !== "anthropic") return null;
+  const model =
+    process.env.DEDALO_VISION_MODEL || process.env.DEDALO_LLM_MODEL || (kind === "bedrock" ? "us.anthropic.claude-opus-5-5" : "claude-opus-5-5");
+  type CreateClient = { messages: { create: (p: unknown) => Promise<{ content: unknown[]; stop_reason: string | null; usage?: Record<string, unknown> }> } };
+  const client: CreateClient =
+    kind === "bedrock"
+      ? (new (await import("@anthropic-ai/bedrock-sdk")).AnthropicBedrock({ awsRegion: process.env.AWS_REGION || "us-east-1" }) as unknown as CreateClient)
+      : (new (await import("@anthropic-ai/sdk")).default({ apiKey: process.env.ANTHROPIC_API_KEY }) as unknown as CreateClient);
+  const msg = await client.messages.create({
+    model,
+    max_tokens: opts.maxTokens ?? 8000,
+    output_config: { effort: opts.effort ?? "low" },
+    system: opts.system,
+    messages: [{ role: "user", content: opts.content }],
+  });
+  const content = (msg.content ?? []) as Array<Record<string, unknown>>;
+  const text = content.filter((b) => b.type === "text").map((b) => b.text as string).join("");
+  return { text, model, costUsd: costOf(model, msg.usage as { input_tokens?: number; output_tokens?: number } | undefined), stopReason: msg.stop_reason ?? null };
+}
+
 /** Etiqueta legible a partir del id de modelo (us.anthropic.claude-opus-5-5 → "Claude · Opus 5.5"). */
 export function modelLabel(model: string | undefined): string {
   if (!model) return "Modo demo";

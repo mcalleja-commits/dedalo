@@ -6,7 +6,7 @@
  * plano "cut" rompe la cadena (corte de cámara) y empieza limpio.
  *
  * La frontera compartida es: fin del plano anterior (`last_frame_url`) = inicio del plano
- * continuo (`frame_image_url`). Aquí la "fijamos" (pin): cuando el fin del anterior cambia,
+ * continuo (`start_frame_url`). Aquí la "fijamos" (pin): cuando el fin del anterior cambia,
  * propagamos ese fotograma al inicio del siguiente y, si el siguiente ya tenía clip, lo
  * marcamos `clip_stale` (a regenerar), porque su punto de partida ha cambiado.
  */
@@ -29,12 +29,15 @@ export function reconcileContinuity(shots: Shot[]): ContinuityUpdate[] {
     const prev = ordered[i - 1];
     const cur = ordered[i];
     if ((cur.transition ?? "continue") !== "continue") continue; // "cut" no comparte frontera
+    // Start & end frame: el inicio lo elige el usuario (si lo deja vacío, el envío ya usa el último
+    // fotograma del anterior); la continuidad no lo pisa.
+    if (cur.generation_mode === "first_last") continue;
 
     const boundary = prev.last_frame_url ?? null;
     if (!boundary) continue; // el anterior aún no tiene fotograma final conocido
 
-    if ((cur.frame_image_url ?? null) !== boundary) {
-      const patch: Partial<Shot> = { frame_image_url: boundary };
+    if ((cur.start_frame_url ?? null) !== boundary) {
+      const patch: Partial<Shot> = { start_frame_url: boundary };
       // Si el plano ya estaba generado, su inicio ha cambiado: hay que regenerarlo.
       if (cur.clip_video_url) patch.clip_stale = true;
       updates.push({ shot_id: cur.id, patch });

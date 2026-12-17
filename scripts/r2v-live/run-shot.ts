@@ -120,7 +120,7 @@ if (variant) {
     const out: Record<string, unknown> = { ...s, description: variant.description };
     if (loc) out.location_id = loc.id;
     if (variant.characterAliases) out.character_ids = [...new Set(speakerIds.filter(Boolean))]; // datos antiguos: venía como string
-    if (variant.clearFrame) { out.frame_image_url = null; out.last_frame_url = null; }
+    if (variant.clearFrame) { out.start_frame_url = null; out.last_frame_url = null; }
     return out;
   });
   db.lines = (db.lines ?? []).filter((l: { shot_id: string }) => l.shot_id !== shotId);
@@ -137,8 +137,24 @@ if (variant) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = any;
 const bySeries = (rows: Row[]): Row[] => (rows ?? []).filter((r: Row) => r.series_id === seriesId);
+// --camera <id>: camera_motion del catálogo del skill (assets/camera-movements.json), solo en memoria.
+// --description "<texto>": descripción del plano, solo en memoria.
+const cameraId = arg("camera");
+let cameraMotion: string | undefined;
+if (cameraId) {
+  const cat = JSON.parse(readFileSync(`${ROOT}skills/micro-series/assets/camera-movements.json`, "utf8"));
+  cameraMotion = cat.moves.find((m: { id: string }) => m.id === cameraId)?.prompt;
+  if (!cameraMotion) throw new Error(`--camera: no existe ${cameraId} en el catálogo`);
+}
+const descriptionOverride = arg("description");
 const shots: Row[] = bySeries(db.shots).map((s: Row) =>
-  s.id === shotId ? { ...s, provider: target.provider, model: target.model, audio_mode: target.audio_mode ?? "references", duration_seconds: duration, resolution } : s,
+  s.id === shotId
+    ? {
+        ...s, provider: target.provider, model: target.model, audio_mode: target.audio_mode ?? "references", duration_seconds: duration, resolution,
+        ...(cameraMotion ? { camera_motion: cameraMotion } : {}),
+        ...(descriptionOverride ? { description: descriptionOverride } : {}),
+      }
+    : s,
 );
 const shotIds = new Set(shots.map((s: { id: string }) => s.id));
 const characters = bySeries(db.characters);
@@ -253,5 +269,5 @@ while (Date.now() - t0 < 15 * 60 * 1000) {
 }
 const out = { target: targetName, route: capture?.route, body: capture?.body, async_id: submitted.extId, ...final, elapsed_s: Math.round((Date.now() - t0) / 1000) };
 mkdirSync("/tmp/dedalo-r2v-live", { recursive: true });
-writeFileSync(`/tmp/dedalo-r2v-live/${targetName}${variantName ? "-" + variantName : ""}.json`, JSON.stringify(out, null, 2));
+writeFileSync(`/tmp/dedalo-r2v-live/${targetName}${variantName ? "-" + variantName : ""}${arg("tag") ? "-" + arg("tag") : ""}.json`, JSON.stringify(out, null, 2));
 console.log("resultado:", final.status, final.url ?? final.error ?? "", "· coste real:", final.cost);

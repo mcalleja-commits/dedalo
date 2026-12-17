@@ -7,10 +7,10 @@ import { Trash2, Sparkles, RotateCcw, Plus, ChevronDown, ChevronRight, Loader2, 
 import { ProcessingOverlay } from "./ProcessingOverlay";
 import { jobDurationSecs } from "@/lib/jobTime";
 import {
-  collectShotReferences, estimateShotCost, MODE_LABELS, type SceneRef,
+  collectShotReferences, estimateShotCost, MODE_LABELS, clipModesFor, type ClipMode, type SceneRef,
   DEFAULT_LOOK, isDefaultLook, shotLooksFor, characterLookSheet,
 } from "@/lib/production";
-import type { Shot, GenerationMode } from "@/lib/types";
+import type { Shot } from "@/lib/types";
 import type { ModelCapabilities, ProviderCapabilities } from "@/lib/providers/types";
 import type { VoicePlanItem } from "@/lib/r2v/compiler";
 import { findXaiVoice } from "@/lib/voices-xai";
@@ -51,6 +51,102 @@ const REF_KIND_STYLE: Record<SceneRef["kind"], { ring: string; chip: string; lab
   object: { ring: "border-amber-500/60", chip: "bg-amber-500/80", label: "objeto" },
   upload: { ring: "border-violet-500/60", chip: "bg-violet-500/80", label: "manual" },
 };
+
+/** Sube la imagen de inicio/final de un clip (Start & end frame) y devuelve su URL pública. */
+async function uploadFrame(seriesId: string, shotId: string, which: "start" | "end", file: File): Promise<string> {
+  const form = new FormData();
+  form.set("which", which);
+  form.set("file", file);
+  const res = await fetch(`/api/series/${seriesId}/shots/${shotId}/frames`, { method: "POST", body: form });
+  const body = (await res.json().catch(() => null)) as { url?: string; error?: string; warning?: string | null } | null;
+  if (!res.ok || !body?.url) throw new Error(body?.error ?? `Error ${res.status} al subir la imagen.`);
+  if (body.warning) window.alert(body.warning);
+  return body.url;
+}
+
+/**
+ * Campo de una imagen del modo Start & end frame: miniatura, URL (https) y botón para subir un fichero.
+ * Vaciar la URL quita la imagen. El padre lo monta con `key={url}` para que el borrador se reinicie
+ * cuando cambia la imagen guardada.
+ */
+function FramePicker({
+  label, url, hint, onChange, upload,
+}: {
+  label: string;
+  url: string | null;
+  hint: string;
+  onChange: (url: string | null) => void | Promise<unknown>;
+  upload: (file: File) => Promise<string>;
+}) {
+  const [draft, setDraft] = useState(url ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const commit = () => {
+    const v = draft.trim();
+    if ((v || null) === (url ?? null)) return;
+    if (v && !/^https:\/\//.test(v)) {
+      setError("Tiene que ser una URL https pública.");
+      return;
+    }
+    setError(null);
+    void onChange(v || null);
+  };
+  return (
+    <div className="flex items-start gap-2">
+      <div className="flex aspect-[9/16] w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-background/60">
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt={label} className="h-full w-full object-cover" />
+        ) : (
+          <span className="px-0.5 text-center text-[8px] text-muted-foreground/70">sin imagen</span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="text-[10px] font-semibold text-muted-foreground">{label}</div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
+            placeholder="URL https de la imagen"
+            className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] outline-none"
+          />
+          <label className="shrink-0 cursor-pointer rounded-md border border-border px-1.5 py-1 text-[10px] text-primary hover:border-primary">
+            {busy ? <Loader2 className="size-3 animate-spin" /> : "Subir"}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              disabled={busy}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                setBusy(true);
+                setError(null);
+                try {
+                  await onChange(await upload(file));
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          </label>
+          {url && (
+            <button onClick={() => void onChange(null)} className="shrink-0 text-muted-foreground hover:text-red-400" title="Quitar imagen">
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <div className={`text-[9px] ${error ? "text-red-400" : "text-muted-foreground/80"}`}>{error ?? hint}</div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Fila de voz de quien habla en el plano: nombre, etiqueta del prompt si se adjunta, y lo que se
@@ -118,7 +214,8 @@ export function ShotEditor({ shot }: ShotEditorProps) {
   const [provider, setProvider] = useState(shot.provider ?? seriesPs?.provider ?? "grok");
   const [model, setModel] = useState(shot.model ?? seriesPs?.model ?? "");
   const [resolution, setResolution] = useState(shot.resolution ?? seriesPs?.resolution ?? "720p");
-  const [generationMode, setGenerationMode] = useState<GenerationMode>(shot.generation_mode ?? "i2v");
+  // Modo del clip: Omni Reference (por defecto) o Start & end frame. Valores antiguos (t2v/i2v/null) → Omni.
+  const [generationMode, setGenerationMode] = useState<ClipMode>(shot.generation_mode === "first_last" ? "first_last" : "r2v");
   const [durationSeconds, setDurationSeconds] = useState(shot.duration_seconds || 5);
   const [playbackSpeed, setPlaybackSpeed] = useState(shot.playback_speed || 1);
   const [transition, setTransition] = useState<"continue" | "cut">(shot.transition ?? "continue");
@@ -147,6 +244,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           aspect_ratio: aspectRatio,
           duration_seconds: durationSeconds,
           audio_mode: audioMode,
+          generation_mode: effectiveMode,
         }),
       });
       if (!res.ok) {
@@ -200,6 +298,12 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     return selectedProviderCaps.models.find((m) => m.model === model) ?? selectedProviderCaps.models[0] ?? null;
   }, [selectedProviderCaps, model]);
 
+  // Modos que admite el modelo elegido: Omni Reference siempre; Start & end frame solo si lo admite.
+  // Si el modelo no lo admite, el clip se genera en Omni Reference aunque estuviera guardado el otro.
+  const availableModes = useMemo(() => clipModesFor(selectedModelCaps), [selectedModelCaps]);
+  // (Mientras se cargan las capacidades, se respeta lo guardado.)
+  const effectiveMode: ClipMode = !selectedModelCaps || availableModes.includes(generationMode) ? generationMode : "r2v";
+
   // Nodo (escena) al que pertenece el plano: necesario para resolver personajes/localización.
   const node = useMemo(() => graph.nodes.find((n) => n.id === shot.node_id) ?? null, [graph.nodes, shot.node_id]);
 
@@ -209,6 +313,13 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     const idx = sib.findIndex((s) => s.id === shot.id);
     return idx >= 0 ? idx + 1 : shot.order_index + 1;
   }, [graph.shots, shot.node_id, shot.id, shot.order_index]);
+
+  // Plano anterior de la escena: su «así termina» es el estado inicial de este si encadena.
+  const prevShot = useMemo(() => {
+    const sib = graph.shots.filter((s) => s.node_id === shot.node_id).sort((a, b) => a.order_index - b.order_index);
+    const idx = sib.findIndex((s) => s.id === shot.id);
+    return idx > 0 ? sib[idx - 1] : null;
+  }, [graph.shots, shot.node_id, shot.id]);
 
   // Referencias de identidad del plano (personajes + localización + objetos + subidas manuales).
   const refs = useMemo(
@@ -235,7 +346,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     const t = setTimeout(() => void fetchPreview(), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPreview lee estos mismos valores
-  }, [open, provider, model, audioMode, resolution, aspectRatio, durationSeconds, graph.lines, graph.characters]);
+  }, [open, provider, model, audioMode, resolution, aspectRatio, durationSeconds, effectiveMode, shot.start_frame_url, shot.end_frame_url, graph.lines, graph.characters]);
 
   // Personajes del plano con vestuarios alternativos: el planificador elige cuál lleva cada uno (y si se
   // transforma, el de antes y el de después); aquí se puede corregir.
@@ -262,12 +373,12 @@ export function ShotEditor({ shot }: ShotEditorProps) {
       provider: provider === "auto" ? null : provider,
       model: model || null,
       resolution,
-      generation_mode: generationMode,
+      generation_mode: effectiveMode,
       duration_seconds: durationSeconds,
       aspect_ratio: aspectRatio,
     };
     return estimateShotCost(previewShot, graph, allCapabilities).cost_usd ?? 0;
-  }, [shot, graph, allCapabilities, provider, model, resolution, generationMode, durationSeconds, aspectRatio]);
+  }, [shot, graph, allCapabilities, provider, model, resolution, effectiveMode, durationSeconds, aspectRatio]);
 
   // Guarda cambios en el shot
   const saveChanges = async () => {
@@ -277,7 +388,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         provider: provider === "auto" ? null : provider,
         model: model || null,
         resolution,
-        generation_mode: generationMode,
+        generation_mode: effectiveMode,
         duration_seconds: durationSeconds,
         playback_speed: playbackSpeed,
         transition,
@@ -487,8 +598,8 @@ export function ShotEditor({ shot }: ShotEditorProps) {
               {preview.transport === "legacy"
                 ? "Este modelo no admite referencias: las imágenes generan el fotograma inicial y se anima; las voces NO se envían (se describen en el texto)."
                 : audioMode === "references"
-                  ? "Por referencias: las imágenes y las voces se adjuntan al modelo de vídeo con su etiqueta."
-                  : "Por referencias: se adjuntan las imágenes. Voz «del modelo»: las voces se describen en el texto; elige «Voz por referencia» para adjuntarlas."}
+                  ? `Por referencias: las imágenes y las voces se adjuntan al modelo de vídeo con su etiqueta${effectiveMode === "first_last" ? ", más la imagen de inicio y la de final" : ""}.`
+                  : `Por referencias: se adjuntan las imágenes${effectiveMode === "first_last" ? ", más la imagen de inicio y la de final" : ""}. Voz «del modelo»: las voces se describen en el texto; elige «Voz por referencia» para adjuntarlas.`}
             </div>
             {preview.blockers.map((b, i) => (
               <div key={`b${i}`} className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
@@ -522,7 +633,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           value={shot.description ?? ""}
           onSave={(v) => mutate("shot", "update", { id: shot.id, data: { description: v } })}
           rows={10}
-          placeholder={'Describe la escena: qué se ve, tipo de plano, cámara, luz, acción, color y atmósfera. Anota el diálogo inline, p. ej.: murmura con voz entrecortada: "Doce años apagado… ¿por qué ahora?". Termina con "no background music" si no quieres música.'}
+          placeholder={'Describe la escena: qué se ve, tipo de plano, cámara, luz, acción, color y atmósfera. El diálogo NO va aquí: va en las líneas del clip.'}
         />
       </div>
 
@@ -551,6 +662,43 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           Contexto efectivo que se usa:{" "}
           <span className="text-foreground/80">{shot.context ?? node?.continuity ?? "— (ninguno)"}</span>
         </div>
+        <label className="mb-1 mt-2 block text-[9px] uppercase tracking-wide text-muted-foreground">
+          Así termina (last frame context) · estado previsto al final de este clip
+        </label>
+        <EditableArea
+          value={shot.last_frame_context ?? ""}
+          onSave={(v) => mutate("shot", "update", { id: shot.id, data: { last_frame_context: v.trim() || null } })}
+          rows={2}
+          placeholder={'Lo escribe el planificador. Ej.: "@dani sentado a la izquierda de la mesa con el móvil en la mano; @lucia de pie a la derecha; queda UNA manzana en el plato."'}
+        />
+        {transition === "continue" && prevShot && (
+          <div className="mt-1.5 text-[9px] text-muted-foreground">
+            <span className="uppercase tracking-wide">Empieza en (así termina el clip {clipNumber - 1}):</span>{" "}
+            {prevShot.last_frame_context
+              ? <span className="text-foreground/80">{prevShot.last_frame_context}</span>
+              : <span className="text-amber-500/80">— (el clip anterior no tiene «así termina»)</span>}
+          </div>
+        )}
+        {shot.continuity_check && (
+          <div className="mt-1.5 rounded border border-border/60 p-1.5 text-[9px] text-muted-foreground">
+            <div className="uppercase tracking-wide">
+              Comprobación con el último fotograma real del anterior
+              {prevShot?.last_frame_url && shot.continuity_check.frame_url !== prevShot.last_frame_url ? " (de un fotograma anterior: se repetirá al generar)" : ""}
+              {shot.continuity_check.cost_usd != null ? ` · ${shot.continuity_check.cost_usd.toFixed(3)} $` : ""}
+            </div>
+            <div className="mt-0.5">
+              Se ve: <span className="text-foreground/80">{shot.continuity_check.observed_state}</span>
+            </div>
+            {shot.continuity_check.conflicts.length > 0 ? (
+              <ul className="mt-0.5 list-disc pl-4 text-red-300/90">
+                {shot.continuity_check.conflicts.map((c, k) => <li key={k}>{c}</li>)}
+                {shot.continuity_check.ignored && <li className="text-amber-400/90">Ignoradas: se genera igualmente.</li>}
+              </ul>
+            ) : (
+              <div className="mt-0.5 text-emerald-400/90">Sin contradicciones.</div>
+            )}
+          </div>
+        )}
         <div className="mt-1.5 text-[9px] text-muted-foreground">
           <span className="uppercase tracking-wide">Localización (referencia del lugar):</span>{" "}
           {(() => {
@@ -615,13 +763,18 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             <label className="flex flex-col gap-0.5">
               <span className="text-[9px] uppercase tracking-wide text-muted-foreground">Modo</span>
               <select
-                value={generationMode}
-                onChange={(e) => setGenerationMode(e.target.value as GenerationMode)}
+                value={effectiveMode}
+                onChange={(e) => setGenerationMode(e.target.value as ClipMode)}
                 onBlur={saveChanges}
                 className="rounded-md border border-border bg-card px-2 py-1 outline-none"
+                title={
+                  effectiveMode === "first_last"
+                    ? "Start & end frame: Omni Reference (fichas y voces) más la imagen de inicio y la de final que eliges; el modelo rellena el movimiento entre ambas."
+                    : "Omni Reference: ancla personajes, lugar, objetos y voces con sus referencias para mantener la consistencia."
+                }
               >
-                {selectedModelCaps.generation_modes.map((m) => (
-                  <option key={m} value={m}>{MODE_LABELS[m as GenerationMode] ?? m}</option>
+                {availableModes.map((m) => (
+                  <option key={m} value={m}>{MODE_LABELS[m]}</option>
                 ))}
               </select>
             </label>
@@ -713,26 +866,35 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           </label>
         </div>
 
-        {/* Referencias: frame final (first_last) */}
-        {generationMode === "first_last" && (
-          <div className="space-y-1.5 rounded-md border border-dashed border-border bg-background/40 p-2">
-            <div className="text-[10px] font-semibold text-muted-foreground">Fotograma final</div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={shot.last_frame_url ?? ""}
-                onChange={(e) =>
-                  mutate("shot", "update", { id: shot.id, data: { last_frame_url: e.target.value || null } })
-                }
-                placeholder="URL del fotograma final"
-                className="flex-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] outline-none"
-              />
+        {/* Start & end frame: imagen de inicio y de final (oculto en Omni Reference) */}
+        {effectiveMode === "first_last" && (
+          <div className="space-y-2 rounded-md border border-dashed border-border bg-background/40 p-2">
+            <div className="text-[10px] text-muted-foreground">
+              El clip empieza en la imagen de inicio y termina en la de final; el modelo rellena el movimiento.
+              Las referencias (fichas y voces) se envían igual que en Omni Reference.
             </div>
+            <FramePicker
+              key={`start-${shot.start_frame_url ?? ""}`}
+              label="Fotograma de inicio"
+              url={shot.start_frame_url ?? null}
+              hint={transition === "continue" && clipNumber > 1 ? "Vacío = último fotograma del plano anterior." : "Obligatorio."}
+              onChange={(url) => mutate("shot", "update", { id: shot.id, data: { start_frame_url: url } })}
+              upload={(file) => uploadFrame(graph.series.id, shot.id, "start", file)}
+            />
+            <FramePicker
+              key={`end-${shot.end_frame_url ?? ""}`}
+              label="Fotograma final"
+              url={shot.end_frame_url ?? null}
+              hint="Obligatorio."
+              onChange={(url) => mutate("shot", "update", { id: shot.id, data: { end_frame_url: url } })}
+              upload={(file) => uploadFrame(graph.series.id, shot.id, "end", file)}
+            />
           </div>
         )}
 
-        {/* Referencias: imágenes y audios (r2v) */}
-        {generationMode === "r2v" && (
+        {/* Referencias manuales por URL (datos antiguos): con Omni Reference las referencias salen de las
+            fichas (panel «Referencias» de arriba); este bloque solo se ve si el plano ya tenía alguna. */}
+        {effectiveMode === "r2v" && ((shot.reference_image_urls?.length ?? 0) > 0 || (shot.reference_audio_urls?.length ?? 0) > 0) && (
           <div className="space-y-2 rounded-md border border-dashed border-border bg-background/40 p-2">
             {/* Referencias de imagen */}
             <div className="space-y-1.5">
@@ -851,25 +1013,25 @@ export function ShotEditor({ shot }: ShotEditorProps) {
       <div className="relative mt-3 flex aspect-[9/16] max-h-56 items-center justify-center overflow-hidden rounded-md border border-dashed border-border bg-background/60">
         {shot.clip_video_url ? (
           <video src={shot.clip_video_url} controls className="h-full w-full object-cover" />
-        ) : shot.frame_image_url ? (
+        ) : shot.start_frame_url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={shot.frame_image_url} alt="frame" className="h-full w-full object-cover" />
+          <img src={shot.start_frame_url} alt="frame" className="h-full w-full object-cover" />
         ) : (
           <div className="px-2 text-center text-[10px] text-muted-foreground/70">Sin clip todavía</div>
         )}
         {busy && <ProcessingOverlay since={since} />}
-        {!busy && genSecs != null && (shot.clip_video_url || shot.frame_image_url) && (
+        {!busy && genSecs != null && (shot.clip_video_url || shot.start_frame_url) && (
           <div className="absolute bottom-1 right-1 rounded bg-background/80 px-1.5 py-0.5 text-[9px] text-muted-foreground">⚡ {genSecs}s</div>
         )}
       </div>
 
       {/* Fotograma inicial/final + indicador de encadenado con el plano anterior */}
-      {(shot.frame_image_url || shot.last_frame_url || transition === "continue") && (
+      {(shot.start_frame_url || shot.last_frame_url || transition === "continue") && (
         <div className="mt-2 flex items-center gap-2 text-[9px] text-muted-foreground">
-          {shot.frame_image_url && (
+          {shot.start_frame_url && (
             <div className="flex items-center gap-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={shot.frame_image_url} alt="fotograma inicial" className="h-10 w-7 rounded border border-border object-cover" />
+              <img src={shot.start_frame_url} alt="fotograma inicial" className="h-10 w-7 rounded border border-border object-cover" />
               <span>inicial</span>
             </div>
           )}
@@ -879,8 +1041,8 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             </span>
           )}
           {shot.last_frame_url && (
-            <div className="ml-auto flex items-center gap-1">
-              <span>final</span>
+            <div className="ml-auto flex items-center gap-1" title="Último fotograma del clip generado (el inicio del siguiente si encadena)">
+              <span>último</span>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={shot.last_frame_url} alt="fotograma final" className="h-10 w-7 rounded border border-border object-cover" />
             </div>
@@ -896,7 +1058,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             <div className="font-semibold">Falló la generación del {failedKindLabel}</div>
             <div className="mt-0.5 break-words text-red-300/80">{failedReason || "Error del proveedor."}</div>
             <div className="mt-0.5 text-red-300/70">
-              {shot.frame_image_url && failedJob.kind === "video"
+              {shot.start_frame_url && failedJob.kind === "video"
                 ? "El fotograma sí se generó; pulsa «Generar» para reintentar solo el vídeo."
                 : "Revisa el proveedor/modelo y vuelve a generar."}
             </div>
@@ -905,19 +1067,19 @@ export function ShotEditor({ shot }: ShotEditorProps) {
       )}
 
       {/* DEBUG · fotograma generado (i2i) — quitar cuando ya no haga falta inspeccionarlo */}
-      {shot.frame_image_url && (
+      {shot.start_frame_url && (
         <div className="mt-2 flex items-start gap-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={shot.frame_image_url} alt="fotograma" className="h-16 w-10 shrink-0 rounded border border-border object-cover" />
+          <img src={shot.start_frame_url} alt="fotograma" className="h-16 w-10 shrink-0 rounded border border-border object-cover" />
           <div className="min-w-0 flex-1">
             <div className="text-[9px] font-semibold uppercase tracking-wider text-amber-400">debug · fotograma</div>
             <a
-              href={shot.frame_image_url}
+              href={shot.start_frame_url}
               target="_blank"
               rel="noreferrer"
               className="mt-0.5 block break-all text-[10px] text-primary underline decoration-dotted hover:text-primary/80"
             >
-              {shot.frame_image_url}
+              {shot.start_frame_url}
             </a>
           </div>
         </div>

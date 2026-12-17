@@ -9,6 +9,7 @@ import type { Repo } from "@/lib/repo";
 import type { DirectorEvent } from "../events";
 import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
 import { appendJobsMarker } from "../jobs-marker";
+import { withSeriesStyle } from "@/lib/production";
 
 /** Quién llama a la tool: el Director (modelo, por su cuenta) o el usuario (botón de la UI, vía
  * `POST /api/series/[id]/tools/[name]`). Mismo `run`, mismos validadores, mismo coste — solo cambia
@@ -174,6 +175,9 @@ export async function createElementImageJob(
   },
 ) {
   const isSheet = !!opts.masterImageUrl;
+  // El estilo de la serie va SIEMPRE en el prompt: sin él, una hoja copia el look de la maestra (o
+  // el modelo cae en foto por defecto) y la serie pierde su estilo de un elemento a otro.
+  const prompt = withSeriesStyle(opts.prompt, await ctx.repo.getSeries(seriesId));
   const job = await ctx.repo.createJob({
     series_id: seriesId,
     kind: "image",
@@ -185,7 +189,7 @@ export async function createElementImageJob(
     // localización/objeto se procesan de inmediato (decisión 6 de la spec del motor de jobs).
     target: { entity: opts.entity, id: opts.id, field: opts.field, ...(opts.wardrobeVariant ? { wardrobe_variant: opts.wardrobeVariant } : {}) },
     payload: {
-      prompt: opts.prompt,
+      prompt,
       generation_mode: isSheet ? "i2v" : "t2v",
       aspect_ratio: opts.aspectRatio ?? "1:1",
       resolution: ELEMENT_IMAGE_MODEL.resolution,

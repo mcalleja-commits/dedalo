@@ -52,7 +52,7 @@ export async function applyJobResult(repo: Repo, job: Job, url: string): Promise
   } else if (legacy.cover_series_id) {
     await repo.updateSeries(String(legacy.cover_series_id), { cover_url: url });
   } else if (job.shot_id && job.kind === "image") {
-    await repo.updateShot(job.shot_id, { frame_image_url: url, status: "framing" });
+    await repo.updateShot(job.shot_id, { start_frame_url: url, status: "framing" });
   } else if (job.shot_id && job.kind === "video") {
     await repo.updateShot(job.shot_id, { clip_video_url: url, status: "done", clip_stale: false });
   } else if (job.node_id && job.kind === "video") {
@@ -105,7 +105,7 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
       await repo.updateSeries(job.series_id, { cover_url: url });
       return;
     case "shot_frame":
-      if (job.shot_id) await repo.updateShot(job.shot_id, { frame_image_url: url, status: "framing" });
+      if (job.shot_id) await repo.updateShot(job.shot_id, { start_frame_url: url, status: "framing" });
       return;
     case "shot_clip":
       if (job.shot_id) await repo.updateShot(job.shot_id, { clip_video_url: url, status: "done", clip_stale: false });

@@ -44,6 +44,20 @@ const EMPTY: DB = {
 };
 
 /** Migra en memoria los jobs con el estado antiguo ("pending"/"running" sin lease) al modelo nuevo. */
+/**
+ * Planos guardados antes de unificar el fotograma de inicio: el antiguo `frame_image_url` pasa a
+ * `start_frame_url` (en memoria; se persiste con la siguiente escritura). Ver `Shot.start_frame_url`.
+ */
+function migrateLegacyShotFrames(db: DB): void {
+  for (const s of db.shots) {
+    const legacy = s as Shot & { frame_image_url?: string | null };
+    if (legacy.frame_image_url !== undefined) {
+      if (!legacy.start_frame_url && legacy.frame_image_url) legacy.start_frame_url = legacy.frame_image_url;
+      delete legacy.frame_image_url;
+    }
+  }
+}
+
 function migrateLegacyJobStatus(db: DB): void {
   for (const j of db.jobs) {
     // "pending" (MVP anterior) → "queued" (aún no se ha intentado enviar al proveedor).
@@ -90,6 +104,7 @@ async function load(): Promise<DB> {
     const raw = await fs.readFile(DB_FILE, "utf8");
     const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
     migrateLegacyJobStatus(parsed);
+    migrateLegacyShotFrames(parsed);
     S.cache = parsed;
     S.cacheMtimeMs = stat.mtimeMs;
   } catch {
@@ -581,7 +596,6 @@ export class JsonRepo implements Repo {
       wardrobe_looks: input.wardrobe_looks ?? null,
       camera_motion: input.camera_motion ?? null,
       requires_lip_sync: input.requires_lip_sync ?? false,
-      frame_image_url: input.frame_image_url ?? null,
       clip_video_url: input.clip_video_url ?? null,
       provider: input.provider ?? null,
       model: input.model ?? null,
@@ -590,7 +604,11 @@ export class JsonRepo implements Repo {
       reference_image_urls: input.reference_image_urls ?? null,
       playback_speed: input.playback_speed ?? 1.0,
       generation_mode: input.generation_mode ?? null,
+      start_frame_url: input.start_frame_url ?? null,
+      end_frame_url: input.end_frame_url ?? null,
       last_frame_url: input.last_frame_url ?? null,
+      last_frame_context: input.last_frame_context ?? null,
+      continuity_check: input.continuity_check ?? null,
       reference_audio_urls: input.reference_audio_urls ?? null,
       transition: input.transition ?? "continue",
       context: input.context ?? null,

@@ -8,6 +8,7 @@ import {
   def, needSeries, budgetCap, createElementImageJob, ELEMENT_IMAGE_COST, outcomeToText,
   type ToolDef, type ToolContext, type ToolOutcome,
 } from "./shared";
+import { isPhotorealStyle } from "@/lib/production";
 import { appendJobsMarker } from "../jobs-marker";
 import { collectAliases, uniqueAlias, validateAlias, type AliasedElement } from "@/lib/elements/alias";
 
@@ -39,6 +40,11 @@ function resolveAlias(
 
 function mediumOf(spec: VisualStyleSpec | null | undefined): string {
   return spec?.medium ?? "photorealistic, ultra-detailed skin and hair texture";
+}
+
+/** Serie con estilo guardado NO fotorrealista: los prompts no llevan jerga de cámara ni de foto. */
+function isDrawn(spec: VisualStyleSpec | null | undefined): boolean {
+  return !!spec && !isPhotorealStyle({ visual_style_spec: spec, visual_style: null });
 }
 
 /** Campos comunes de confirmación de las tools de generación de imagen de elementos (coste fijo). */
@@ -84,7 +90,7 @@ function elementImageGate(
 
 // ─────────────────────────────── Personajes ───────────────────────────────
 
-function composeCharacterPrompt(c: Partial<Character>, medium: string): string {
+function composeCharacterPrompt(c: Partial<Character>, medium: string, drawn = false): string {
   const who = `Portrait of ${c.name}${c.role ? `, a ${c.role}` : ""}${c.age ? `, age ${c.age}` : ""}.`;
   const parts = [who];
   if (c.face) parts.push(c.face.endsWith(".") ? c.face : `${c.face}.`);
@@ -92,25 +98,39 @@ function composeCharacterPrompt(c: Partial<Character>, medium: string): string {
   if (c.hair) parts.push(c.hair.endsWith(".") ? c.hair : `${c.hair}.`);
   if (c.build) parts.push(c.build.endsWith(".") ? c.build : `${c.build}.`);
   if (c.wardrobe) parts.push(`Wearing ${c.wardrobe}.`);
-  parts.push("Shot on a 50mm lens, shallow depth of field, front-facing portrait.");
+  parts.push(drawn ? "Front-facing bust portrait, character design." : "Shot on a 50mm lens, shallow depth of field, front-facing portrait.");
   parts.push(`${medium}.`);
-  parts.push("Neutral dark studio background, soft even lighting.");
+  parts.push(drawn ? "Plain neutral background, even lighting." : "Neutral dark studio background, soft even lighting.");
   return parts.join(" ");
 }
 
-/** Prompt EXACTO de `references/03-personajes.md` para la hoja de referencia. */
-const CHARACTER_SHEET_PROMPT =
-  "A professional character reference sheet of the same character shown in the reference image, on a " +
-  "plain white background. Two rows: the top row contains four equally sized head close-ups side by " +
-  "side — front view, left profile, right profile and back of the head. The bottom row contains three " +
-  "equally sized full-body shots side by side: full-body front view, full-body three-quarter view and " +
-  "full-body back view. Reproduce every detail exactly across all panels: facial structure, skin tone, " +
-  "natural imperfections, pore texture, hair color, texture and hairstyle, eye color with realistic iris " +
-  "detail, natural moisture and reflections in the eyes. The exact same outfit and wardrobe, consistent " +
-  "in every single view. Soft, neutral studio lighting, flat and even across all panels, no shadows, no " +
-  "color casts and no background elements. Every panel must be perfectly consistent in character, scale " +
-  "and lighting. Shot on a Hasselblad X2D 100C, photorealistic, ultra-sharp micro-detail, RAW " +
-  "photography quality, character design sheet, turnaround sheet, model sheet, orthographic reference.";
+/**
+ * Prompt de `references/03-personajes.md` para la hoja de referencia. En una serie dibujada (anime,
+ * cartoon, 3D…) se cambian los detalles de piel/poros y la cola de cámara por "mismo estilo de dibujo
+ * que la referencia": con la jerga fotográfica, la hoja de un personaje anime sale en foto.
+ */
+function characterSheetPrompt(drawn: boolean): string {
+  const details = drawn
+    ? "facial structure, face shape, eye shape and color, hair color and hairstyle, line weight and the " +
+      "exact same drawing and coloring style as the reference image. "
+    : "facial structure, skin tone, natural imperfections, pore texture, hair color, texture and hairstyle, " +
+      "eye color with realistic iris detail, natural moisture and reflections in the eyes. ";
+  const tail = drawn
+    ? "Same art style as the reference image, character design sheet, turnaround sheet, model sheet, orthographic reference."
+    : "Shot on a Hasselblad X2D 100C, photorealistic, ultra-sharp micro-detail, RAW " +
+      "photography quality, character design sheet, turnaround sheet, model sheet, orthographic reference.";
+  return (
+    "A professional character reference sheet of the same character shown in the reference image, on a " +
+    "plain white background. Two rows: the top row contains four equally sized head close-ups side by " +
+    "side — front view, left profile, right profile and back of the head. The bottom row contains three " +
+    "equally sized full-body shots side by side: full-body front view, full-body three-quarter view and " +
+    "full-body back view. Reproduce every detail exactly across all panels: " + details +
+    "The exact same outfit and wardrobe, consistent " +
+    "in every single view. Soft, neutral studio lighting, flat and even across all panels, no shadows, no " +
+    "color casts and no background elements. Every panel must be perfectly consistent in character, scale " +
+    "and lighting. " + tail
+  );
+}
 
 const CHARACTER_FIELDS = z.object({
   name: z.string(),
@@ -228,7 +248,7 @@ export const CHARACTER_TOOLS: ToolDef[] = [
       const series = await ctx.repo.getSeries(sid);
       const kind = i.kind ?? "character";
       // El narrador no tiene identidad visual: sin locked_prompt a menos que se dé explícitamente.
-      const locked_prompt = i.locked_prompt ?? (kind === "narrator" ? null : composeCharacterPrompt(i, mediumOf(series?.visual_style_spec)));
+      const locked_prompt = i.locked_prompt ?? (kind === "narrator" ? null : composeCharacterPrompt(i, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec)));
       const existingAliases = await loadAliasIndex(ctx, sid);
       const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
       if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado el personaje: omite alias para que se genere solo, o elige otro.`;
@@ -346,7 +366,7 @@ async function runGenerateCharacterPortrait(
   let lockedPrompt = c.locked_prompt;
   if (!lockedPrompt) {
     const series = await ctx.repo.getSeries(sid);
-    lockedPrompt = composeCharacterPrompt(c, mediumOf(series?.visual_style_spec));
+    lockedPrompt = composeCharacterPrompt(c, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec));
     await ctx.repo.updateCharacter(c.id, { locked_prompt: lockedPrompt });
   }
   const gate = elementImageGate(ctx, i, "Generar retrato");
@@ -383,7 +403,9 @@ async function runGenerateCharacterSheet(
     };
   }
 
-  let prompt = CHARACTER_SHEET_PROMPT;
+  const series = await ctx.repo.getSeries(sid);
+  const sheetBase = characterSheetPrompt(isDrawn(series?.visual_style_spec));
+  let prompt = sheetBase;
   let variantName: string | null = null;
   let variantsPatch: WardrobeVariant[] | null = null;
   if (i.wardrobe_variant_name) {
@@ -405,7 +427,7 @@ async function runGenerateCharacterSheet(
     if (incoming.length) variantsPatch = merged.variants;
     variantName = variant.name;
     const trait = c.distinctive_trait ? ` and distinctive trait (${c.distinctive_trait.replace(/\.$/, "")})` : "";
-    prompt = CHARACTER_SHEET_PROMPT.replace(
+    prompt = sheetBase.replace(
       "The exact same outfit and wardrobe, consistent in every single view.",
       `The SAME person as in the reference image, with the identical face, skin, hair${trait}, but wearing a ` +
         `different outfit, NOT the clothes of the reference image: ${variant.wardrobe.replace(/\.$/, "")}. ` +
@@ -431,19 +453,25 @@ async function runGenerateCharacterSheet(
 
 // ──────────────────────────────── Localización ────────────────────────────
 
-function composeLocationPrompt(l: Partial<SeriesLocation>, medium: string): string {
-  const parts = ["Cinematic wide establishing shot of"];
+function composeLocationPrompt(l: Partial<SeriesLocation>, medium: string, drawn = false): string {
+  const parts = [drawn ? "Wide establishing background shot of" : "Cinematic wide establishing shot of"];
   parts.push(`${l.name ?? "the location"}${l.description ? `: ${l.description}` : ""}.`);
   if (l.fixed_elements) parts.push(`${l.fixed_elements}.`);
   if (l.default_light) parts.push(`${l.default_light}.`);
   if (l.atmosphere) parts.push(`${l.atmosphere}.`);
   if (l.era_state) parts.push(`${l.era_state}.`);
   parts.push("Empty room with no people.");
-  parts.push(`${medium}, 35mm.`);
+  parts.push(drawn ? `${medium}.` : `${medium}, 35mm.`);
   return parts.join(" ");
 }
 
-/** Prompt EXACTO de `references/04-localizaciones.md` para la hoja de referencia. */
+/** Prompt de `references/04-localizaciones.md` para la hoja de referencia (cola según el estilo). */
+function locationSheetPrompt(drawn: boolean): string {
+  return drawn
+    ? LOCATION_SHEET_PROMPT.replace("cinematic film still quality.", "in the exact same art style as the reference image.")
+    : LOCATION_SHEET_PROMPT;
+}
+
 const LOCATION_SHEET_PROMPT =
   "A professional location reference sheet of the exact same place shown in the reference image. A grid " +
   "of six equally sized panels of the same empty location, with no people: wide establishing view, " +
@@ -480,7 +508,7 @@ export const LOCATION_TOOLS: ToolDef[] = [
     async run(i, ctx) {
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
-      const locked_prompt = i.locked_prompt ?? composeLocationPrompt(i, mediumOf(series?.visual_style_spec));
+      const locked_prompt = i.locked_prompt ?? composeLocationPrompt(i, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec));
       const existingAliases = await loadAliasIndex(ctx, sid);
       const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
       if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado la localización: omite alias para que se genere solo, o elige otro.`;
@@ -563,7 +591,7 @@ async function runGenerateLocationImage(
   let lockedPrompt = l.locked_prompt;
   if (!lockedPrompt) {
     const series = await ctx.repo.getSeries(sid);
-    lockedPrompt = composeLocationPrompt(l, mediumOf(series?.visual_style_spec));
+    lockedPrompt = composeLocationPrompt(l, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec));
     await ctx.repo.updateLocation(l.id, { locked_prompt: lockedPrompt });
   }
   const gate = elementImageGate(ctx, i, "Generar imagen");
@@ -595,7 +623,8 @@ async function runGenerateLocationSheet(
   }
   const gate = elementImageGate(ctx, i, "Generar hoja");
   if (gate) return gate;
-  const job = await createElementImageJob(ctx, sid, { entity: "location", id: l.id, field: "sheet_url", prompt: LOCATION_SHEET_PROMPT, masterImageUrl: l.image_url, aspectRatio: "16:9", label: `Hoja de ${l.name}` });
+  const series = await ctx.repo.getSeries(sid);
+  const job = await createElementImageJob(ctx, sid, { entity: "location", id: l.id, field: "sheet_url", prompt: locationSheetPrompt(isDrawn(series?.visual_style_spec)), masterImageUrl: l.image_url, aspectRatio: "16:9", label: `Hoja de ${l.name}` });
   ctx.emit({ type: "patch", seriesId: sid });
   return {
     status: "ok",
@@ -607,13 +636,13 @@ async function runGenerateLocationSheet(
 
 // ──────────────────────────────────── Objetos ──────────────────────────────
 
-function composePropPrompt(p: Partial<Prop>, medium: string): string {
-  const parts = [`Product photo of ${p.name ?? "the object"}${p.shape_size ? `, ${p.shape_size}` : ""}.`];
+function composePropPrompt(p: Partial<Prop>, medium: string, drawn = false): string {
+  const parts = [`${drawn ? "Object design of" : "Product photo of"} ${p.name ?? "the object"}${p.shape_size ? `, ${p.shape_size}` : ""}.`];
   if (p.materials) parts.push(`${p.materials}.`);
   if (p.distinctive_trait) parts.push(`${p.distinctive_trait}.`);
   if (p.state) parts.push(`${p.state}.`);
   parts.push("On a neutral grey studio background, soft even studio lighting.");
-  parts.push(`${medium}, ultra-detailed texture, 100mm macro lens.`);
+  parts.push(drawn ? `${medium}.` : `${medium}, ultra-detailed texture, 100mm macro lens.`);
   return parts.join(" ");
 }
 
@@ -626,6 +655,10 @@ const PROP_SHEET_PROMPT =
   "surface wear, labels and markings. Soft, neutral studio lighting, flat and even across all panels, " +
   "no shadows and no background elements. Every panel must be perfectly consistent in object, scale " +
   "and lighting. Product design sheet, orthographic reference, ultra-sharp detail.";
+
+function propSheetPrompt(drawn: boolean): string {
+  return drawn ? `${PROP_SHEET_PROMPT} Same art style as the reference image.` : PROP_SHEET_PROMPT;
+}
 
 const PROP_FIELDS = z.object({
   name: z.string(),
@@ -652,7 +685,7 @@ export const PROP_TOOLS: ToolDef[] = [
     async run(i, ctx) {
       const sid = needSeries(ctx);
       const series = await ctx.repo.getSeries(sid);
-      const locked_prompt = i.locked_prompt ?? composePropPrompt(i, mediumOf(series?.visual_style_spec));
+      const locked_prompt = i.locked_prompt ?? composePropPrompt(i, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec));
       const existingAliases = await loadAliasIndex(ctx, sid);
       const aliasResult = resolveAlias(i.alias, i.name, existingAliases);
       if ("error" in aliasResult) return `⚠️ ${aliasResult.error} No he creado el objeto: omite alias para que se genere solo, o elige otro.`;
@@ -735,7 +768,7 @@ async function runGeneratePropImage(
   let lockedPrompt = p.locked_prompt;
   if (!lockedPrompt) {
     const series = await ctx.repo.getSeries(sid);
-    lockedPrompt = composePropPrompt(p, mediumOf(series?.visual_style_spec));
+    lockedPrompt = composePropPrompt(p, mediumOf(series?.visual_style_spec), isDrawn(series?.visual_style_spec));
     await ctx.repo.updateProp(p.id, { locked_prompt: lockedPrompt });
   }
   const gate = elementImageGate(ctx, i, "Generar imagen");
@@ -767,7 +800,8 @@ async function runGeneratePropSheet(
   }
   const gate = elementImageGate(ctx, i, "Generar hoja");
   if (gate) return gate;
-  const job = await createElementImageJob(ctx, sid, { entity: "prop", id: p.id, field: "sheet_url", prompt: PROP_SHEET_PROMPT, masterImageUrl: p.image_url, aspectRatio: "4:3", label: `Hoja de ${p.name}` });
+  const series = await ctx.repo.getSeries(sid);
+  const job = await createElementImageJob(ctx, sid, { entity: "prop", id: p.id, field: "sheet_url", prompt: propSheetPrompt(isDrawn(series?.visual_style_spec)), masterImageUrl: p.image_url, aspectRatio: "4:3", label: `Hoja de ${p.name}` });
   ctx.emit({ type: "patch", seriesId: sid });
   return {
     status: "ok",

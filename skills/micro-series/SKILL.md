@@ -150,7 +150,10 @@ Cuando el asistente está completo, se construye el **storyboard de toda la seri
 valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` antes de empezar.
 
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → `references/09-planificacion-clips.md`
-   y `references/10-direccion-camara.md`. Modelo, duración máxima por clip, resolución y ratio salen
+   y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
+   `references/10b-catalogo-movimientos.md`). La **descripción de cada clip es solo la escena**, lo que
+   ve el usuario, empezando por el encuadre: el estilo, la cámara (`camera_motion`) y el diálogo
+   (`lines`) van en sus campos y los añade el compilador. Modelo, duración máxima por clip, resolución y ratio salen
    **siempre** de los ajustes de producción (`get_production_settings`): `plan_shots` los estampa en
    cada clip al crearlo, que pasa a ser su único dueño (si algún clip necesita otro modelo, se cambia
    en ese clip).
@@ -196,6 +199,7 @@ mismo coste y los mismos avisos.
 | `references/08-portada-prompt-maestro.md` | Encargo creativo obligatorio para la portada: método, conceptos, consistencia visual y formato de respuesta |
 | `references/09-planificacion-clips.md` | Del episodio a los clips: duración, lip-sync, continuidad y encadenado |
 | `references/10-direccion-camara.md` | Vocabulario de movimientos, qué movimiento para cada emoción, reglas |
+| `references/10b-catalogo-movimientos.md` | Texto exacto de 46 movimientos de cámara para `camera_motion`, y cuáles sirven para encadenar |
 | `references/11-trailer.md` | Tráiler de 20 s con la fórmula Countdown |
 | `references/12-validacion-storyboard.md` | Fase B: revisión del storyboard, bucle de cambios, validación, coste y producción |
 | `references/13-seguimiento-trabajos.md` | Seguir jobs/lotes hasta el final: cuándo esperar, cuándo solo informar, turno automático y bloque "Trabajos lanzados por ti" |

@@ -33,6 +33,14 @@ export interface R2VRefRule {
   format?: "url" | "url_object" | "voice_id" | "base64";
   /** Solo audio: duración máxima SUMANDO todas las referencias (s). Seedance 2.5: ~30 s. */
   maxTotalSeconds?: number;
+  /**
+   * Solo transporte `vulcano_wiro`: `"extra_params"` = `field` es el nombre NATIVO del parámetro en Wiro
+   * (p. ej. `inputImageReference` de Kling/MAGI, `inputAll` de Kling) y la lista de URLs viaja en
+   * `extra_params[field]`, porque el driver de Vulcano solo traduce `reference_images` → `inputImage` y
+   * `reference_audios` → `inputAudio`, y en esos modelos `inputImage` es el PRIMER FOTOGRAMA, no una
+   * referencia. Sin `via`, `field` es una clave común de Vulcano (`reference_images`/`reference_audios`).
+   */
+  via?: "extra_params";
 }
 
 export interface R2VModelEntry {
@@ -46,6 +54,19 @@ export interface R2VModelEntry {
   maxTotalRefs?: number;
   /** true = una imagen de primer fotograma explícita ocupa el índice 0; las referencias empiezan en 1. */
   supportsFirstFrame?: boolean;
+  /**
+   * Documentación (no cambia el payload): el modelo admite primer + último fotograma (Start & end
+   * frame: `image` + `last_frame` de ImageToVideo). Las referencias de imagen y voz van SIEMPRE, también
+   * en Start & end frame: el modo solo añade los dos fotogramas.
+   */
+  firstLastFrame?: boolean;
+  /**
+   * Start & end frame con referencias: el modelo numera los fotogramas DETRÁS de las referencias con la
+   * misma plantilla de imagen (Kling 4.0: «@image_1…: reference images first, then first, middle and last
+   * frames») y pide que el prompt diga para qué sirve cada imagen. "first_last" = primer y último
+   * fotograma; "first" = solo primer fotograma (Kling 4.0 Flash). Ver `packWiroFirstLastWithRefs`.
+   */
+  framesTaggedAfterRefs?: "first" | "first_last";
   durations: { min: number; max: number };
   resolutions: string[];
   aspectRatios: string[];
@@ -115,6 +136,7 @@ const GROK_IMAGINE_15_VULCANO: R2VModelEntry = {
   image: { field: "reference_images", template: "<IMAGE_{n}>", start: 0, max: 14, format: "url" },
   audio: { field: "reference_audios", template: "<AUDIO_{n}>", start: 0, max: 3, format: "voice_id" },
   supportsFirstFrame: false, // el fotograma inicial va en `image` (body de Vulcano), separado de reference_images; el adapter lo maneja.
+  firstLastFrame: true, // image + last_frame en ImageToVideo (guía de Vulcano, probado por Vulcano)
   durations: { min: 1, max: 15 },
   resolutions: ["480p", "720p", "1080p"],
   aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"],
@@ -292,6 +314,7 @@ const SEEDANCE_25_VULCANO_WIRO: R2VModelEntry = {
   image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 30, format: "url" },
   audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
   supportsFirstFrame: false, // el fotograma inicial va en `image` (body Vulcano), separado de reference_images.
+  firstLastFrame: false, // `inputImage` son referencias; sin `inputImageLast` en su esquema.
   durations: { min: 4, max: 30 }, // Wiro: 4-30s (min real del modelo, ver SEEDANCE_25_WIRO_DIRECT).
   resolutions: ["720p", "480p", "1080p"],
   aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
@@ -325,6 +348,7 @@ const SEEDANCE_25_VULCANO_OPENROUTER: R2VModelEntry = {
   // modelo las usa. Sin regla de imagen el compilador caería al flujo antiguo y no mandaría ni la voz.
   image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 9, format: "url" },
   supportsFirstFrame: false,
+  firstLastFrame: true, // supported_frame_images: first_frame, last_frame
   audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
   durations: { min: 4, max: 30 }, // Mismo modelo real que SEEDANCE_25_WIRO_DIRECT: duración 4-30s.
   resolutions: ["720p", "480p", "1080p"],
@@ -384,6 +408,270 @@ const SEEDANCE_25_VULCANO_IMAGEROUTER: R2VModelEntry = {
   notes: VULCANO_IMAGEROUTER_NOTES,
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Resto de la lista blanca (`src/config/video-models.json`) vía Vulcano, revisado el 15-12-2026 contra
+// la documentación oficial de cada modelo (llms.txt de Wiro; GET openrouter.ai/api/v1/videos/models) y
+// el driver de Vulcano:
+//   - Wiro (`wiroai_dynamic`): TextToVideo traduce `reference_images` → `inputImage` (repetido),
+//     `reference_audios` → `inputAudio`, `aspect_ratio` → `ratio`/`aspectRatio`, `duration_seconds` →
+//     `duration` (texto) y `generate_audio` → `generateAudio`. ImageToVideo solo manda `image` →
+//     `inputImage` y `last_frame` → `inputImageLast` (las referencias NO viajan en ImageToVideo).
+//     `extra_params` se reenvía tal cual a /Run y tiene prioridad.
+//   - OpenRouter (`openrouter_dynamic`): `image`/`last_frame` → `frame_images` (first_frame/last_frame)
+//     y `reference_images` → `input_references`; `reference_audios` lo acepta en los modelos que anuncian
+//     entrada de audio (guía de Vulcano). Su esquema público solo describe los roles first_frame y
+//     last_frame de las imágenes: si un modelo admite además `input_references` solo lo dice una prueba
+//     de pago (ver `verified` de cada entrada).
+
+const WIRO_REF_NOTE = "Vía Vulcano (wiroai_dynamic), TextToVideo con referencias; un fotograma inicial (ImageToVideo) no lleva referencias.";
+
+/** Seedance 2.5 Flash Reference (Wiro): mismo convenio que Seedance 2.5 Reference, límites más bajos. */
+const SEEDANCE_25_FLASH_VULCANO_WIRO: R2VModelEntry = {
+  id: "seedance_25_flash_vulcano_wiro",
+  label: "Seedance 2.5 Flash Reference (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/bytedance/seedance-v2-5-flash-reference",
+  image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 10, format: "url" },
+  audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 5, format: "url", maxTotalSeconds: 30 },
+  supportsFirstFrame: false,
+  firstLastFrame: false, // `inputImage` son referencias; no tiene `inputImageLast`.
+  durations: { min: 4, max: 30 },
+  resolutions: ["480p", "720p"], // minúscula (bytedance/*)
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { router_model: "bytedance/seedance-v2-5-flash-reference", generate_audio: true },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/bytedance/seedance-v2-5-flash-reference/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: `${WIRO_REF_NOTE} 1-10 imágenes [Image n]; 1-5 audios [Audio n] de 2-30 s, 30 s en total. generateAudio obligatorio.`,
+};
+
+/** MiniMax H3 Max R2V (Wiro): `Image n` / `Audio n` desde 1; audio solo con al menos una imagen. */
+const MINIMAX_H3_R2V_VULCANO_WIRO: R2VModelEntry = {
+  id: "minimax_h3_r2v_vulcano_wiro",
+  label: "MiniMax H3 Max R2V (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/minimax/h3-max-r2v",
+  image: { field: "reference_images", template: "Image {n}", start: 1, max: 9, format: "url" },
+  audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 3, format: "url", maxTotalSeconds: 15 },
+  maxTotalRefs: 12, // imágenes + vídeos + audios
+  supportsFirstFrame: false,
+  firstLastFrame: false,
+  durations: { min: 5, max: 15 },
+  resolutions: ["480p", "768p"], // Wiro los pide en MAYÚSCULA (480P/768P): lo hace applyVideoProviderParams.
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { router_model: "minimax/h3-max-r2v", generate_audio: true },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/minimax/h3-max-r2v/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: `${WIRO_REF_NOTE} Hasta 9 imágenes (Image n) y 3 audios (Audio n) de 2-15 s, 15 s en total; 12 ficheros como mucho.`,
+};
+
+/** HappyWan R2V (Wan 4.0, Wiro): `Image n` / `Audio n`; el audio de salida hay que pedirlo (audioEnabled). */
+const HAPPYWAN_R2V_VULCANO_WIRO: R2VModelEntry = {
+  id: "happywan_r2v_vulcano_wiro",
+  label: "HappyWan R2V (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/alibaba/happywan-r2v",
+  image: { field: "reference_images", template: "Image {n}", start: 1, max: 50, format: "url" },
+  audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 10, format: "url" },
+  supportsFirstFrame: false,
+  firstLastFrame: false, // no tiene parámetro de primer/último fotograma: `inputImage` son referencias.
+  durations: { min: 2, max: 45 },
+  resolutions: ["480p", "720p", "1080p"], // MAYÚSCULA en Wiro (480P…)
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  // `audioEnabled` (por defecto false) no es una clave común de Vulcano: va en extra_params, como texto.
+  defaults: { router_model: "alibaba/happywan-r2v", generate_audio: true, extra_params: { audioEnabled: "true" } },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/alibaba/happywan-r2v/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: `${WIRO_REF_NOTE} Hasta 50 imágenes y 10 audios, citados como «Image n»/«Audio n». Sin audioEnabled el vídeo sale mudo.`,
+};
+
+/** Wan 3.0 R2V (Wiro): `Image n` / `Audio n`; audios 15 s en total; audioEnabled. */
+const WAN_30_R2V_VULCANO_WIRO: R2VModelEntry = {
+  id: "wan_30_r2v_vulcano_wiro",
+  label: "Wan 3.0 R2V (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/alibaba/wan-3-0-r2v",
+  image: { field: "reference_images", template: "Image {n}", start: 1, max: 10, format: "url" },
+  audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 5, format: "url", maxTotalSeconds: 15 },
+  supportsFirstFrame: false,
+  firstLastFrame: false,
+  durations: { min: 2, max: 30 },
+  resolutions: ["480p", "720p", "1080p"],
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { router_model: "alibaba/wan-3-0-r2v", generate_audio: true, extra_params: { audioEnabled: "true" } },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/alibaba/wan-3-0-r2v/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: `${WIRO_REF_NOTE} Hasta 10 imágenes y 5 audios (wav/mp3, 15 s en total).`,
+};
+
+/**
+ * Kling 4.0 Reference (Wiro): las referencias van en `inputImageReference` (`inputImage` es el primer
+ * fotograma) y las voces en `inputAll`; ninguno de los dos es clave común de Vulcano → `extra_params`.
+ * Etiquetas `@image_n` (referencias primero, luego primer/último fotograma) y `@voice_n`, desde 1.
+ */
+const KLING_V4_REF_VULCANO_WIRO: R2VModelEntry = {
+  id: "kling_v4_ref_vulcano_wiro",
+  label: "Kling 4.0 Reference (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/klingai/kling-v4-reference",
+  image: { field: "inputImageReference", template: "@image_{n}", start: 1, max: 10, format: "url", via: "extra_params" },
+  // SIN regla de audio a propósito: `inputAll` (voces, `@voice_n`, hasta 3, en extra_params) falla en
+  // Wiro con «Task failed with pexit=1» (dos intentos el 16-12-2026 con 3 clips MP3 de 5,8-7,2 s de un
+  // solo hablante; el mismo plano sin voces sale bien). La voz se describe en el prompt.
+  supportsFirstFrame: false,
+  // inputImage + inputImageLast. Sin referencias (1.ª prueba, 16-12-2026) respetó inicio y final; CON
+  // referencias (2.ª, dos intentos) llega al final pero no abre en el inicio → no se ofrece.
+  firstLastFrame: false,
+  framesTaggedAfterRefs: "first_last",
+  // Start & end frame: el límite de 10 imágenes incluye el primer y el último fotograma (quedan 8 para referencias).
+  durations: { min: 3, max: 30 },
+  resolutions: ["720p", "1080p", "4k"], // minúscula (klingai/*)
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"],
+  defaults: { router_model: "klingai/kling-v4-reference", generate_audio: true },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/klingai/kling-v4-reference/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes:
+    "inputImageReference viaja en extra_params (lista de URLs). Voces de referencia (inputAll) desactivadas: fallan en " +
+    "Wiro (pexit=1). Audio nativo por defecto (`audio: native`). Probado 16-12-2026: 4 s a 720p = 0,63 USD.",
+};
+
+/** Kling 4.0 Flash Reference (Wiro): como Kling 4.0 Reference, sin voces y solo 720p. */
+const KLING_V4_FLASH_REF_VULCANO_WIRO: R2VModelEntry = {
+  id: "kling_v4_flash_ref_vulcano_wiro",
+  label: "Kling 4.0 Flash Reference (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/klingai/kling-v4-flash-reference",
+  image: { field: "inputImageReference", template: "@image_{n}", start: 1, max: 10, format: "url", via: "extra_params" },
+  supportsFirstFrame: false,
+  firstLastFrame: false, // solo primer fotograma (inputImage), sin inputImageLast
+  framesTaggedAfterRefs: "first", // «reference images first, then the first frame»
+  durations: { min: 3, max: 20 },
+  resolutions: ["720p"], // sin parámetro de resolución: siempre 720p
+  aspectRatios: ["9:16", "16:9", "1:1", "21:9", "adaptive"],
+  defaults: { router_model: "klingai/kling-v4-flash-reference", generate_audio: true },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/klingai/kling-v4-flash-reference/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: "Sin referencias de voz: la voz se describe en el prompt. inputImageReference viaja en extra_params.",
+};
+
+/**
+ * MAGI-2 (Sand AI, Wiro): referencias en `inputImageReference` y audios en `inputAudio`, citados
+ * `@Image1`/`@Audio1` (sin espacio ni guion). El primer fotograma (`inputImage`) NO se puede combinar
+ * con referencias. Las dos listas viajan en extra_params (así el cuerpo a Wiro es uno solo, JSON).
+ */
+const MAGI_2_VULCANO_WIRO: R2VModelEntry = {
+  id: "magi_2_vulcano_wiro",
+  label: "MAGI-2 (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/sandai/magi-2",
+  image: { field: "inputImageReference", template: "@Image{n}", start: 1, max: 10, format: "url", via: "extra_params" },
+  audio: { field: "inputAudio", template: "@Audio{n}", start: 1, max: 5, format: "url", via: "extra_params" },
+  supportsFirstFrame: false,
+  // Sin referencias (ImageToVideo, 1.ª prueba del 16-12-2026) el último fotograma no se respetaba; con
+  // referencias (TextToVideo con inputImage/inputImageLast en extra_params, 2.ª prueba) respetó inicio y final.
+  firstLastFrame: true,
+  // Doc: el primer fotograma «cannot be combined with reference images, videos or audios».
+  durations: { min: 4, max: 30 },
+  resolutions: ["1080p"], // sin parámetro de resolución: siempre 1080p
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+  defaults: { router_model: "sandai/magi-2", generate_audio: true },
+  pricePerSecond: null,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/sandai/magi-2/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+  notes: "Hasta 10 imágenes y 5 audios de referencia. generateAudio por defecto true (mismo precio).",
+};
+
+const OR_REF_NOTE =
+  "Vía Vulcano (openrouter_dynamic): reference_images → input_references, reference_audios → audio de entrada. " +
+  "El esquema público de OpenRouter solo describe first_frame/last_frame; las referencias se confirman con una prueba de pago.";
+
+function openRouterEntry(e: {
+  id: string;
+  label: string;
+  routerModel: string;
+  imageTag: string;
+  audioTag: string;
+  imageMax: number;
+  audioMax: number;
+  audioTotal?: number;
+  durations: { min: number; max: number };
+  resolutions: string[];
+  notes?: string;
+  /** false si la prueba de pago mostró que el último fotograma no se respeta. */
+  firstLastFrame?: boolean;
+}): R2VModelEntry {
+  return {
+    id: e.id,
+    label: e.label,
+    transport: "vulcano_openrouter",
+    endpoint: `vulcano:openrouter_dynamic/${e.routerModel}`,
+    image: { field: "reference_images", template: e.imageTag, start: 1, max: e.imageMax, format: "url" },
+    audio: { field: "reference_audios", template: e.audioTag, start: 1, max: e.audioMax, format: "url", ...(e.audioTotal ? { maxTotalSeconds: e.audioTotal } : {}) },
+    supportsFirstFrame: false,
+    firstLastFrame: e.firstLastFrame ?? true, // supported_frame_images: first_frame, last_frame
+    durations: e.durations,
+    resolutions: e.resolutions,
+    aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+    defaults: { router_model: e.routerModel, generate_audio: true },
+    pricePerSecond: null,
+    verified: true, // Probado 16-12-2026: Omni Reference con 4 imágenes + 3 voces (las imágenes llegan: el clip reproduce las fichas).
+    verifiedSources: [`https://openrouter.ai/api/v1/videos/models (${e.routerModel})`, "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
+    notes: e.notes ? `${OR_REF_NOTE} ${e.notes}` : OR_REF_NOTE,
+  };
+}
+
+// Seedance (ByteDance) en OpenRouter: mismo convenio [Image n]/[Audio n] que Seedance 2.5. Límites de la
+// API de ByteDance: 2.0 → 9 imágenes y 3 audios (15 s en total); 2.5 Flash → los de su ficha en Wiro.
+const SEEDANCE_25_FLASH_VULCANO_OPENROUTER = openRouterEntry({
+  id: "seedance_25_flash_vulcano_openrouter", label: "Seedance 2.5 Flash (Vulcano · openrouter_dynamic)",
+  routerModel: "bytedance/seedance-2.5-flash", imageTag: "[Image {n}]", audioTag: "[Audio {n}]", imageMax: 9, audioMax: 5, audioTotal: 30,
+  durations: { min: 4, max: 30 }, resolutions: ["480p", "720p"],
+});
+const SEEDANCE_20_VULCANO_OPENROUTER = openRouterEntry({
+  id: "seedance_20_vulcano_openrouter", label: "Seedance 2.0 (Vulcano · openrouter_dynamic)",
+  routerModel: "bytedance/seedance-2.0", imageTag: "[Image {n}]", audioTag: "[Audio {n}]", imageMax: 9, audioMax: 3, audioTotal: 15,
+  durations: { min: 4, max: 15 }, resolutions: ["480p", "720p", "1080p", "4K"],
+});
+const SEEDANCE_20_FAST_VULCANO_OPENROUTER = openRouterEntry({
+  id: "seedance_20_fast_vulcano_openrouter", label: "Seedance 2.0 Fast (Vulcano · openrouter_dynamic)",
+  routerModel: "bytedance/seedance-2.0-fast", imageTag: "[Image {n}]", audioTag: "[Audio {n}]", imageMax: 9, audioMax: 3, audioTotal: 15,
+  durations: { min: 4, max: 15 }, resolutions: ["480p", "720p"],
+});
+const SEEDANCE_20_MINI_VULCANO_OPENROUTER = openRouterEntry({
+  id: "seedance_20_mini_vulcano_openrouter", label: "Seedance 2.0 Mini (Vulcano · openrouter_dynamic)",
+  routerModel: "bytedance/seedance-2.0-mini", imageTag: "[Image {n}]", audioTag: "[Audio {n}]", imageMax: 9, audioMax: 3, audioTotal: 15,
+  durations: { min: 4, max: 15 }, resolutions: ["480p", "720p"],
+  firstLastFrame: false, notes: "Start & end frame probado 16-12-2026: el último fotograma no se respeta.",
+});
+// MiniMax H3 en OpenRouter: precio por imagen de referencia (pricing_skus.reference_images) → las admite.
+// Convenio y límites los de su ficha R2V en Wiro (Image n / Audio n, 9 imágenes, 3 audios, 15 s).
+const HAILUO_3_VULCANO_OPENROUTER = openRouterEntry({
+  id: "hailuo_3_vulcano_openrouter", label: "MiniMax Hailuo 3 (Vulcano · openrouter_dynamic)",
+  routerModel: "minimax/hailuo-3", imageTag: "Image {n}", audioTag: "Audio {n}", imageMax: 9, audioMax: 3, audioTotal: 15,
+  durations: { min: 5, max: 15 }, resolutions: ["2K"], firstLastFrame: false,
+  notes: "Solo 2K; 0,04 USD por imagen de referencia además de 0,13 USD/s. Start & end frame con referencias rechazado por OpenRouter (16-12-2026): «MiniMax Hailuo video generations do not support frame_images and input_references in the same request». Tampoco sin imágenes y solo con las voces (16-12-2026): Vulcano manda reference_audios como input_references de audio, y OpenRouter rechaza igual cualquier referencia junto a los fotogramas.",
+});
+// Wan (Alibaba) en OpenRouter: convenio y límites de sus fichas R2V en Wiro.
+const HAPPYWAN_VULCANO_OPENROUTER = openRouterEntry({
+  id: "happywan_vulcano_openrouter", label: "HappyWan (Vulcano · openrouter_dynamic)",
+  routerModel: "alibaba/happywan", imageTag: "Image {n}", audioTag: "Audio {n}", imageMax: 50, audioMax: 10,
+  durations: { min: 2, max: 45 }, resolutions: ["480p", "720p", "1080p"], firstLastFrame: false, notes: "Start & end frame con referencias rechazado por OpenRouter (16-12-2026): «Alibaba video generations do not accept input_references alongside frame_images». Tampoco sin imágenes y solo con las voces (16-12-2026): Vulcano manda reference_audios como input_references de audio, y OpenRouter rechaza igual cualquier referencia junto a los fotogramas.",
+});
+const WAN_30_VULCANO_OPENROUTER = openRouterEntry({
+  id: "wan_30_vulcano_openrouter", label: "Wan 3.0 (Vulcano · openrouter_dynamic)",
+  routerModel: "alibaba/wan-3.0", imageTag: "Image {n}", audioTag: "Audio {n}", imageMax: 10, audioMax: 5, audioTotal: 15,
+  durations: { min: 2, max: 30 }, resolutions: ["480p", "720p", "1080p"], firstLastFrame: false, notes: "Start & end frame con referencias rechazado por OpenRouter (16-12-2026): «Alibaba video generations do not accept input_references alongside frame_images». Tampoco sin imágenes y solo con las voces (16-12-2026): Vulcano manda reference_audios como input_references de audio, y OpenRouter rechaza igual cualquier referencia junto a los fotogramas.",
+});
+
+// Kling 4.5 Preview (Wiro) NO tiene entrada a propósito: no admite referencias (solo primer y último
+// fotograma, citados @image_1/@image_2), así que sigue la ruta legacy: Omni Reference le compone un
+// fotograma desde las fichas y Start & end frame manda las dos imágenes elegidas.
+
 export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
   [GROK_IMAGINE_15_XAI.id]: GROK_IMAGINE_15_XAI,
   [GROK_IMAGINE_15_VULCANO.id]: GROK_IMAGINE_15_VULCANO,
@@ -394,6 +682,20 @@ export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
   [SEEDANCE_25_VULCANO_OPENROUTER.id]: SEEDANCE_25_VULCANO_OPENROUTER,
   [MINIMAX_H3_VULCANO_IMAGEROUTER.id]: MINIMAX_H3_VULCANO_IMAGEROUTER,
   [SEEDANCE_25_VULCANO_IMAGEROUTER.id]: SEEDANCE_25_VULCANO_IMAGEROUTER,
+  [SEEDANCE_25_FLASH_VULCANO_WIRO.id]: SEEDANCE_25_FLASH_VULCANO_WIRO,
+  [MINIMAX_H3_R2V_VULCANO_WIRO.id]: MINIMAX_H3_R2V_VULCANO_WIRO,
+  [HAPPYWAN_R2V_VULCANO_WIRO.id]: HAPPYWAN_R2V_VULCANO_WIRO,
+  [WAN_30_R2V_VULCANO_WIRO.id]: WAN_30_R2V_VULCANO_WIRO,
+  [KLING_V4_REF_VULCANO_WIRO.id]: KLING_V4_REF_VULCANO_WIRO,
+  [KLING_V4_FLASH_REF_VULCANO_WIRO.id]: KLING_V4_FLASH_REF_VULCANO_WIRO,
+  [MAGI_2_VULCANO_WIRO.id]: MAGI_2_VULCANO_WIRO,
+  [SEEDANCE_25_FLASH_VULCANO_OPENROUTER.id]: SEEDANCE_25_FLASH_VULCANO_OPENROUTER,
+  [SEEDANCE_20_VULCANO_OPENROUTER.id]: SEEDANCE_20_VULCANO_OPENROUTER,
+  [SEEDANCE_20_FAST_VULCANO_OPENROUTER.id]: SEEDANCE_20_FAST_VULCANO_OPENROUTER,
+  [SEEDANCE_20_MINI_VULCANO_OPENROUTER.id]: SEEDANCE_20_MINI_VULCANO_OPENROUTER,
+  [HAILUO_3_VULCANO_OPENROUTER.id]: HAILUO_3_VULCANO_OPENROUTER,
+  [HAPPYWAN_VULCANO_OPENROUTER.id]: HAPPYWAN_VULCANO_OPENROUTER,
+  [WAN_30_VULCANO_OPENROUTER.id]: WAN_30_VULCANO_OPENROUTER,
 };
 
 /** Busca un modelo R2V por id; `null` si no existe (modelo sin soporte R2V: caso normal, no error). */
@@ -484,10 +786,25 @@ export function findR2VEntryByNativeModel(opts: {
   const routerMap: Record<string, Record<string, string>> = {
     wiroai: {
       "bytedance/seedance-2-5-reference": SEEDANCE_25_VULCANO_WIRO.id,
+      "bytedance/seedance-v2-5-flash-reference": SEEDANCE_25_FLASH_VULCANO_WIRO.id,
+      "minimax/h3-max-r2v": MINIMAX_H3_R2V_VULCANO_WIRO.id,
+      "alibaba/happywan-r2v": HAPPYWAN_R2V_VULCANO_WIRO.id,
+      "alibaba/wan-3-0-r2v": WAN_30_R2V_VULCANO_WIRO.id,
+      "klingai/kling-v4-reference": KLING_V4_REF_VULCANO_WIRO.id,
+      "klingai/kling-v4-flash-reference": KLING_V4_FLASH_REF_VULCANO_WIRO.id,
+      "sandai/magi-2": MAGI_2_VULCANO_WIRO.id,
+      // "klingai/kling-v4-5-preview": sin referencias (solo primer/último fotograma) → ruta legacy.
       // "bytedance/seedance-2-5" (sin "-reference") no tiene entrada R2V (plain 2.5 no soporta refs).
     },
     openrouter: {
       "bytedance/seedance-2.5": SEEDANCE_25_VULCANO_OPENROUTER.id,
+      "bytedance/seedance-2.5-flash": SEEDANCE_25_FLASH_VULCANO_OPENROUTER.id,
+      "bytedance/seedance-2.0": SEEDANCE_20_VULCANO_OPENROUTER.id,
+      "bytedance/seedance-2.0-fast": SEEDANCE_20_FAST_VULCANO_OPENROUTER.id,
+      "bytedance/seedance-2.0-mini": SEEDANCE_20_MINI_VULCANO_OPENROUTER.id,
+      "minimax/hailuo-3": HAILUO_3_VULCANO_OPENROUTER.id,
+      "alibaba/happywan": HAPPYWAN_VULCANO_OPENROUTER.id,
+      "alibaba/wan-3.0": WAN_30_VULCANO_OPENROUTER.id,
     },
     imagerouter: {
       "bytedance/seedance-2.5": SEEDANCE_25_VULCANO_IMAGEROUTER.id,

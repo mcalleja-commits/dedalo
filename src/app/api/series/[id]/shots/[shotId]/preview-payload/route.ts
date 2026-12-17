@@ -2,6 +2,7 @@ import { getRepo } from "@/lib/repo";
 import { resolveEffectiveProduction, buildShotActionText } from "@/lib/production";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { compileShot, planVoices, shotSpeakers, type CompiledShot, type VoicePlanItem } from "@/lib/r2v/compiler";
+import { startStateFor } from "@/lib/continuity-check";
 import type { Shot } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -15,6 +16,10 @@ interface PreviewOverrides {
   aspect_ratio?: string | null;
   duration_seconds?: number;
   audio_mode?: "references" | "model" | null;
+  /** Modo del clip: "r2v" (Omni Reference) o "first_last" (Start & end frame). */
+  generation_mode?: "r2v" | "first_last" | null;
+  start_frame_url?: string | null;
+  end_frame_url?: string | null;
 }
 
 /** Forma mínima cuando el modelo efectivo no tiene reglas R2V: sigue el flujo normal (i2v/t2v de siempre). */
@@ -74,7 +79,12 @@ export async function POST(
     ...(overrides.aspect_ratio !== undefined ? { aspect_ratio: overrides.aspect_ratio || null } : {}),
     ...(overrides.duration_seconds !== undefined ? { duration_seconds: overrides.duration_seconds } : {}),
     ...(overrides.audio_mode !== undefined ? { audio_mode: overrides.audio_mode } : {}),
+    ...(overrides.generation_mode !== undefined ? { generation_mode: overrides.generation_mode } : {}),
+    ...(overrides.start_frame_url !== undefined ? { start_frame_url: overrides.start_frame_url || null } : {}),
+    ...(overrides.end_frame_url !== undefined ? { end_frame_url: overrides.end_frame_url || null } : {}),
   };
+  // El editor solo ofrece Start & end frame con modelos que lo admiten (`clipModesFor`).
+  const firstLast = patchedShot.generation_mode === "first_last";
 
   const effective = resolveEffectiveProduction(patchedShot, graph.series);
   // `findR2VEntryByNativeModel` resuelve por el modelo NATIVO (lo que ya guarda `Shot.model`/
@@ -115,7 +125,23 @@ export async function POST(
     lines,
     modelId: r2vModel.id,
     previousShotLastFrameUrl,
+    firstLast,
+    // Vista previa sin gastar: usa la comprobación de continuidad ya guardada o el «así termina» del
+    // anterior (la comprobación con el fotograma real solo la hace el envío).
+    startState: firstLast ? null : startStateFor(patchedShot, graph),
   });
+
+  if (firstLast) {
+    // Lo que se enviaría además del prompt: `image` (inicio) + `last_frame` (final), como en jobs/submit.ts.
+    const start = patchedShot.start_frame_url || previousShotLastFrameUrl || null;
+    const end = patchedShot.end_frame_url || null;
+    const missing = [!start ? "fotograma inicial" : null, !end ? "fotograma final" : null].filter(Boolean);
+    return Response.json({
+      ...compiled,
+      payload: { ...compiled.payload, image: start, last_frame: end },
+      blockers: missing.length ? [...compiled.blockers, `Start & end frame: falta ${missing.join(" y ")}.`] : compiled.blockers,
+    });
+  }
 
   return Response.json(compiled);
 }

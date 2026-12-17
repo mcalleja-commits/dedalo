@@ -65,31 +65,56 @@ Cuéntale que:
 El backend añade la instrucción de música (o la de "sin música") a cada prompt de clip: no la
 escribas tú en cada clip, salvo para personalizar uno concreto.
 
-## Cómo se genera cada clip (para que lo expliques si te preguntan)
+## El modo de cada clip
 
-1. **Fotograma inicial.** Hay dos casos:
-   - **Clip que abre un contexto nuevo** (o tras un corte): se **compone** con Nano Banana a partir de
-     las hojas de referencia del clip (personajes + localización + objetos) y el estilo visual.
-   - **Clip que continúa la toma anterior** (encadenado): su fotograma inicial es **el último
-     fotograma del clip anterior**. Ver `09-planificacion-clips.md`.
-2. **Animación.** El modelo de vídeo anima ese fotograma con el guion del clip (acción, cámara,
-   diálogo, sonido).
+Cada clip tiene un **modo** (`generation_mode`). Solo hay dos:
+
+| Modo | Qué hace | Cuándo |
+|---|---|---|
+| **Omni Reference** (`r2v`) | **Ancla los elementos** del clip (las hojas de personajes, la localización y los objetos, y las voces si `audio_mode: "references"`) para mantener la consistencia. | **Siempre, por defecto.** No hace falta indicarlo |
+| **Start & end frame** (`first_last`) | Lo mismo que Omni Reference (**las referencias van siempre**) más una **imagen de inicio** y una **imagen final** que fija el usuario: el modelo rellena el movimiento entre las dos, en vez de decidir él cómo empieza y cómo termina. | Solo si el usuario lo pide (una transformación, un movimiento exacto entre dos poses) y el modelo lo admite |
+
+- **Start & end frame solo existe en algunos modelos**: `list_video_models` lo indica en
+  `clip_modes` (sale `first_last` si lo admite). Hoy: Grok 1.5, todos los de OpenRouter salvo
+  Seedance 2.0 Mini y, en Wiro, Kling 4.0 Reference y Kling 4.5 Preview. Los Seedance Reference de
+  Wiro, MiniMax H3, HappyWan, Wan 3.0, Kling 4.0 Flash y MAGI-2, no.
+- En **Start & end frame las referencias se envían igual** que en Omni Reference (hojas de personajes,
+  localización, objetos y voces si `audio_mode: "references"`): el modo solo añade las dos imágenes,
+  así que la consistencia y las voces se mantienen. Las imágenes las elige el usuario en el editor del
+  clip (URL o subida) o tú con `update_shot` (`start_frame_url`, `end_frame_url`, `generation_mode: "first_last"`).
+  En un clip encadenado (`continue`), si no hay imagen de inicio, se usa el último fotograma del
+  anterior; la final es siempre obligatoria. Sin ellas, la generación se para y te dice qué falta.
+- **`start_frame_url` es el primer fotograma del clip en los dos modos** (va a Vulcano como `image`).
+  En Omni Reference encadenado lo fija solo el sistema con el último fotograma del clip anterior: no
+  lo toques. En Start & end frame es la imagen de inicio elegida, y `end_frame_url` la final (va como
+  `last_frame`).
+- Cuesta lo mismo que Omni Reference (el vídeo por segundo) y nunca compone fotograma.
+
+## Cómo se genera cada clip en Omni Reference (para que lo expliques si te preguntan)
+
+1. **Fotograma inicial**, según la relación con el clip anterior (`transition`, ver
+   `09-planificacion-clips.md`):
+   - **Encadenado** (`continue`): el **último fotograma del clip anterior**.
+   - **Corte** (`cut`): **ninguno**. El modelo compone el plano desde las referencias (hojas y voces)
+     que se le adjuntan con su etiqueta. Solo con un modelo que **no** admite referencias se compone
+     antes un fotograma con Nano Banana a partir de las hojas, que es la única forma de anclarlo.
+2. **Animación.** El modelo de vídeo genera el clip con el guion (acción, cámara, diálogo, sonido) y
+   las referencias.
 3. **Montaje.** Cuando están todos los clips del episodio, se concatenan en el vídeo del episodio.
 
 ### Lo que hay que saber de Grok Imagine Video 1.5 (vía Vulcano)
 
-- Admite **una sola imagen de entrada** (el fotograma inicial). Las hojas de referencia se usan para
-  componer ese fotograma, no van al vídeo.
-- **No admite referencias de voz** a través de Vulcano: inventa la voz en cada clip. Para que un
-  personaje suene parecido en todos sus clips, **describe su voz siempre con las mismas palabras**
-  (las de su ficha: *"voz grave y pausada, acento madrileño"*).
+- Admite **referencias de imagen** (hojas de personajes, lugar y objetos) y **voces de su propio
+  catálogo** (hasta 3 por clip, `voice_ids.xai` de cada personaje; no acepta audio propio).
 - Genera audio nativo (diálogo con lip-sync, ambiente y música si se le pide).
+- Admite Start & end frame.
 
 ## Coste
 
 - El vídeo se paga **por segundo** generado, al precio real del modelo en el catálogo de Vulcano (p. ej.
-  Grok Video 1.5: 0,08 $/s; 1.5 Lite: 0,02 $/s). Cada fotograma compuesto con Nano Banana cuesta
-  0,0336 $; los clips encadenados no necesitan fotograma compuesto.
+  Grok Video 1.5: 0,08 $/s; 1.5 Lite: 0,02 $/s). Solo los cortes con un modelo sin referencias
+  llevan además un fotograma compuesto con Nano Banana (0,0336 $); los encadenados, los cortes con
+  referencias y Start & end frame no lo necesitan.
 - Di el precio por segundo del modelo al proponerlo: es lo que más pesa en el coste de la serie.
 - Estos ajustes son el **punto de partida de toda la serie**: `plan_shots` los copia en cada clip al
   crearlo. Si el usuario quiere que un clip concreto use otro modelo, resolución o ratio, se fija en

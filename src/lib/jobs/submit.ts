@@ -18,9 +18,10 @@ import type { JobPayload } from "@/lib/providers/types";
 import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
 import { resolveEffectiveProduction } from "@/lib/production";
-import { ensureVoiceReference } from "@/lib/voice-reference";
+import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-reference";
 import { findR2VEntryByNativeModel, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot } from "@/lib/r2v/compiler";
+import { continuityBlockMessage, ensureContinuityCheck, startStateFor } from "@/lib/continuity-check";
 
 /** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
 async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
@@ -43,7 +44,9 @@ async function resolveVideoFrame(repo: Repo, job: Job, payload: JobPayload): Pro
   if (payload.depends_on_shot_id) {
     const depShot = shots.find((s) => s.id === payload.depends_on_shot_id);
     if (depShot?.last_frame_url) {
-      await repo.updateShot(job.shot_id, { frame_image_url: depShot.last_frame_url });
+      // El plano guarda su inicio en `start_frame_url` (salvo Start & end frame: ahí vacío significa
+      // "el último del anterior" en cada envío, y no se fija para no quedarse con uno viejo).
+      if (payload.generation_mode !== "first_last") await repo.updateShot(job.shot_id, { start_frame_url: depShot.last_frame_url });
       return { ...payload, frame_image_url: depShot.last_frame_url, generation_mode: payload.generation_mode ?? "i2v" };
     }
     if (depShot?.status === "failed") {
@@ -53,9 +56,29 @@ async function resolveVideoFrame(repo: Repo, job: Job, payload: JobPayload): Pro
     return payload;
   }
 
+  // Fotograma guardado del plano: solo si el job lo admite. Un corte de Omni Reference con referencias
+  // ("none") va SIN fotograma, y Start & end frame ("user") usa la imagen elegida; recoger aquí un
+  // fotograma compuesto antiguo los estropearía. Jobs anteriores a `frame_source` (undefined): como antes.
+  const source = (payload as { frame_source?: string }).frame_source;
+  if (source === "none" || source === "user") return payload;
   const shot = shots.find((s) => s.id === job.shot_id);
-  if (shot?.frame_image_url) return { ...payload, frame_image_url: shot.frame_image_url };
+  if (shot?.start_frame_url) return { ...payload, frame_image_url: shot.start_frame_url };
   return payload;
+}
+
+/**
+ * Start & end frame: imagen inicial y final que se envían (`image` + `last_frame` de ImageToVideo).
+ * Se leen del plano EN EL MOMENTO DEL ENVÍO (el usuario puede cambiarlas mientras el job espera); el
+ * inicio, si falta y el plano encadena, es el último fotograma del anterior.
+ */
+function firstLastFrames(shot: Shot, payload: JobPayload, previousFrame: string | null): { start: string | null; end: string | null } {
+  const start = shot.start_frame_url || previousFrame || (typeof payload.frame_image_url === "string" ? payload.frame_image_url : null);
+  const end = shot.end_frame_url || (typeof payload.last_frame === "string" ? payload.last_frame : null);
+  return { start: start || null, end: end || null };
+}
+
+function isFirstLast(payload: JobPayload): boolean {
+  return payload.generation_mode === "first_last";
 }
 
 /**
@@ -215,18 +238,23 @@ function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, prev
   }
 
   // `reference_images` y `reference_audios` ya vienen como arrays de URLs en el payload del compilador
-  // (el provider los pasa tal cual a Vulcano, que los forwarda a Wiro). Solo verificamos que estén bien.
-  const imageField = entry.image?.field;
-  if (imageField && out[imageField]) {
-    const refs = out[imageField];
-    out.reference_images = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
+  // (el provider los pasa tal cual a Vulcano, que los forwarda a Wiro como `inputImage`/`inputAudio`).
+  // Reglas con `via: "extra_params"` (Kling `inputImageReference`/`inputAll`, MAGI-2): el campo es el
+  // nombre nativo de Wiro y la lista va en `extra_params`, que Vulcano reenvía tal cual a /Run.
+  const extra: Record<string, unknown> = { ...((out.extra_params as Record<string, unknown> | undefined) ?? {}) };
+  for (const [rule, common] of [[entry.image, "reference_images"], [entry.audio, "reference_audios"]] as const) {
+    if (!rule?.field || !out[rule.field]) continue;
+    const raw = out[rule.field];
+    const urls = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+    if (rule.via === "extra_params") {
+      delete out[rule.field];
+      if (urls.length > 0) extra[rule.field] = urls;
+    } else {
+      out[common] = urls;
+    }
   }
-
-  const audioField = entry.audio?.field;
-  if (audioField && out[audioField]) {
-    const refs = out[audioField];
-    out.reference_audios = Array.isArray(refs) ? refs.filter((v): v is string => typeof v === "string") : [];
-  }
+  if (Object.keys(extra).length > 0) out.extra_params = extra;
+  else delete out.extra_params;
 
   // `generate_audio` OBLIGATORIO para Wiro (el modelo lo exige, no el gateway).
   if (out.generate_audio == null) out.generate_audio = true;
@@ -244,6 +272,54 @@ function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, prev
     out.catalog_cost = entry.pricePerSecond * duration;
   }
 
+  return out;
+}
+
+/**
+ * Start & end frame por Wiro (vía Vulcano) CON referencias. El `ImageToVideo` del driver de Wiro solo
+ * manda `image` → `inputImage` y `last_frame` → `inputImageLast`: las referencias (`reference_images`,
+ * `reference_audios`) no viajan, y las de `extra_params` irían como texto JSON en un multipart. Por eso,
+ * si hay referencias, el clip va por `TextToVideo` (sin `frame_image_url`) y los fotogramas viajan aparte:
+ * - Reglas `via: "extra_params"` (Kling 4.0 Reference/Flash, MAGI-2): `inputImage` (primer fotograma) e
+ *   `inputImageLast` (último) como listas en `extra_params`, junto a `inputImageReference`/`inputAudio`
+ *   (cuerpo JSON, igual que en Omni Reference). En Kling las referencias se numeran antes que los
+ *   fotogramas (@image_1…), así que sus etiquetas no cambian; los fotogramas cuentan para el tope de 10.
+ * - Reglas comunes (`reference_images` → `inputImage`: Seedance Reference, MiniMax H3 R2V, Wan/HappyWan
+ *   R2V): no tienen campo de primer ni de último fotograma; inicio y final se añaden DETRÁS de las
+ *   referencias (no desplazan sus etiquetas) y el prompt dice qué etiqueta es cada uno. Si no caben en el
+ *   máximo de imágenes del modelo, se envían solo las referencias.
+ */
+function packWiroFirstLastWithRefs(payload: JobPayload, entry: R2VModelEntry): JobPayload {
+  const start = typeof payload.frame_image_url === "string" ? payload.frame_image_url : null;
+  const end = typeof payload.last_frame === "string" ? payload.last_frame : null;
+  const rule = entry.image;
+  const extra: Record<string, unknown> = { ...((payload.extra_params as Record<string, unknown> | undefined) ?? {}) };
+  const viaRefs = rule?.via === "extra_params" ? (Array.isArray(extra[rule.field]) ? (extra[rule.field] as string[]) : []) : [];
+  const commonRefs = Array.isArray(payload.reference_images) ? (payload.reference_images as string[]) : [];
+  const hasRefs = viaRefs.length > 0 || commonRefs.length > 0 || (Array.isArray(payload.reference_audios) && payload.reference_audios.length > 0);
+  if (!rule || !hasRefs || !start || !end) return payload; // sin referencias: ImageToVideo de siempre.
+
+  const out: JobPayload = { ...payload };
+  delete out.frame_image_url;
+  delete out.last_frame;
+  if (rule.via === "extra_params") {
+    const both = viaRefs.length + 2 <= (rule.max ?? Infinity);
+    extra.inputImage = [start];
+    if (both) extra.inputImageLast = [end]; // sin hueco para los dos: se prioriza el inicio.
+    out.extra_params = extra;
+    // Kling numera los fotogramas detrás de las referencias y pide decir para qué sirve cada imagen:
+    // sin esta frase, la prueba del 16-12-2026 abrió en otro encuadre (el inicio no se respetó).
+    if (entry.framesTaggedAfterRefs) {
+      const tag = (i: number) => rule.template.replace("{n}", String(i + rule.start));
+      const last = both && entry.framesTaggedAfterRefs === "first_last" ? ` and ${tag(viaRefs.length + 1)} is its last frame` : "";
+      out.prompt = `${tag(viaRefs.length)} is the first frame of the video${last}. ${String(payload.prompt ?? "")}`;
+    }
+    return out;
+  }
+  if (commonRefs.length + 2 > (rule.max ?? Infinity)) return payload;
+  const tag = (i: number) => rule.template.replace("{n}", String(i + rule.start));
+  out.reference_images = [...commonRefs, start, end];
+  out.prompt = `${tag(commonRefs.length)} is the first frame of the video and ${tag(commonRefs.length + 1)} is its last frame. ${String(payload.prompt ?? "")}`;
   return out;
 }
 
@@ -270,14 +346,23 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
     return { payload, debug: genericDebug(job, payload) };
   }
 
-  const legacy = async (): Promise<ResolvedSubmitPayload> => {
-    const resolved = await resolveVideoFrame(repo, job, payload);
-    return { payload: resolved, debug: genericDebug(job, resolved) };
-  };
-
   const graph = await repo.getGraph(job.series_id);
   const shot = graph?.shots.find((s) => s.id === job.shot_id) ?? null;
   const node = shot ? (graph?.nodes.find((n) => n.id === shot.node_id) ?? null) : null;
+
+  const legacy = async (): Promise<ResolvedSubmitPayload> => {
+    let resolved = await resolveVideoFrame(repo, job, payload);
+    if (isFirstLast(resolved) && shot && graph) {
+      const { start, end } = firstLastFrames(shot, resolved, previousShotLastFrame(shot, graph));
+      resolved = { ...resolved, frame_image_url: start, last_frame: end };
+      if (!start || !end) {
+        const msg = `Start & end frame sin ${!start ? "fotograma inicial" : "fotograma final"}: elígelo en el editor del plano o vuelve a Omni Reference.`;
+        return { payload: resolved, debug: { ...genericDebug(job, resolved), blockers: [msg] }, blockedMessage: msg };
+      }
+    }
+    return { payload: resolved, debug: genericDebug(job, resolved) };
+  };
+
   if (!graph || !shot || !node) return legacy();
 
   const effective = resolveEffectiveProduction(shot, graph.series);
@@ -289,19 +374,49 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   const lines = graph.lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
   // Voz por URL (Seedance): asegura el recorte de ≤ 8 s de cada personaje que habla (relleno perezoso
   // para los que eligieron su voz antes de existir el recorte; se guarda en su ficha).
+  const firstLast = isFirstLast(payload);
   if (shot.audio_mode === "references" && r2vEntry.audio && r2vEntry.audio.format !== "voice_id") {
     const speakerIds = new Set(lines.map((l) => l.character_id).filter((id): id is string => !!id));
+    // Con un total de audio por plano (MiniMax/Wan: 15 s) cada voz se recorta a su parte.
+    const maxSeconds = perVoiceReferenceSeconds(r2vEntry.audio.maxTotalSeconds, speakerIds.size);
     graph.characters = await Promise.all(
-      graph.characters.map((c) => (speakerIds.has(c.id) ? ensureVoiceReference(job.series_id, c, (id, patch) => repo.updateCharacter(id, patch)) : c)),
+      graph.characters.map((c) =>
+        speakerIds.has(c.id) ? ensureVoiceReference(job.series_id, c, (id, patch) => repo.updateCharacter(id, patch), maxSeconds) : c,
+      ),
     );
   }
   const previousFrame = previousShotLastFrame(shot, graph);
-  const compiled = compileShot({ graph, node, shot, lines, modelId: r2vEntry.id, previousShotLastFrameUrl: previousFrame });
+  // "continue" con el último fotograma real del anterior: se comprueba que el guion de este clip no lo
+  // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
+  let continuity = null as Awaited<ReturnType<typeof ensureContinuityCheck>>;
+  if (!firstLast && previousFrame) {
+    continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: previousFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });
+    if (continuity) {
+      shot.continuity_check = continuity;
+      if (continuity.conflicts.length > 0 && !continuity.ignored) {
+        const msg = continuityBlockMessage(continuity);
+        return {
+          payload,
+          debug: { transport: r2vEntry.transport, model: job.model ?? null, provider: job.provider ?? null, continuity, blockers: [msg] },
+          blockedMessage: msg,
+        };
+      }
+    }
+  }
+  const startState = firstLast ? null : startStateFor(shot, graph);
+  const compiled = compileShot({ graph, node, shot, lines, modelId: r2vEntry.id, previousShotLastFrameUrl: previousFrame, firstLast, startState });
+  const frames = firstLast ? firstLastFrames(shot, payload, previousFrame) : null;
+  const frameBlockers =
+    frames && (!frames.start || !frames.end)
+      ? [`Start & end frame sin ${!frames.start ? "fotograma inicial" : "fotograma final"}: elígelo en el editor del plano o vuelve a Omni Reference.`]
+      : [];
 
   const audioBlocked = shot.audio_mode === "references" && !compiled.voiceCheck.ok;
-  if (compiled.blockers.length > 0 || audioBlocked) {
+  if (compiled.blockers.length > 0 || audioBlocked || frameBlockers.length > 0) {
     const blockers =
-      compiled.blockers.length > 0
+      frameBlockers.length > 0
+        ? frameBlockers
+        : compiled.blockers.length > 0
         ? compiled.blockers
         : [`Se pidió voz por referencia para este plano pero falta para: ${compiled.voiceCheck.issues.map((i) => i.character_name).join(", ")}.`];
     return {
@@ -320,10 +435,23 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   }
 
   let finalPayload: JobPayload = { ...payload, ...(compiled.payload as JobPayload) };
-  if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, previousFrame);
-  if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, previousFrame);
-  if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, previousFrame);
-  if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, previousFrame);
+  // Fotograma compuesto en esta misma tanda (job de imagen previo): al encolar el vídeo aún no existía,
+  // así que se recoge ahora del plano (mismo criterio que `resolveVideoFrame` en la ruta legacy).
+  if (!firstLast && (payload as { frame_source?: string }).frame_source === "composed" && !finalPayload.frame_image_url && shot.start_frame_url) {
+    finalPayload.frame_image_url = shot.start_frame_url;
+  }
+  // En Start & end frame el inicio lo fija `frames`, no el encadenado: los adaptadores no deben pisarlo.
+  const adapterPrevFrame = firstLast ? null : previousFrame;
+  if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, adapterPrevFrame);
+  if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, adapterPrevFrame);
+  if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
+  if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
+  if (frames) {
+    // Start & end frame = Omni Reference + `image` (inicio) + `last_frame` (final) de ImageToVideo. Las
+    // referencias de imagen y de voz se mantienen SIEMPRE (las ha colocado el adaptador de cada transporte).
+    finalPayload = { ...finalPayload, frame_image_url: frames.start, last_frame: frames.end };
+    if (compiled.transport === "vulcano_wiro") finalPayload = packWiroFirstLastWithRefs(finalPayload, r2vEntry);
+  }
 
   const { prompt: _compiledPrompt, ...params } = compiled.payload as Record<string, unknown>;
   const debug: Record<string, unknown> = {
@@ -331,11 +459,14 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
     endpoint: compiled.endpoint,
     model: job.model ?? null,
     provider: job.provider ?? null,
-    prompt: compiled.prompt,
+    prompt: typeof finalPayload.prompt === "string" ? finalPayload.prompt : compiled.prompt,
     params,
     refs: compiled.refs,
     alias_map: compiled.aliasMap,
     warnings: compiled.warnings,
+    ...(startState ? { start_state: startState } : {}),
+    ...(continuity ? { continuity } : {}),
+    ...(frames ? { mode: "first_last", start_frame: frames.start, end_frame: frames.end } : { mode: "r2v" }),
   };
 
   return { payload: finalPayload, debug, modelId: effective.model };
