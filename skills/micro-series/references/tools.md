@@ -7,7 +7,7 @@ Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie 
 
 | Tool | Qué hace |
 |---|---|
-| `get_series_checklist` | Estado del asistente (paso actual y pasos completados) y lo que falta en cada fase: elementos sin hoja, episodios sin continuidad, clips sin generar, y `planos.voz_sin_referencia` (clips en `audio_mode:"references"` cuyos hablantes no tienen voz utilizable para el modelo elegido, o cuyo modelo no admite referencias de voz). Revísala siempre antes de generar un episodio: ver `14-dialogo-y-voz.md` |
+| `get_series_checklist` | Estado del asistente (paso actual y pasos completados) y lo que falta en cada fase: elementos sin hoja, episodios sin localización, clips sin generar, y `planos.voz_sin_referencia` (clips en `audio_mode:"references"` cuyos hablantes no tienen voz utilizable para el modelo elegido, o cuyo modelo no admite referencias de voz). Revísala siempre antes de generar un episodio: ver `14-dialogo-y-voz.md` |
 | `set_wizard_step` | Marca un paso del asistente como `in_progress`, `completed` o `skipped` |
 | `get_series_overview` | Resumen completo de la serie: guion, estilo, elementos, episodios, ajustes |
 | `present_options` | Muestra opciones al usuario y termina el turno. Admite una imagen por opción (catálogo de estilos, variantes de portada) |
@@ -72,7 +72,7 @@ En Dedalo, un episodio es un nodo del grafo.
 | Tool | Qué hace |
 |---|---|
 | `set_episode_plan` | Nº de episodios y duración aproximada por episodio. También admite `language`/`format` para corregirlos, pero la confirmación del usuario (idioma y formato) ya se hizo en el paso 1 con `set_series_format_and_language`: no se vuelve a pedir aquí |
-| `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, continuidad, inicio o final. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
+| `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, inicio o final. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
 | `delete_episode` | Elimina un episodio y sus conexiones |
 | `add_choice` · `update_choice` · `delete_choice` | Decisiones entre episodios, con su texto y su efecto sobre variables |
 | `link_scene` | Flujo lineal entre dos episodios, sin decisión |

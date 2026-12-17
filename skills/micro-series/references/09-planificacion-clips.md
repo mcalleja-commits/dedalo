@@ -62,7 +62,7 @@ distinto, o encadenado). Más diálogo ⇒ más clips. Recortar el texto es el �
 ## 2. Cómo se relaciona cada clip con el anterior (lo más importante)
 
 Cada clip tiene una de estas tres relaciones con el anterior. Decídela de forma explícita en
-`transition` y, si cambia de escena, en `context`:
+`transition`:
 
 ### A · Continuación de toma (`transition: "continue"`) → encadenado
 
@@ -135,12 +135,12 @@ Ante ese bloqueo, enséñaselo al usuario y propón una salida:
 
 El resultado de la comprobación queda en el clip (`continuity_check`, visible en «Debug · Continuidad»).
 
-### B · Corte dentro de la misma escena (`transition: "cut"`, mismo `context`)
+### B · Corte dentro de la misma escena (`transition: "cut"`)
 
 Mismo lugar y momento, pero **otro encuadre** que no puede salir del último fotograma anterior: el
 contraplano de un diálogo, un primer plano de reacción, un plano detalle de un objeto. El clip no
-hereda ninguna imagen: arranca desde las **referencias** (hojas de personajes, lugar y objetos) y el
-**mismo texto de contexto**, así que el lugar, la ropa y la luz siguen siendo los mismos. (Con un
+hereda ninguna imagen: arranca desde las **referencias** (hojas de personajes, lugar y objetos) y el lugar y
+la luz escritos igual en la descripción, así que el lugar, la ropa y la luz siguen siendo los mismos. (Con un
 modelo sin referencias, se compone antes un fotograma desde esas hojas.)
 
 Úsalo para:
@@ -150,7 +150,7 @@ modelo sin referencias, se compone antes un fotograma desde esas hojas.)
 - **Insertos y reacciones.**
 - **Reanclar la identidad** tras una cadena larga (ver abajo).
 
-### C · Escena nueva (`transition: "cut"` y otro `context`)
+### C · Escena nueva (`transition: "cut"`, otro lugar o momento)
 
 Cambia el lugar, la hora o hay un salto temporal. El clip arranca desde sus referencias y no se arrastra
 nada del clip anterior. Es la única relación en la que el clip puede "empezar desde otro sitio".
@@ -226,14 +226,16 @@ campo `wardrobe` del clip es lo que hace que se adjunte la hoja correcta:
 - Si `plan_shots` avisa de que un vestuario no tiene hoja, díselo al usuario y propón generarla antes de
   producir (`generate_character_sheet` con `wardrobe_variant_name`).
 
-## 5. Contexto y continuidad
+## 5. Lugar y luz de una misma escena
 
-- La **continuidad del nodo** es el contexto dominante del episodio; la heredan los clips que no fijan
-  el suyo.
-- El campo `context` de un clip se rellena **solo** cuando el clip está en un contexto distinto al
-  dominante, y debe ser **el mismo texto, palabra por palabra**, en todos los clips de esa escena. Lo
-  que cambia de un clip a otro va en la descripción (el encuadre, quién sale, qué hace) o en
-  `camera_motion` (el movimiento), nunca en `context`.
+No hay un texto de contexto aparte: la coherencia entre los clips de una escena sale de tres sitios.
+
+- **Las referencias**: la localización (`location`, o la dominante del episodio) y las hojas de los
+  personajes y objetos que salen.
+- **El estilo de la serie**, que el compilador añade a cada clip.
+- **La descripción**: escribe el lugar, el momento y la luz con **las mismas palabras** en todos los
+  clips de la escena (*"bajo la parra de @patio, luz dorada de mañana"*). Si cambian a propósito (de día
+  a noche, otro lugar), es una escena nueva (relación C).
 
 ## 6. Cómo escribir la descripción de un clip
 
@@ -249,8 +251,11 @@ Español, un solo párrafo, en este orden:
    de pie o sentado).
 3. **La acción**, concreta y física.
 4. **Los objetos que importan**, contados si el diálogo depende de ellos.
-5. **La luz** y el **sonido** propio del clip (ambiente, efecto). La música general la añade el backend.
-6. En un clip que se va a encadenar, **cómo termina la acción** (*"en los dos últimos segundos se queda
+5. **El lugar, el momento del día y la luz**, con **las mismas palabras** en todos los clips de la
+   misma escena (punto 5), y el **estado de la ropa** si cambia (mojada, rota, manchada): el vestuario
+   en sí lo fija `wardrobe`.
+6. El **sonido** propio del clip (ambiente, efecto). La música general la añade el backend.
+7. En un clip que se va a encadenar, **cómo termina la acción** (*"en los dos últimos segundos se queda
    inmóvil, mirándola"*). En el clip encadenado, la acción **parte del «así termina» del anterior** (ver
    relación A): nada de entradas de quien ya está en cuadro.
 
@@ -349,7 +354,6 @@ la sección «Debug · payload» del clip o con `dry_run`.
 | `wardrobe` | Solo para personajes con vestuarios alternativos: cuál lleva cada uno (dos si se transforma) |
 | `camera_motion` | El movimiento, en inglés, copiado del catálogo `10b-catalogo-movimientos.md` (nunca en la descripción) |
 | `transition` | `continue` (encadenado) o `cut` |
-| `context` | Solo si el clip está en un contexto distinto al dominante |
 | `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
 | `lines` | Las intervenciones habladas del clip |
 | `last_frame_context` | «Así termina»: cómo queda el último fotograma (quién, dónde, postura, objetos contados). En todos los clips; el siguiente continue parte de aquí |
@@ -367,7 +371,7 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 - Clip A que termina con la cámara en movimiento: el encadenado no empalma.
 - Poner a hablar en un clip a un personaje que no sale en el encuadre (salvo la voz en off).
 - Varios hablantes en un clip con `audio_mode: "model"`, o más hablantes de los que admite el modelo.
-- Textos de `context` casi iguales pero no idénticos.
+- Describir el lugar o la luz con palabras distintas en clips de la misma escena: salen distintos.
 - Cadenas de más de 4 clips sin reanclar.
 - Olvidar `characters` en un clip: el personaje sale con otra cara.
 - Escribir en el texto que lleva la armadura sin indicarlo en `wardrobe`: se adjunta la hoja por

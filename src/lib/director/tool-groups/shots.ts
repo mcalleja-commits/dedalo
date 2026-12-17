@@ -120,8 +120,9 @@ const SHOT_SCHEMA = z.object({
     .string()
     .describe(
       "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: el encuadre (plano medio, primer plano…), quién sale y " +
-        "dónde (posición en el plano), qué hace, los objetos que importan, la luz y el sonido ambiente; en español " +
-        "con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
+        "dónde (posición en el plano), qué hace, los objetos que importan, el lugar, el momento del día y la luz " +
+        "(con LAS MISMAS PALABRAS en todos los clips de la misma escena), el estado de la ropa si cambia (mojada, " +
+        "rota) y el sonido ambiente; en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
         "ni el «así termina» (`last_frame_context`): todo eso lo añade el compilador. En un \"continue\", parte " +
         "del «así termina» del clip anterior: no hagas entrar ni sentarse a quien ya está.",
     ),
@@ -142,7 +143,6 @@ const SHOT_SCHEMA = z.object({
     .enum(["continue", "cut"])
     .optional()
     .describe("Transición desde el plano anterior: 'continue' = encadenado (empieza en su último fotograma); 'cut' = corte de cámara. Por defecto 'cut'."),
-  context: z.string().optional().describe("Ancla de continuidad de la ESCENA; solo si el plano está en un contexto distinto al dominante del nodo (ver references/09-planificacion-clips.md)"),
   location: z.string().optional().describe("Nombre (exacto) de la localización del plano, si no es la dominante del nodo"),
   music_override: z
     .string()
@@ -234,7 +234,7 @@ export const SHOT_TOOLS: ToolDef[] = [
     name: "plan_shots",
     description:
       "Descompone un episodio (nodo) en planos (clips): descripción, duración, personajes, vestuario de " +
-      "cada personaje, localización, objetos, movimiento de cámara, transición, contexto, lip-sync y líneas " +
+      "cada personaje, localización, objetos, movimiento de cámara, transición, lip-sync y líneas " +
       "de diálogo. El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos " +
       "los planos del nodo (pásale siempre la lista completa). Valida duración/cadenas y devuelve avisos " +
       "(no errores). Lee `references/09-planificacion-clips.md` antes de llamarla.",
@@ -361,7 +361,6 @@ export const SHOT_TOOLS: ToolDef[] = [
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
           last_frame_context: sh.last_frame_context?.trim() || null,
-          context: sh.context ?? null,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
           audio_mode: sh.audio_mode ?? undefined,
@@ -410,7 +409,7 @@ export const SHOT_TOOLS: ToolDef[] = [
     name: "update_shot",
     description:
       "Modifica campos de un solo plano sin replanificar el episodio entero. Si cambia algo que afecta " +
-      "a la imagen inicial (descripción, personajes, vestuario, localización, objetos, transición, contexto), marca " +
+      "a la imagen inicial (descripción, personajes, vestuario, localización, objetos, transición), marca " +
       "el clip como desfasado (`clip_stale`) y también el siguiente si está encadenado con él. " +
       "`lines` REEMPLAZA solo las líneas de ESTE plano (no toca los demás, a diferencia de `plan_shots`): " +
       "pásale la lista completa de intervenciones que debe tener (narración o diálogo); el diálogo va aquí, " +
@@ -421,7 +420,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       description: z
         .string()
         .optional()
-        .describe("Solo la descripción de la escena (encuadre, quién, dónde, qué hace, luz, con @alias); sin estilo, movimiento de cámara ni diálogo"),
+        .describe("Solo la descripción de la escena (encuadre, quién, dónde, qué hace, lugar, momento del día y luz, con @alias); sin estilo, movimiento de cámara ni diálogo"),
       characters: z.array(z.string()).optional(),
       lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas de ESTE plano (narración o diálogo), en orden; reemplaza las que tuviera."),
       wardrobe: WARDROBE_SCHEMA.describe(
@@ -440,7 +439,6 @@ export const SHOT_TOOLS: ToolDef[] = [
             "el personaje la tiene configurada.",
         ),
       transition: z.enum(["continue", "cut"]).optional(),
-      context: z.string().optional(),
       location: z.string().optional(),
       music_override: z.string().optional(),
       generation_mode: z
@@ -483,7 +481,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         else warnings0.push("ignore_continuity_conflicts: este plano aún no tiene comprobación de continuidad; no hay nada que ignorar.");
       }
       const warnings: string[] = warnings0;
-      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "context", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
+      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
         (k) => (i as Record<string, unknown>)[k] !== undefined,
       );
 

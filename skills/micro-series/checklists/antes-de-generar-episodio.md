@@ -57,7 +57,7 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
       mucho 2 hablantes en una conversación importante y nunca dos muy parecidos en el mismo clip.
 - [ ] Ninguna cadena supera **4 clips** seguidos sin un corte que reancle.
 - [ ] Ningún contraplano está marcado como `continue`.
-- [ ] Los clips de una misma escena distinta a la dominante comparten **exactamente** el mismo `context`.
+- [ ] Los clips de una misma escena describen el lugar y la luz con **las mismas palabras**.
 - [ ] Los rasgos clave de cada personaje se repiten con las palabras de su prompt bloqueado.
 - [ ] Cada clip en el que un personaje lleva un vestuario alternativo lo indica en `wardrobe` (dos
       vestuarios si se transforma) y lo escribe en el texto con las palabras de la ficha.

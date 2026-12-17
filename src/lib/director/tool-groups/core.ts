@@ -314,7 +314,6 @@ export const CORE_TOOLS: ToolDef[] = [
 
       const start = g.nodes.find((n) => n.is_start);
       const endings = g.nodes.filter((n) => n.is_ending);
-      const nodesNoContinuity = g.nodes.filter((n) => !n.continuity).map((n) => n.code);
       const nodesNoLocation = g.nodes.filter((n) => !n.location_id).map((n) => n.code);
       const nodesNoCliffhanger = g.nodes.filter((n) => !n.is_ending && !n.cliffhanger).map((n) => n.code);
       const nodesNoShots = g.nodes.filter((n) => !g.shots.some((s) => s.node_id === n.id)).map((n) => n.code);
@@ -378,7 +377,7 @@ export const CORE_TOOLS: ToolDef[] = [
         objetos: { total: g.props.length, sin_imagen: propsNoImage, sin_hoja: propsNoSheet },
         episodios: {
           total: g.nodes.length, nodo_inicio: start?.code ?? null, finales: endings.map((e) => e.code),
-          sin_continuidad: nodesNoContinuity, sin_localizacion: nodesNoLocation, sin_cliffhanger: nodesNoCliffhanger, sin_planos: nodesNoShots,
+          sin_localizacion: nodesNoLocation, sin_cliffhanger: nodesNoCliffhanger, sin_planos: nodesNoShots,
         },
         produccion: g.series.production_settings ? "ajustes guardados" : "pendiente",
         planos: {

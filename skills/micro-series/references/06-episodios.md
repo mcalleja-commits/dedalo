@@ -44,10 +44,9 @@ Para cada episodio, crea un nodo (`create_episode`) con:
 | **Resumen** | 2-3 frases: qué pasa y qué cambia |
 | **Cliffhanger** | El momento exacto en el que corta el episodio |
 | **Localización dominante** | Nombre exacto de una localización del paso 4 |
-| **Continuidad** | El contexto dominante del episodio: *lugar · momento del día · luz · vestuario/estado*. Lo heredan todos sus clips. **Nunca lo dejes vacío** |
 
-Ejemplo de continuidad: *"Noche cerrada · laboratorio subterráneo · fluorescentes fríos, un tubo
-parpadeando · José Agustín con bata blanca manchada y gafas de seguridad"*.
+El lugar, el momento del día y la luz no van en el episodio: se escriben en la descripción de cada clip,
+con las mismas palabras en todos los clips de una misma escena (ver `09-planificacion-clips.md`).
 
 ### Reparto de la fórmula entre episodios
 

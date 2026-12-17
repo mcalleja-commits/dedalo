@@ -112,34 +112,46 @@ export function Section({
   const showBody = !collapsible || open;
   return (
     <section className={`overflow-hidden rounded-xl border border-border border-l-[3px] bg-card/20 shadow-sm ${accent}`}>
-      <header className="flex items-center gap-2 border-b border-border/60 bg-card/60 px-3 py-2">
+      <header
+        {...(collapsible
+          ? {
+              role: "button",
+              tabIndex: 0,
+              "aria-expanded": open,
+              title: open ? "Colapsar" : "Abrir",
+              onClick: () => setOpen((o) => !o),
+              onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setOpen((o) => !o);
+                }
+              },
+            }
+          : {})}
+        className={`flex items-center gap-2 bg-card/60 px-3 py-2 ${showBody ? "border-b border-border/60" : ""} ${
+          collapsible ? "group/head cursor-pointer select-none transition hover:bg-card/80" : ""
+        }`}
+      >
         {collapsible && (
-          <button
-            onClick={() => setOpen((o) => !o)}
-            className="shrink-0 text-muted-foreground transition hover:text-foreground"
-            title={open ? "Colapsar" : "Abrir"}
-          >
-            <ChevronDown className={`size-3.5 transition-transform ${open ? "" : "-rotate-90"}`} />
-          </button>
+          <ChevronDown
+            className={`size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/head:text-foreground ${open ? "" : "-rotate-90"}`}
+          />
         )}
         <Icon className={`size-4 shrink-0 ${iconClass}`} />
-        <span
-          onClick={collapsible ? () => setOpen((o) => !o) : undefined}
-          className={`text-xs font-semibold uppercase tracking-wider text-foreground/90 ${collapsible ? "cursor-pointer select-none" : ""}`}
-        >
-          {title}
-        </span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-foreground/90">{title}</span>
         {count != null && <span className="text-[10px] text-muted-foreground">({count})</span>}
         {summary != null && (
-          <button
-            onClick={collapsible ? () => setOpen((o) => !o) : undefined}
-            title={collapsible ? (open ? "Ocultar desglose" : "Ver desglose") : undefined}
-            className={`ml-auto shrink-0 ${collapsible ? "cursor-pointer" : "cursor-default"}`}
-          >
+          <span title={collapsible ? (open ? "Ocultar desglose" : "Ver desglose") : undefined} className="ml-auto shrink-0">
             {summary}
-          </button>
+          </span>
         )}
-        {action && <div className={`${summary != null ? "" : "ml-auto "}flex items-center gap-2`}>{action}</div>}
+        {/* Las acciones (añadir, borrar, expandir…) no pliegan el panel. */}
+        {action && (
+          <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className={`${summary != null ? "" : "ml-auto "}flex items-center gap-2`}>
+            {action}
+          </div>
+        )}
       </header>
       {showBody && <div className={bodyClassName}>{children}</div>}
     </section>

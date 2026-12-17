@@ -298,7 +298,7 @@ export interface StoryNode {
    * evitar saltos (un clip de día y el siguiente de noche, o el personaje cambiando de sitio/ropa).
    * P. ej.: "Atardecer rojizo · callejón de la Subura · Marco con túnica de lino arena manchada de barro · luz de antorcha".
    */
-  continuity?: string | null;
+  continuity?: string | null; // OBSOLETO (17-12-2026): ya no se escribe ni se usa en ningún prompt.
   /** Gancho con el que termina el nodo, para enganchar con el siguiente episodio. */
   cliffhanger?: string | null;
   /** Fotograma cinematográfico de la escena (poster del clip). */
@@ -413,12 +413,8 @@ export interface Shot {
   // (continuidad visual); "cut" = corte de cámara (empieza limpio). Por defecto "continue".
   transition?: "continue" | "cut" | null;
   /**
-   * Contexto visual de ESTE plano (localización, hora del día, luz, vestuario/estado). Es la unidad
-   * de CONTINUIDAD: los planos que comparten contexto deben verse coherentes entre sí. Si es null, el
-   * plano hereda la continuidad del nodo (`StoryNode.continuity`) — pertenece al contexto dominante de
-   * la escena. Se rellena SOLO cuando el plano cambia de contexto a propósito (otro lugar, un salto
-   * temporal, de día a noche…) para que la IA no lo fuerce a parecerse a los planos anteriores.
-   * P. ej.: "Noche cerrada · pasadizo de esclavos bajo el palacio · antorcha única · Lucio con capa oscura".
+   * OBSOLETO (17-12-2026): antiguo contexto de la escena del plano. Ya no se escribe ni se usa en ningún
+   * prompt; la descripción de cada clip lleva el lugar y la luz. Se conserva solo por los datos antiguos.
    */
   context?: string | null;
   /**

@@ -33,7 +33,7 @@ export const EPISODE_TOOLS: ToolDef[] = [
     description:
       "Crea un episodio (nodo del grafo). `code` es un identificador corto único (E1, E2, FINAL_A). " +
       "Marca is_start en el episodio inicial y is_ending en los finales (con ending_label). Rellena " +
-      "siempre continuity y, salvo que sea el final, cliffhanger: son el ancla que heredan sus clips.",
+      "siempre, salvo que sea el final, cliffhanger, y la localización dominante.",
     schema: z.object({
       code: z.string().describe("id corto único: E1, E2, FINAL_A"),
       title: z.string().optional(),
@@ -41,10 +41,6 @@ export const EPISODE_TOOLS: ToolDef[] = [
       is_start: z.boolean().optional(),
       is_ending: z.boolean().optional(),
       ending_label: z.string().optional().describe("nombre del final, p.ej. 'Un amor imposible'"),
-      continuity: z
-        .string()
-        .optional()
-        .describe("Contexto DOMINANTE del episodio (lugar · momento del día · luz · vestuario/estado). Lo heredan los planos que no fijen el suyo. Nunca lo dejes vacío."),
       cliffhanger: z.string().optional().describe("El momento exacto en el que corta el episodio (salvo que sea un final)"),
       location: z.string().optional().describe("Nombre (exacto) de la localización DOMINANTE del episodio, ya creada en el inventario"),
     }),
@@ -57,7 +53,7 @@ export const EPISODE_TOOLS: ToolDef[] = [
       const n = await ctx.repo.createNode({
         series_id: sid, code: i.code, title: i.title, summary: i.summary,
         is_start: i.is_start, is_ending: i.is_ending, ending_label: i.ending_label,
-        continuity: i.continuity ?? null, cliffhanger: i.cliffhanger ?? null, location_id: locId,
+        cliffhanger: i.cliffhanger ?? null, location_id: locId,
         pos_x: 60 + (nodes.length % 3) * 280, pos_y: 60 + Math.floor(nodes.length / 3) * 200,
       });
       ctx.emit({ type: "patch", seriesId: sid });
@@ -68,7 +64,7 @@ export const EPISODE_TOOLS: ToolDef[] = [
   def({
     name: "update_episode",
     description:
-      "Actualiza un episodio (título, resumen, marca de inicio/final, cliffhanger, continuidad, " +
+      "Actualiza un episodio (título, resumen, marca de inicio/final, cliffhanger, " +
       "localización dominante, posición en el lienzo). El proveedor/modelo/resolución/ratio de " +
       "producción son SOLO de cada plano (plan_shots los estampa al crearlo); este episodio ya no " +
       "tiene ajustes de producción propios.",
@@ -79,7 +75,6 @@ export const EPISODE_TOOLS: ToolDef[] = [
       is_start: z.boolean().optional(),
       is_ending: z.boolean().optional(),
       ending_label: z.string().optional(),
-      continuity: z.string().optional(),
       cliffhanger: z.string().optional(),
       location: z.string().optional().describe("Nombre (exacto) de la localización DOMINANTE del episodio"),
       pos_x: z.number().optional(),

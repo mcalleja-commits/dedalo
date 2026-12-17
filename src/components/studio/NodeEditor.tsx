@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useStudio } from "@/lib/store";
 import { EditableText, FieldLabel, Section } from "./fields";
 import { ShotEditor } from "./ShotEditor";
-import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, FileText, Sparkles, Loader2, Coins } from "lucide-react";
+import { VideoPreview } from "./VideoPreview";
+import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, ChevronDown, FileText, Sparkles, Loader2, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { estimateShotCost, type AllProviderCaps } from "@/lib/production";
 import type { StoryNode } from "@/lib/types";
@@ -193,6 +194,7 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
         title="Escena"
         accent="border-l-primary"
         iconClass="text-primary"
+        collapsible
         action={
           <>
             {!wide && (
@@ -222,37 +224,26 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
             {node.summary || <span className="text-muted-foreground/60">Aún sin resumen. El Director lo generará a partir de los guiones de los clips.</span>}
           </div>
         </div>
-        {/* DEBUG · Continuidad. Contexto dominante de la escena: lo heredan los planos que no fijan su
-            propio `context`. Se inyecta en el prompt de generación de cada clip del nodo. */}
-        <div className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
-          <FieldLabel>Debug · Continuity del nodo (contexto dominante · se inyecta en el prompt)</FieldLabel>
-          <EditableText
-            value={node.continuity ?? ""}
-            onSave={(v) => up({ continuity: v || null })}
-            placeholder='Ej.: "Noche · salón de la casa rural La Solana · chimenea · los cinco con ropa de fiesta". Vacío = los planos sin context propio quedan sin ancla.'
-          />
-          <div className="mt-1.5 text-[11px] text-muted-foreground">
-            <span className="uppercase tracking-wide">Localización dominante:</span>{" "}
-            {(() => {
-              const loc = node.location_id ? graph.locations.find((l) => l.id === node.location_id) : null;
-              if (!loc) return <span className="text-amber-500/80">— (sin asignar: los planos sin location propia no tienen imagen de lugar)</span>;
-              return <span className="text-foreground/80">{loc.name}{loc.image_url ? "" : " · sin imagen base"}</span>;
-            })()}
+        {/* Guion (solo lectura: lo compone el Director desde los clips), plegado por defecto. */}
+        <details className="group mt-2">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="size-3.5 -rotate-90 transition-transform group-open:rotate-0" />
+            <FileText className="size-3.5 text-sky-400" />
+            Guion
+          </summary>
+          <div className={cn("mt-1 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/40 px-3 py-2 text-sm leading-relaxed text-foreground/90", wide ? "max-h-[720px] min-h-[360px]" : "max-h-[600px] min-h-[260px]")}>
+            {node.script || <span className="text-muted-foreground/60">Aún sin guion. El Director lo compondrá a partir de los guiones de los clips (compose_scene_from_shots).</span>}
           </div>
+        </details>
+        <div className="mt-2 text-[11px] text-muted-foreground">
+          <span className="uppercase tracking-wide">Localización dominante:</span>{" "}
+          {(() => {
+            const loc = node.location_id ? graph.locations.find((l) => l.id === node.location_id) : null;
+            if (!loc) return <span className="text-amber-500/80">— (sin asignar: los planos sin location propia no tienen imagen de lugar)</span>;
+            return <span className="text-foreground/80">{loc.name}{loc.image_url ? "" : " · sin imagen base"}</span>;
+          })()}
         </div>
       </Section>
-
-      {/* ── Coste del episodio: pendiente / ya gastado, con desglose por plano ── */}
-      <EpisodeCostSection node={node} />
-
-      {/* ── Guion de la escena (solo lectura: lo compone el Director desde los clips) — colapsado ── */}
-      <Section icon={FileText} title="Guion de la escena" accent="border-l-sky-500" iconClass="text-sky-400" collapsible defaultCollapsed>
-        <div className={cn("max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/40 px-3 py-2 text-sm leading-relaxed text-foreground/90", wide ? "min-h-[220px]" : "min-h-[160px]")}>
-          {node.script || <span className="text-muted-foreground/60">Aún sin guion. El Director lo compondrá a partir de los guiones de los clips (compose_scene_from_shots).</span>}
-        </div>
-      </Section>
-
-      {/* El resumen y el guion de la escena los alimenta el Director desde los clips (ShotEditor). */}
 
       {/* ── Planos + clip (controles E4) ── */}
       <Section
@@ -261,6 +252,7 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
         count={shots.length}
         accent="border-l-rose-500"
         iconClass="text-rose-400"
+        collapsible
         action={<button onClick={addShot} className="flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="size-3.5" /> añadir</button>}
       >
         {/* Un plano por fila (card grande), independientemente del ancho. */}
@@ -272,6 +264,9 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
         </div>
       </Section>
 
+      {/* ── Coste del episodio: pendiente / ya gastado, con desglose por plano — debajo de los planos ── */}
+      <EpisodeCostSection node={node} />
+
       {/* ── Flujo / decisiones: 1 salida = FLUJO lineal; 2+ = DECISIÓN (ramificación) — hacia el final ── */}
       {isBranch ? (
         <Section
@@ -280,6 +275,7 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
           count={outgoing.length}
           accent="border-l-fuchsia-500"
           iconClass="text-fuchsia-400"
+          collapsible
           action={<button onClick={addChoice} className="flex items-center gap-1 text-xs text-primary hover:underline"><Plus className="size-3.5" /> añadir</button>}
         >
           <div className="space-y-2">
@@ -309,7 +305,7 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
           </div>
         </Section>
       ) : (
-        <Section icon={ArrowRight} title="Flujo" accent="border-l-emerald-500" iconClass="text-emerald-400">
+        <Section icon={ArrowRight} title="Flujo" accent="border-l-emerald-500" iconClass="text-emerald-400" collapsible>
           {node.is_ending ? (
             <div className="text-[11px] text-muted-foreground/70">Es un final: no tiene salida.</div>
           ) : flow ? (
@@ -339,7 +335,7 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
 
       {/* ── Generar episodio: encola en el servidor los planos pendientes (generate_episode) — debajo de las decisiones ── */}
       {shots.length > 0 && (
-        <Section icon={Sparkles} title="Generación del episodio" accent="border-l-amber-500" iconClass="text-amber-400">
+        <Section icon={Sparkles} title="Generación del episodio" accent="border-l-amber-500" iconClass="text-amber-400" collapsible>
           <button
             onClick={generateEpisode}
             disabled={!!episodeProgress}
@@ -357,22 +353,27 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
       )}
 
       {/* ── Clip final: el vídeo mergeado de todos los clips — SIEMPRE lo último ── */}
-      <Section icon={Clapperboard} title="Clip final de la escena" accent="border-l-primary" iconClass="text-primary">
-        {node.clip_video_url ? (
-          <video src={node.clip_video_url} controls className="w-full rounded-lg border border-border" />
-        ) : (
-          <div className="text-[11px] text-muted-foreground/70">
-            Aún no hay clip final. Genera los clips de los planos y móntalos para obtener el vídeo de la escena.
+      <Section icon={Clapperboard} title="Clip final de la escena" accent="border-l-primary" iconClass="text-primary" collapsible>
+        <div className="flex items-center gap-3">
+          {node.clip_video_url ? (
+            <VideoPreview src={node.clip_video_url} title={`${node.code} · ${node.title || "Clip final"}`} className="aspect-[9/16] w-20" />
+          ) : null}
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="text-[11px] text-muted-foreground/80">
+              {node.clip_video_url
+                ? "Vídeo montado con todos los clips de la escena. Pulsa la miniatura para verlo."
+                : "Aún no hay clip final. Genera los clips de los planos y móntalos para obtener el vídeo de la escena."}
+            </div>
+            {shots.some((s) => s.clip_video_url) && (
+              <button
+                onClick={mergeScene}
+                className="flex items-center justify-center gap-1.5 rounded-md border border-primary bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
+              >
+                <Clapperboard className="size-3.5" /> {node.clip_video_url ? "Volver a montar" : "Montar escena"} con FFmpeg
+              </button>
+            )}
           </div>
-        )}
-        {shots.some((s) => s.clip_video_url) && (
-          <button
-            onClick={mergeScene}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-primary bg-primary/10 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/20"
-          >
-            <Clapperboard className="size-4" /> {node.clip_video_url ? "Volver a montar" : "Montar escena"} con FFmpeg
-          </button>
-        )}
+        </div>
       </Section>
     </div>
   );

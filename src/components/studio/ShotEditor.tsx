@@ -421,11 +421,25 @@ export function ShotEditor({ shot }: ShotEditorProps) {
 
   return (
     <div className="rounded-lg border border-border bg-card/40 p-3">
-      {/* Cabecera: colapso + tipo + estado + borrar */}
-      <div className="flex items-center gap-1.5 text-[11px]">
-        <button onClick={() => setOpen((o) => !o)} className="shrink-0 text-muted-foreground hover:text-foreground" title={open ? "Colapsar" : "Expandir"}>
+      {/* Cabecera: colapso + tipo + estado + borrar. Toda la fila abre/cierra el plano (menos borrar). */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setOpen((o) => !o);
+          }
+        }}
+        title={open ? "Colapsar" : "Expandir"}
+        className="group/head -mx-1 flex cursor-pointer select-none items-center gap-1.5 rounded px-1 text-[11px] hover:bg-muted/30"
+      >
+        <span className="shrink-0 text-muted-foreground group-hover/head:text-foreground">
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-        </button>
+        </span>
         <span className="shrink-0 font-semibold text-primary">#{clipNumber} clip</span>
         <span className="shrink-0 text-[10px] text-muted-foreground">{shot.duration_seconds}s</span>
         <span
@@ -451,7 +465,14 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             <AlertTriangle className="size-3" /> falló {failedKindLabel}
           </span>
         )}
-        <button onClick={handleDelete} className="ml-auto shrink-0 text-muted-foreground hover:text-red-400">
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleDelete();
+          }}
+          className="ml-auto shrink-0 text-muted-foreground hover:text-red-400"
+          title="Borrar plano"
+        >
           <Trash2 className="size-3.5" />
         </button>
       </div>
@@ -633,36 +654,18 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           value={shot.description ?? ""}
           onSave={(v) => mutate("shot", "update", { id: shot.id, data: { description: v } })}
           rows={10}
-          placeholder={'Describe la escena: qué se ve, tipo de plano, cámara, luz, acción, color y atmósfera. El diálogo NO va aquí: va en las líneas del clip.'}
+          placeholder={'Describe la escena: encuadre, quién sale y dónde, qué hace, luz y sonido ambiente. Sin estilo, movimiento de cámara ni diálogo: van en sus campos.'}
         />
       </div>
 
-      {/* DEBUG · Continuidad por contexto. Campos estructurados que se inyectan en el prompt de
-          generación (no forman parte del guion). `context` = ancla de la ESCENA (mismo texto en
-          todos los planos de una escena); si está vacío, el plano hereda la `continuity` del nodo. */}
+      {/* DEBUG · «Así termina»: estado previsto del último fotograma; el clip "continue" siguiente parte de
+          aquí (el compilador lo usa como estado inicial). No es el guion. */}
       <div className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
         <div className="mb-1 flex items-center gap-2">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-500">Debug · Continuidad</div>
           <span className="text-[9px] text-muted-foreground">se inyecta en el prompt, no es el guion</span>
         </div>
-        <label className="mb-1 block text-[9px] uppercase tracking-wide text-muted-foreground">Context del plano (ancla de la escena)</label>
-        <EditableArea
-          value={shot.context ?? ""}
-          onSave={(v) => mutate("shot", "update", { id: shot.id, data: { context: v || null } })}
-          rows={2}
-          placeholder={'Vacío = hereda la continuity del nodo. Rellénalo solo si el plano cambia de escena; usa el MISMO texto en todos los planos de esa escena. Ej.: "Noche · salón de la casa rural · chimenea · los cinco con ropa de fiesta".'}
-        />
-        <div className="mt-1.5 text-[9px] text-muted-foreground">
-          <span className="uppercase tracking-wide">Continuity del nodo (heredada):</span>{" "}
-          {node?.continuity
-            ? <span className="text-foreground/80">{node.continuity}</span>
-            : <span className="text-amber-500/80">— (vacía: el nodo no tiene contexto dominante)</span>}
-        </div>
-        <div className="mt-0.5 text-[9px] text-muted-foreground">
-          Contexto efectivo que se usa:{" "}
-          <span className="text-foreground/80">{shot.context ?? node?.continuity ?? "— (ninguno)"}</span>
-        </div>
-        <label className="mb-1 mt-2 block text-[9px] uppercase tracking-wide text-muted-foreground">
+        <label className="mb-1 block text-[9px] uppercase tracking-wide text-muted-foreground">
           Así termina (last frame context) · estado previsto al final de este clip
         </label>
         <EditableArea

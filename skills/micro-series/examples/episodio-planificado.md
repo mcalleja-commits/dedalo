@@ -4,8 +4,8 @@ Serie: *La Sustancia*. Episodio **E1 · La celda**. Duración acordada: ~60 s. M
 **1 a 10 s**.
 
 - **Localización dominante:** Laboratorio subterráneo.
-- **Continuidad:** *"Noche cerrada · laboratorio subterráneo · fluorescentes fríos, un tubo
-  parpadeando · José Agustín con bata blanca manchada y gafas de seguridad en la frente"*.
+- **Lugar y luz** (iguales en la descripción de cada clip de la escena): *"en el @laboratorio, de noche,
+  bajo fluorescentes fríos con un tubo parpadeando"*.
 - **Cliffhanger:** el cristal de la celda se raja y la sustancia se pega a él con la forma de una mano.
 
 ## Clips
@@ -68,6 +68,6 @@ encuadre; la sustancia negra pegada al otro lado del cristal, a la izquierda."*
 - **2 → 3** es la misma toma: el clip 2 termina en pose quieta con la cámara fija y el 3 la mantiene un
   segundo antes de moverse. El corte no se nota.
 - **4 y 5** son cortes: cambia el encuadre, así que no heredan imagen y arrancan desde las referencias,
-  con el mismo contexto. Además, el clip 5 reancla la cara del protagonista.
+  con el mismo lugar y luz en la descripción. Además, el clip 5 reancla la cara del protagonista.
 - **Un hablante por clip** (aquí solo habla José Agustín; en una conversación con varios personajes en el mismo plano y `audio_mode: "references"`, podrían hablar por turnos en un solo clip) y cada frase cabe en su duración (clip 3: 8 palabras en 10 s, con el segundo de pausa inicial).
 - **Un movimiento por clip**, en `camera_motion` y nunca en la descripción.

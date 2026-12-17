@@ -709,29 +709,12 @@ export function buildShotJobData(
   // al día. Si no hay ficha, `visual_style` (el texto que compila `set_visual_style`) sigue igual.
   const visualStyleText = seriesVisualStyleText(graph.series);
   const styleSuffix = visualStyleText ? `\n\nEstilo visual (obligatorio): ${visualStyleText}` : "";
-  // Continuidad POR CONTEXTO. El "contexto efectivo" de un plano es `shot.context` si lo fija (cambia de
-  // lugar/hora/luz a propósito) o, si no, la continuidad del nodo (el contexto dominante de la escena).
-  // Dos planos consecutivos con el MISMO contexto efectivo pertenecen a la misma escena: aunque cambie el
-  // encuadre, deben verse en el mismo lugar, con el mismo vestuario y la acción enlazada con el plano
-  // anterior. Un plano con contexto distinto es una escena nueva y no se fuerza a parecerse a los anteriores.
-  const effCtx = (s: Shot | null | undefined) => (s ? (s.context ?? node?.continuity ?? null) : null);
-  const contextText = effCtx(shot);
-  // ¿El plano anterior (por orden, dentro del nodo) comparte contexto? → es continuación de la misma escena.
-  // La comparación es TOLERANTE: normaliza mayúsculas, espacios y puntuación/separadores, para que una
-  // variación menor de formato en el texto del contexto no rompa la detección de "misma escena". Además, un
-  // `transition: "continue"` explícito también marca continuación directa del plano anterior.
-  const normCtx = (t: string | null) =>
-    (t ?? "").toLowerCase().replace(/[.,;·—\-\s]+/g, " ").trim();
+  // Plano anterior dentro del nodo (para el encadenado). El antiguo «contexto de la escena» (continuity
+  // del nodo / context del plano) se quitó el 17-12-2026: el compilador Omni Reference no lo usaba y la
+  // descripción de cada clip ya lleva el lugar y la luz.
   const orderedNodeShots = node ? graph.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index) : [];
   const myIdx = orderedNodeShots.findIndex((s) => s.id === shot.id);
   const prevShot = myIdx > 0 ? orderedNodeShots[myIdx - 1] : null;
-  const continuesPrev = !!contextText && prevShot != null && normCtx(effCtx(prevShot)) === normCtx(contextText);
-  const continuitySuffix = contextText
-    ? `\n\nContexto de la escena (localización, hora, luz, vestuario — mantener coherente dentro de este contexto): ${contextText}` +
-      (continuesPrev
-        ? `\nEste plano CONTINÚA la misma escena que el plano anterior: mismo lugar, mismo vestuario y la acción enlaza directamente con lo que acababa de ocurrir (aunque cambie el encuadre o el tipo de plano).`
-        : "")
-    : "";
 
   // Banda sonora del clip (solo vídeo): música personalizada del plano, ajuste de la serie, o ninguna.
   const soundtrackSuffix = kind === "video" ? `\n\n${buildSoundtrackClause(shot, graph.series)}` : "";
@@ -771,8 +754,8 @@ export function buildShotJobData(
     payload: {
       prompt:
         kind === "image"
-          ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${refsLegend}${continuitySuffix}${styleSuffix}${NO_TEXT_SUFFIX}`
-          : `${legacyVideoText(shot, graph, buildShotActionText(shot))}${continuitySuffix}${styleSuffix}${soundtrackSuffix}`,
+          ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${refsLegend}${styleSuffix}${NO_TEXT_SUFFIX}`
+          : `${legacyVideoText(shot, graph, buildShotActionText(shot))}${styleSuffix}${soundtrackSuffix}`,
       generation_mode: kind === "video" ? framePlan.mode : generationMode,
       // `frame_image_url` es el campo de TRANSPORTE del job (el proveedor lo envía como `image`); el
       // del plano es `start_frame_url`.

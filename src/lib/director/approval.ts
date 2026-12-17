@@ -36,7 +36,7 @@ export const MUTATING_TOOLS = new Set([
 ]);
 
 /** Campos de `update_episode` que forman parte del storyboard aprobado (ver nota de `MUTATING_TOOLS`). */
-const UPDATE_EPISODE_PLAN_FIELDS = new Set(["title", "is_start", "is_ending", "ending_label", "continuity", "cliffhanger", "location"]);
+const UPDATE_EPISODE_PLAN_FIELDS = new Set(["title", "is_start", "is_ending", "ending_label", "cliffhanger", "location"]);
 
 /** ¿El éxito de esta llamada de tool debe resetear `storyboard_approved_at` a null? */
 export function toolResetsApproval(name: string, input: Record<string, unknown>): boolean {
