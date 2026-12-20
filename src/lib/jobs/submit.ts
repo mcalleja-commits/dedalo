@@ -296,7 +296,10 @@ function packWiroFirstLastWithRefs(payload: JobPayload, entry: R2VModelEntry): J
   const extra: Record<string, unknown> = { ...((payload.extra_params as Record<string, unknown> | undefined) ?? {}) };
   const viaRefs = rule?.via === "extra_params" ? (Array.isArray(extra[rule.field]) ? (extra[rule.field] as string[]) : []) : [];
   const commonRefs = Array.isArray(payload.reference_images) ? (payload.reference_images as string[]) : [];
-  const hasRefs = viaRefs.length > 0 || commonRefs.length > 0 || (Array.isArray(payload.reference_audios) && payload.reference_audios.length > 0);
+  const audioRule = entry.audio;
+  const viaAudios = audioRule?.via === "extra_params" && Array.isArray(extra[audioRule.field]) ? (extra[audioRule.field] as string[]) : [];
+  const hasRefs =
+    viaRefs.length > 0 || commonRefs.length > 0 || viaAudios.length > 0 || (Array.isArray(payload.reference_audios) && payload.reference_audios.length > 0);
   if (!rule || !hasRefs || !start || !end) return payload; // sin referencias: ImageToVideo de siempre.
 
   const out: JobPayload = { ...payload };
@@ -447,8 +450,9 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (frames) {
-    // Start & end frame = Omni Reference + `image` (inicio) + `last_frame` (final) de ImageToVideo. Las
-    // referencias de imagen y de voz se mantienen SIEMPRE (las ha colocado el adaptador de cada transporte).
+    // Start & end frame = `image` (inicio) + `last_frame` (final) de ImageToVideo + las voces de
+    // referencia (las ha colocado el adaptador de cada transporte). Sin imágenes de referencia: el
+    // compilador no las adjunta en este modo.
     finalPayload = { ...finalPayload, frame_image_url: frames.start, last_frame: frames.end };
     if (compiled.transport === "vulcano_wiro") finalPayload = packWiroFirstLastWithRefs(finalPayload, r2vEntry);
   }

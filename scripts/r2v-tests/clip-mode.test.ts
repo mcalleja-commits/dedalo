@@ -117,18 +117,16 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   assert.equal(d3.payload.last_frame, undefined);
 }
 
-// 6) Compilador en Start & end frame: las MISMAS referencias y etiquetas que Omni Reference (siempre),
-//    empezando en <IMAGE_0> (el inicio va aparte, en `image`) y sin la frase de pose mantenida.
+// 6) Compilador en Start & end frame: SOLO fotogramas (los pone el envío) + voces; ninguna imagen de
+//    referencia ni etiqueta de ficha, los @alias quedan como nombres y sin la frase de pose mantenida.
 {
   const g = graphWith({ transition: "continue", generation_mode: "first_last" });
   const c = compileShot({ graph: g, node, shot: shotB(g), lines: [], modelId: "grok_imagine_video_15_vulcano", previousShotLastFrameUrl: "https://x/a-last.png", firstLast: true });
   assert.equal(c.blockers.length, 0);
-  assert.ok(/<IMAGE_0> is /.test(c.prompt), c.prompt);
+  assert.ok(!/<IMAGE_\d> is /.test(c.prompt), c.prompt);
   assert.ok(!/holding the exact pose/i.test(c.prompt), c.prompt);
   assert.ok(/Beekeeper|Maria|María/i.test(c.prompt), "los @alias se sustituyen por el nombre");
-  const flRefs = (c.payload as Record<string, unknown>).reference_images as unknown[];
-  assert.ok(Array.isArray(flRefs) && flRefs.length > 0, "Start & end frame también lleva las referencias");
-  assert.ok(!JSON.stringify(flRefs).includes("a-last.png"), "el fotograma anterior no se cuela entre las referencias");
+  assert.equal((c.payload as Record<string, unknown>).reference_images, undefined, "Start & end frame no lleva imágenes de referencia");
   // Omni Reference del mismo plano sí lleva referencias.
   const r = compileShot({ graph: g, node, shot: { ...shotB(g), generation_mode: "r2v" }, lines: [], modelId: "grok_imagine_video_15_vulcano", previousShotLastFrameUrl: "https://x/a-last.png" });
   assert.ok(Array.isArray((r.payload as Record<string, unknown>).reference_images));
@@ -144,7 +142,7 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   assert.equal(res.blockedMessage, undefined);
   assert.equal(res.payload.frame_image_url, "https://x/start.png");
   assert.equal(res.payload.last_frame, "https://x/end.png");
-  assert.ok(Array.isArray(res.payload.reference_images) && (res.payload.reference_images as unknown[]).length > 0, "las referencias van siempre");
+  assert.equal(res.payload.reference_images, undefined, "sin imágenes de referencia: solo image + last_frame (+ voces)");
   assert.equal(res.debug.mode, "first_last");
   // Sin imagen final: bloqueado, sin llamar a nadie.
   const g2 = graphWith({ transition: "cut", generation_mode: "first_last", start_frame_url: "https://x/start.png" });

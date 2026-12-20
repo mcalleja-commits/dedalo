@@ -520,7 +520,8 @@ const KLING_V4_REF_VULCANO_WIRO: R2VModelEntry = {
   image: { field: "inputImageReference", template: "@image_{n}", start: 1, max: 10, format: "url", via: "extra_params" },
   // SIN regla de audio a propósito: `inputAll` (voces, `@voice_n`, hasta 3, en extra_params) falla en
   // Wiro con «Task failed with pexit=1» (dos intentos el 16-12-2026 con 3 clips MP3 de 5,8-7,2 s de un
-  // solo hablante; el mismo plano sin voces sale bien). La voz se describe en el prompt.
+  // solo hablante; el mismo plano sin voces sale bien). Tercer fallo igual el 17-12-2026 en Start & end
+  // frame con solo inputImage + inputImageLast + inputAll (sin referencias). La voz se describe en el prompt.
   supportsFirstFrame: false,
   // inputImage + inputImageLast. Sin referencias (1.ª prueba, 16-12-2026) respetó inicio y final; CON
   // referencias (2.ª, dos intentos) llega al final pero no abre en el inicio → no se ofrece.

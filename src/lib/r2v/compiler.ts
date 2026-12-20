@@ -296,9 +296,9 @@ export function compileShot(opts: {
   previousShotLastFrameUrl?: string | null;
   /**
    * Modo Start & end frame: el clip va de una imagen inicial a una final (las pone quien envía, no el
-   * compilador, como `image` + `last_frame`). Las referencias de imagen y de voz van SIEMPRE, igual que
-   * en Omni Reference: el modo solo añade los dos fotogramas. Cambia que el inicio no es el encadenado
-   * (no desplaza la numeración de etiquetas) y que no se pide «mantener la pose» del plano anterior.
+   * compilador, como `image` + `last_frame`). Solo viajan los dos fotogramas y las voces de referencia:
+   * ninguna imagen de referencia (fichas, localización, objetos). El inicio no es el encadenado y no se
+   * pide «mantener la pose» del plano anterior.
    */
   firstLast?: boolean;
   /**
@@ -343,8 +343,11 @@ export function compileShot(opts: {
   const mentionText = [shot.description ?? "", ...orderedLines.map((l) => l.text)].join("\n");
   const mentions = extractMentions(mentionText);
   const built = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
-  const refs: ReferencePlanItem[] = built.items;
-  const refWarnings = splitWarnings(built.warnings);
+  // Start & end frame: solo los dos fotogramas (`image` + `last_frame`) y las voces; ninguna imagen de
+  // referencia (fichas, localización, objetos). Los @alias quedan como nombres en el prompt y la falta de
+  // una ficha no bloquea: el aspecto lo fijan los dos fotogramas.
+  const refs: ReferencePlanItem[] = firstLast ? built.items.map((r) => ({ ...r, tag: null, url: null })) : built.items;
+  const refWarnings = firstLast ? { blockers: [], warnings: [] } : splitWarnings(built.warnings);
 
   const aliasMap: Record<string, string> = {};
   for (const r of refs) if (r.alias && r.tag) aliasMap[r.alias] = r.tag;

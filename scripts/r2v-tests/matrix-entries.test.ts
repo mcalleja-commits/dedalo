@@ -66,7 +66,7 @@ async function bodyFor(provider: string, model: string, mode: "r2v" | "first_las
 const tag = (template: string, n: number) => template.replace("{n}", String(n));
 let checked = 0;
 
-/** Referencias (imágenes + voz) y sus etiquetas: iguales en Omni Reference y en Start & end frame. */
+/** Referencias (imágenes + voz) y sus etiquetas en Omni Reference. */
 function checkRefs(where: string, entry: NonNullable<ReturnType<typeof findR2VEntryByNativeModel>>, b: Record<string, unknown>, prompt: string) {
   const img = entry.image!;
   // Las 3 menciones con imagen: beekeeper, maria, apiary → etiquetas desde `start`.
@@ -82,6 +82,26 @@ function checkRefs(where: string, entry: NonNullable<ReturnType<typeof findR2VEn
     const auds = a.via === "extra_params" ? extra[a.field] : b.reference_audios;
     assert.ok(Array.isArray(auds) && auds.length === 1, `${where}: 1 audio de referencia`);
     if (a.format !== "voice_id") assert.equal((auds as string[])[0], "https://cdn.example.com/maria-ref.mp3");
+  } else {
+    assert.equal(b.reference_audios, undefined, `${where}: sin regla de audio no se manda voz`);
+    assert.ok(prompt.includes("Maria's voice:"), `${where}: la voz se describe en texto`);
+  }
+}
+
+/** Start & end frame: ninguna imagen de referencia (ni etiquetas de ficha); las voces, igual que en Omni Reference. */
+function checkVoicesOnly(where: string, entry: NonNullable<ReturnType<typeof findR2VEntryByNativeModel>>, b: Record<string, unknown>, prompt: string) {
+  const img = entry.image!;
+  const extra = (b.extra_params ?? {}) as Record<string, unknown>;
+  for (let i = 0; i < 3; i++) assert.ok(!new RegExp(`${tag(img.template, img.start + i).replace(/[[\]]/g, "\\$&")} is (Beekeeper|Maria|Apiary)`).test(prompt), `${where}: etiqueta de ficha en Start & end: ${prompt}`);
+  if (img.via === "extra_params") assert.equal(extra[img.field], undefined, `${where}: sin ${img.field}`);
+  const refs = (b.reference_images ?? []) as string[];
+  assert.ok(refs.every((u) => /start\.png|end\.png/.test(u)), `${where}: solo fotogramas entre las imágenes: ${JSON.stringify(refs)}`);
+  assert.ok(/Beekeeper/.test(prompt) && /Maria/.test(prompt), `${where}: los nombres siguen en el prompt`);
+  if (entry.audio) {
+    const a = entry.audio;
+    assert.ok(prompt.includes(`Maria speaks using ${tag(a.template, a.start)}`), `${where}: voz ${tag(a.template, a.start)}`);
+    const auds = a.via === "extra_params" ? extra[a.field] : b.reference_audios;
+    assert.ok(Array.isArray(auds) && auds.length === 1, `${where}: 1 audio de referencia`);
   } else {
     assert.equal(b.reference_audios, undefined, `${where}: sin regla de audio no se manda voz`);
     assert.ok(prompt.includes("Maria's voice:"), `${where}: la voz se describe en texto`);
@@ -127,38 +147,28 @@ for (const p of listJsonVideoProviders()) {
     const fb = f.body;
     const fextra = (fb.extra_params ?? {}) as Record<string, unknown>;
     const fprompt = String(fb.prompt);
-    if (p.provider === "wiroai" && entry) {
-      // Wiro: su ImageToVideo no lleva referencias → TextToVideo con los fotogramas aparte (packWiroFirstLastWithRefs).
-      assert.equal(f.route, "model/TextToVideo", `${where}: Start & end frame con referencias va por TextToVideo en Wiro`);
+    // Start & end frame = SOLO image (inicio) + last_frame (final) + voces de referencia: ninguna ficha.
+    if (entry) checkVoicesOnly(where, entry, fb, fprompt);
+    else assert.equal(fb.reference_images, undefined, `${where}: modelo sin referencias`);
+    const wiroPacked = p.provider === "wiroai" && !!entry?.audio;
+    if (wiroPacked) {
+      // Wiro: su ImageToVideo no lleva voces → TextToVideo con los fotogramas aparte (packWiroFirstLastWithRefs).
+      assert.equal(f.route, "model/TextToVideo", `${where}: Start & end frame con voces va por TextToVideo en Wiro`);
       assert.equal(fb.image, undefined, `${where}: sin image (sería inputImage)`);
       assert.equal(fb.last_frame, undefined, `${where}: sin last_frame suelto`);
-      const img = entry.image!;
+      const img = entry!.image!;
       if (img.via === "extra_params") {
-        checkRefs(where, entry, fb, fprompt);
         assert.deepEqual(fextra.inputImage, ["https://cdn.example.com/start.png"], `${where}: inputImage = [inicio]`);
         assert.deepEqual(fextra.inputImageLast, ["https://cdn.example.com/end.png"], `${where}: inputImageLast = [final]`);
-        // Kling: los fotogramas se numeran detrás de las 3 referencias y el prompt lo dice.
-        if (entry.framesTaggedAfterRefs) {
-          assert.ok(fprompt.startsWith(`${tag(img.template, img.start + 3)} is the first frame of the video`), `${where}: ${fprompt}`);
-          assert.equal(fprompt.includes(`${tag(img.template, img.start + 4)} is its last frame`), entry.framesTaggedAfterRefs === "first_last", `${where}: último fotograma solo si el modelo lo admite`);
-        } else {
-          assert.ok(!/is the first frame of the video/.test(fprompt), `${where}: sin frase de fotogramas`);
-        }
       } else {
-        // Sin campo de fotogramas: inicio y final DETRÁS de las 3 referencias, sin desplazar sus etiquetas.
-        const refs = fb.reference_images as string[];
-        assert.equal(refs.length, 5, `${where}: 3 referencias + inicio + final`);
-        assert.deepEqual(refs.slice(3), ["https://cdn.example.com/start.png", "https://cdn.example.com/end.png"]);
-        assert.ok(fprompt.startsWith(`${tag(img.template, img.start + 3)} is the first frame of the video and ${tag(img.template, img.start + 4)} is its last frame.`), `${where}: ${fprompt}`);
-        checkRefs(where, entry, { ...fb, reference_images: refs.slice(0, 3) }, fprompt);
+        // Sin campo de fotogramas: inicio y final son las únicas imágenes (Image 1 y 2) y el prompt lo dice.
+        assert.deepEqual(fb.reference_images, ["https://cdn.example.com/start.png", "https://cdn.example.com/end.png"], `${where}: solo inicio + final`);
+        assert.ok(fprompt.startsWith(`${tag(img.template, img.start)} is the first frame of the video and ${tag(img.template, img.start + 1)} is its last frame.`), `${where}: ${fprompt}`);
       }
     } else {
       assert.equal(f.route, "model/ImageToVideo", `${where}: Start & end frame va por ImageToVideo`);
       assert.equal(fb.image, "https://cdn.example.com/start.png", `${where}: image = inicio`);
       assert.equal(fb.last_frame, "https://cdn.example.com/end.png", `${where}: last_frame = final`);
-      // Las referencias van SIEMPRE: Start & end frame = Omni Reference + image + last_frame.
-      if (entry) checkRefs(where, entry, fb, fprompt);
-      else assert.equal(fb.reference_images, undefined, `${where}: modelo sin referencias`);
       if (p.provider === "wiroai") assert.equal(fextra.inputImageLast, "https://cdn.example.com/end.png", `${where}: inputImageLast en extra_params`);
     }
     assert.ok(!/holding the exact pose/i.test(fprompt), `${where}: sin pose mantenida en Start & end frame`);
