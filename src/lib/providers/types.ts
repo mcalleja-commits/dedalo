@@ -9,6 +9,8 @@ import type { GenerationMode } from "@/lib/types";
 export interface SubmitResult {
   extId: string;
   cost?: number; // coste estimado en USD si ya se conoce
+  /** Petición exacta enviada al proveedor (ruta + cuerpo, sin credenciales): se guarda en `Job.request_debug`. */
+  request?: { route: string; body: Record<string, unknown> };
 }
 
 /** Estado de un job al pollear. */

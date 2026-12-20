@@ -27,9 +27,17 @@ export function previousShotInNode(shot: Shot, shots: Shot[]): Shot | null {
   return idx > 0 ? siblings[idx - 1] : null;
 }
 
-/** Firma del guion de un plano (descripción + líneas): si cambia, la comprobación guardada ya no vale. */
-export function scriptHash(shot: Shot, lines: DialogueLine[]): string {
-  const text = [shot.description ?? "", ...lines.map((l) => `${l.character_id ?? l.speaker ?? ""}:${l.text}`)].join("\n");
+/**
+ * Firma de lo que se comprueba (descripción, línea de tiempo y líneas del plano, y el «así termina» del
+ * anterior, que es contra lo que el verificador compara): si cambia, la comprobación guardada ya no vale.
+ */
+export function scriptHash(shot: Shot, lines: DialogueLine[], prev?: Pick<Shot, "last_frame_context"> | null): string {
+  const text = [
+    shot.description ?? "",
+    ...(shot.timeline ?? []).map((b) => `${b.from}-${b.to}:${b.action}`),
+    ...lines.map((l) => `${l.character_id ?? l.speaker ?? ""}:${l.text}`),
+    prev?.last_frame_context ? `prev:${prev.last_frame_context}` : "",
+  ].join("\n");
   return createHash("sha1").update(text).digest("hex").slice(0, 16);
 }
 
@@ -94,14 +102,21 @@ function aliasesToNames(text: string, graph: SeriesGraph): string {
 }
 
 /** Saca el primer objeto JSON del texto (tolera vallas de código o texto alrededor). */
-function parseJsonObject(text: string): Record<string, unknown> | null {
+export function parseJsonObject(text: string): Record<string, unknown> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
   try {
     return JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
   } catch {
-    return null;
+    // JSON casi válido (una comilla sin escapar, un texto cortado): rescata los dos campos a mano.
+    const str = (re: RegExp) => text.match(re)?.[1]?.replace(/\\"/g, '"').trim() ?? null;
+    const observed =
+      str(/"observed_state"\s*:\s*"([\s\S]*?)"\s*,\s*"conflicts"/) ?? str(/"observed_state"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    if (!observed) return null;
+    const list = text.match(/"conflicts"\s*:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+    const conflicts = Array.from(list.matchAll(/"((?:[^"\\]|\\.)*)"/g)).map((m) => m[1].replace(/\\"/g, '"').trim());
+    return { observed_state: observed, conflicts };
   }
 }
 
@@ -147,6 +162,9 @@ export async function checkContinuity(opts: {
     `Previous clip, planned ending: ${prev.last_frame_context ? aliasesToNames(prev.last_frame_context, graph) : "(not written)"}`,
     `Next clip characters: ${names(shot.character_ids)}`,
     `Next clip action (${shot.duration_seconds}s): ${aliasesToNames(shot.description ?? "", graph)}`,
+    ...(shot.timeline?.length
+      ? ["Next clip timeline:", ...shot.timeline.map((b) => `- ${b.from}-${b.to} s: ${aliasesToNames(b.action, graph)}`)]
+      : []),
     ...(shot.camera_motion ? [`Next clip camera: ${shot.camera_motion}`] : []),
     ...(lines.length
       ? ["Next clip spoken lines, in order:", ...lines.map((l) => `- ${graph.characters.find((c) => c.id === l.character_id)?.name ?? l.speaker ?? "Narrator"}: "${l.text}"`)]
@@ -160,7 +178,7 @@ export async function checkContinuity(opts: {
     const parsed = parseJsonObject(out.text);
     const observed = typeof parsed?.observed_state === "string" ? parsed.observed_state.trim() : "";
     if (!observed) {
-      console.warn(`[continuidad] respuesta sin observed_state (stop=${out.stopReason}): ${out.text.slice(0, 200)}`);
+      console.warn(`[continuidad] respuesta sin observed_state (stop=${out.stopReason}): ${out.text.slice(0, 600)}`);
       return null;
     }
     const conflicts = Array.isArray(parsed?.conflicts) ? parsed!.conflicts.filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
@@ -168,7 +186,7 @@ export async function checkContinuity(opts: {
       frame_url: frameUrl,
       observed_state: observed,
       conflicts,
-      script_hash: scriptHash(shot, lines),
+      script_hash: scriptHash(shot, lines, prev),
       model: out.model,
       cost_usd: Number(out.costUsd.toFixed(4)),
       checked_at: new Date().toISOString(),
@@ -195,7 +213,7 @@ export async function ensureContinuityCheck(opts: {
   const prev = previousShotInNode(shot, graph.shots);
   if (!prev) return null;
   const saved = shot.continuity_check;
-  if (saved && saved.frame_url === frameUrl && saved.script_hash === scriptHash(shot, lines)) return saved;
+  if (saved && saved.frame_url === frameUrl && saved.script_hash === scriptHash(shot, lines, prev)) return saved;
   const fresh = await checkContinuity({ graph, shot, lines, prev, frameUrl });
   if (!fresh) return null;
   await opts.updateShot(shot.id, { continuity_check: fresh });

@@ -204,6 +204,18 @@ Si mencionas un `@alias` que no existe en el inventario de la serie (typo, o un 
 has creado), vuelve como aviso en la respuesta de `plan_shots`/`update_shot`. No lo ignores: crea el
 elemento que falta o corrige el alias.
 
+**Solo lo que la descripción nombra con `@alias` lleva imagen de referencia.** El compilador adjunta las
+fichas de los elementos que la descripción menciona con `@alias`, y nada más: ni los de toda la escena, ni
+los que estén en `characters` sin nombrar, ni los que solo aparecen en `timeline`. Tampoco cuenta a esos
+en el recuento de personajes. Así:
+
+- Si alguien **se ve** en el clip, nómbralo con su `@alias` en la descripción.
+- Si **no se ve** (está fuera de cuadro, solo se le oye), no lo nombres con `@alias` ni lo pongas en
+  `characters`: escribe *"alguien fuera de cuadro"*. Así no llega su ficha y el modelo no lo pinta.
+- Un plano sin personajes (establecimiento, paisaje) solo lleva la imagen del lugar.
+
+El compilador avisa si un personaje está en `characters` o en `timeline` sin `@alias` en la descripción.
+
 ### Vestuario en cada clip
 
 Lo decides **tú, al planificar, a partir de lo que cuenta el clip**; no se lo preguntes al usuario. El
@@ -241,33 +253,103 @@ No hay un texto de contexto aparte: la coherencia entre los clips de una escena 
 
 `description` es **la descripción de la escena**: lo que ve el usuario en el clip, y **nada más**. Es
 corta y se lee como una escena, no como un prompt técnico. Todo lo demás va en su propio campo, y el
-compilador lo añade al prompt en el sitio que mejor funciona.
+compilador lo añade al prompt en su sección.
 
-Español, un solo párrafo, en este orden:
+### Antes de escribir: la intención del plano (solo para ti)
+
+Antes de cada clip, decide en una frase **para qué existe**: qué tiene que sentir o entender el
+espectador cuando acabe (*"que veamos que Ofión oculta algo"*, *"que el santuario impresione"*). No se
+escribe en ningún campo, pero gobierna todo lo demás: el encuadre, la cámara, quién está en primer
+término, qué gesto se ve y en qué segundo. Un clip sin intención clara sale bonito y plano: es lo que
+separa una serie profesional de un vídeo generado.
+
+### La descripción: español, un solo párrafo, en este orden
 
 1. **El encuadre**, al empezar: *"Plano medio de…"*, *"Primer plano de…"*, *"Gran plano general
    de…"*. Es parte de la escena: dice qué ve el usuario.
-2. **Quién y dónde**, con sus `@alias` y el sitio de cada uno en el plano (izquierda, centro, derecha;
-   de pie o sentado).
-3. **La acción**, concreta y física.
-4. **Los objetos que importan**, contados si el diálogo depende de ellos.
-5. **El lugar, el momento del día y la luz**, con **las mismas palabras** en todos los clips de la
+2. **La composición vertical por capas** (formato 9:16): qué hay en **primer término**, en el **término
+   medio** y al **fondo**. La profundidad es lo que hace que un plano parezca cine: un hombro o una
+   columna desenfocada delante, el personaje en medio, el lugar detrás. Deja libre el **tercio inferior**
+   (ahí irán los subtítulos en el montaje) y no pongas caras ni objetos clave pegados a los bordes.
+3. **Quién y dónde** (*blocking*), con sus `@alias` y el sitio de cada uno: izquierda, centro, derecha;
+   delante o detrás; de pie o sentado; hacia dónde mira cada uno (a quién, a qué).
+4. **La acción y la interpretación**, concreta y física: no *"está nervioso"* sino *"aprieta la taza con
+   las dos manos y evita mirarla"*. Un gesto pequeño y visible vale más que un adjetivo.
+5. **Los objetos que importan**, contados si el diálogo depende de ellos.
+6. **El lugar, el momento del día y la luz**, con **las mismas palabras** en todos los clips de la
    misma escena (punto 5), y el **estado de la ropa** si cambia (mojada, rota, manchada): el vestuario
-   en sí lo fija `wardrobe`.
-6. El **sonido** propio del clip (ambiente, efecto). La música general la añade el backend.
-7. En un clip que se va a encadenar, **cómo termina la acción** (*"en los dos últimos segundos se queda
-   inmóvil, mirándola"*). En el clip encadenado, la acción **parte del «así termina» del anterior** (ver
-   relación A): nada de entradas de quien ya está en cuadro.
+   en sí lo fija `wardrobe`. La hora del día **se describe con lo que se ve**, no solo con la palabra:
+   *"amanecer: sol bajo tocando el horizonte, cielo naranja y rosa, sombras muy largas, el mar aún
+   oscuro"*. Una palabra suelta («amanecer») pierde frente a la luz base del estilo y frente a la luz de
+   la imagen de la localización (que suele ser de día): el 20-12-2026 un «amanecer dorado» salió a
+   mediodía. Si la hora importa, repítela también en el «así termina».
 
-**Lo que NO va en la descripción**, porque tiene su campo y el compilador lo pone delante:
+**No escribas segundos** en la descripción («en los dos últimos segundos…»): el orden de lo que pasa va
+en `timeline` y cómo queda el final en `last_frame_context`. Tampoco el **sonido** (va en `sound`) ni
+ningún **rótulo** o texto en pantalla (va en `on_screen_text`).
+
+### La línea de tiempo (`timeline`): qué pasa y cuándo
+
+Cada clip lleva **de 2 a 4 tramos** que cubren su duración, sin huecos: `{from, to, action}` en segundos.
+Cada tramo es **una acción visible** (un gesto, un movimiento, una reacción), con los `@alias` de quien
+la hace:
+
+```
+0-2:  @aristeo deja la taza sobre la mesa y levanta la vista hacia @castor.
+2-5:  @castor se inclina hacia delante, apoyando los codos, con media sonrisa.
+5-7:  @aristeo aparta la mirada hacia el templo del fondo.
+```
+
+- **Nada de diálogo en los tramos**: las frases van en `lines`. Pero sí **escribe en el tramo que alguien
+  habla**, con un verbo (*dice*, *contesta*, *grita*, *susurra*) y sin la frase: *"2-5: @castor se inclina
+  hacia @ofion y le dice algo con la boca llena"*. El compilador hace caer cada frase en el tramo en que
+  su personaje habla (si no lo hay, en el que protagoniza): así lo que se dice coincide con lo que se ve.
+- El último tramo **termina en el «así termina»** (`last_frame_context`).
+- En un clip encadenado, el primer tramo **parte del estado inicial**: nadie entra ni se sienta si ya
+  estaba.
+- Con cámara en movimiento, el movimiento acompaña a los tramos (*"la cámara se acerca mientras…"* va en
+  `camera_motion`, no aquí).
+
+### Rasgos de identidad que entran en la acción: nómbralos con su color
+
+Cuando un tramo hace protagonista a un rasgo de identidad (un ojo que se alza, un pelo que se agita, un
+tatuaje que brilla), **escribe su color en el tramo**: *"@ofion alza su ojo visible, verde esmeralda,
+hacia el higo"*. Sin el color, el modelo lo rellena con el de quien tenga más cerca: el 20-12-2026 el ojo
+verde de Ofión salió ámbar, el color de los ojos de Cástor, que estaba a su lado con el brazo delante.
+
+Lo mismo con los **efectos** que tocan un rasgo (un destello en los ojos, un aura que tiñe el pelo):
+escribe que el efecto **pasa** y el rasgo **vuelve** (*"un destello violeta le cruza la pupila y se apaga;
+su ojo vuelve a verde esmeralda"*), y deja el rasgo normal en el «así termina», nunca *"con un destello en
+la pupila"*. Mejor que el efecto no caiga en el último tramo, para que el final quede limpio para el
+clip siguiente. El compilador ya pide que nadie cambie de ojos, pelo ni ropa, pero lo que escribes en
+el tramo pesa más.
+
+### El sonido (`sound`): efectos y ambiente, nunca música
+
+Una o dos frases con el ambiente y los efectos propios del clip: *"viento entre columnas, gaviotas
+lejanas, el tintineo de una taza al dejarla en la mesa"*. **Nunca música**: la música, los rótulos, los
+títulos y los subtítulos van en el **montaje del episodio** (postproducción). El compilador añade siempre
+«sin música de fondo».
+
+### El rótulo (`on_screen_text`): nunca dentro del clip
+
+Si el clip necesita un texto en pantalla (*«GRECIA · SANTUARIO DEL EGEO»*, una fecha, un nombre),
+escríbelo en `on_screen_text`. **No se envía al modelo** (los modelos escriben mal el texto y luego no se
+puede corregir): se incrusta en el montaje. En la descripción, a lo sumo, deja el hueco limpio (*"cielo
+despejado en el tercio superior"*). El compilador pide siempre «sin texto en pantalla».
+
+### Lo que NO va en la descripción
 
 | No escribas en la descripción | Va en | Dónde lo pone el compilador |
 |---|---|---|
-| El estilo visual, la época, «anime», «fotorrealista» | `set_visual_style` (de la serie) | Al principio de cada clip |
-| El movimiento de cámara («travelling», «cámara fija», «zoom», «paneo») | `camera_motion` | Justo detrás del estilo |
-| La pose mantenida del clip encadenado | — (la añade él si hay fotograma del anterior) | Antes de la descripción |
-| Diálogo y voz en off | `lines` | Después de la descripción |
-| El «así termina» | `last_frame_context` | En el clip siguiente, como estado inicial |
+| El estilo visual, la época, «anime», «fotorrealista» | `set_visual_style` (de la serie) | VISUAL STYLE, al principio de cada clip |
+| El movimiento de cámara («travelling», «cámara fija», «zoom», «paneo») | `camera_motion` | CAMERA, justo detrás del estilo |
+| La pose mantenida del clip encadenado | — (la añade él si hay fotograma del anterior) | START STATE |
+| El orden de lo que pasa, los segundos | `timeline` | TIMELINE, detrás de la escena |
+| El «así termina» | `last_frame_context` | END STATE de este clip, y START STATE del siguiente continue |
+| Diálogo y voz en off | `lines` | DIALOGUE / VOICE-OVER |
+| Ambiente y efectos de sonido | `sound` | SOUND (siempre sin música) |
+| Rótulos, títulos, subtítulos | `on_screen_text` | No se envía: se incrusta en el montaje |
 | Etiquetas de modelo (`Image 1`, `<IMAGE_0>`), el idioma, «misma cara que la referencia» | — | Las pone él |
 
 El encuadre dice **qué se ve** y va en la descripción; el movimiento dice **qué hace la cámara** y va
@@ -275,7 +357,11 @@ en `camera_motion`. La cámara va **justo detrás del estilo** porque los modelo
 final: el 16/17-12-2026, el mismo clip con «truck right» en Seedance 2.5 Reference hizo el movimiento
 con la cámara detrás del estilo y se quedó quieto con la cámara detrás de la descripción. Si la
 descripción trae el movimiento («travelling», «cámara fija», «zoom»…), el compilador avisa: quítalo, o
-se contradirá con `camera_motion`.
+se contradirá con `camera_motion`. Si trae un rótulo, también avisa: pásalo a `on_screen_text`.
+
+**La cámara, motivada.** Cada movimiento tiene un porqué ligado a la intención del plano: se acerca
+cuando crece la tensión o alguien descubre algo; se aleja para aislar o revelar; acompaña a quien se
+mueve; se queda fija cuando lo importante es la interpretación. Un movimiento sin motivo distrae.
 
 ### Lo que se ve debe cuadrar con lo que se dice
 
@@ -315,29 +401,37 @@ puede salir con otro estilo: fotorrealista en una serie de anime, por ejemplo.
 ## 7. Apertura y cierre del episodio
 
 - **Episodio 1** (y cualquier cambio fuerte de mundo): abre con **1-2 clips de establecimiento** (un plano
-  general del lugar, luego el interior) con **rótulo de lugar/época** y **voz en off**. Sin diálogo de boca.
+  general del lugar, luego el interior) con **voz en off** y el **rótulo de lugar/época en
+  `on_screen_text`** (se incrusta en el montaje, nunca en el clip). Sin diálogo de boca.
+- **Engancha en los 3 primeros segundos**: el primer clip abre ya con imagen fuerte y movimiento; nada
+  de arranques lentos ni negros.
 - **Último clip:** el cliffhanger. Corta en el pico de tensión, idealmente en un primer plano o una
   revelación a medias. Si el episodio lleva decisión, el último clip prepara la pregunta.
 
 ## Qué escribes tú y qué monta el compilador
 
-Tú escribes `description` (la escena con su encuadre, con `@alias`), `camera_motion`,
-`last_frame_context`, `lines`, `requires_lip_sync`, `audio_mode` y `wardrobe`. El compilador arma el
-prompt final en este orden:
+Tú escribes `description` (la escena con su encuadre, capas y blocking, con `@alias`), `camera_motion`,
+`timeline`, `last_frame_context`, `sound`, `on_screen_text`, `lines`, `requires_lip_sync`, `audio_mode`
+y `wardrobe`. El compilador arma el prompt final **por secciones con título**, y cada una solo aparece si
+aporta algo al clip (a un clip sin personajes no se le habla de personajes ni de voces):
 
-1. cabecera de identificación de referencias y voces;
-2. el **estilo visual** guardado de la serie;
-3. el **movimiento de cámara** (`camera_motion`);
-4. en un continue, el **estado inicial** (el fotograma real comprobado o tu «así termina» del clip
-   anterior, con «nadie entra ni aparece dos veces») y la pose mantenida si el clip lleva el fotograma
-   del anterior;
-5. el **recuento**: quién sale, una sola vez cada uno;
-6. tu descripción, con cada `@alias` sustituido por el nombre y la etiqueta del modelo;
-7. el diálogo o la voz en off, construido desde `lines`: cada réplica atada a la cara y a la voz de quien
-   la dice, y con su turno en segundos si hay varias;
-8. la línea de idioma (`series.language`), el orden de turnos, quién no habla (boca cerrada) y que no
-   haya más habla;
-9. el pie de consistencia y de estilo, y la música.
+1. **REFERENCES**: qué es cada imagen adjunta y qué debe conservar de ella (cara y ropa de un personaje;
+   arquitectura de un lugar, sin copiar su encuadre; forma y color de un objeto) y qué voz usa cada uno;
+2. **VISUAL STYLE**: el estilo guardado de la serie, solo lo que toca al clip (cómo se dibujan los
+   personajes y sus efectos, solo si salen personajes);
+3. **CAMERA**: `camera_motion`;
+4. **START STATE** (solo en un continue): el fotograma real comprobado o tu «así termina» del clip
+   anterior, con «nadie entra ni aparece dos veces», y la pose mantenida si lleva el fotograma;
+5. **SCENE**: el recuento (quién sale, una sola vez cada uno) y tu descripción, con cada `@alias`
+   sustituido por el nombre y la etiqueta del modelo;
+6. **TIMELINE**: tus tramos, en segundos;
+7. **END STATE**: tu «así termina»;
+8. **DIALOGUE / VOICE-OVER**: cada réplica atada a la cara y a la voz de quien la dice, en su segundo
+   (alineada con el tramo que nombra a quien habla), más el idioma, el orden de turnos, quién no habla
+   (boca cerrada) y que no haya más habla;
+9. **SOUND**: tu `sound` y «sin música de fondo»;
+10. **CONSTRAINTS**: toma única sin cortes, sin texto en pantalla, misma cara y ropa de principio a fin,
+    y lo que el estilo pide evitar.
 
 Nunca escribas tú etiquetas de modelo (`Image 1`, `<IMAGE_0>`, `@Image1`, `Audio 1`), ni dupliques el
 diálogo en `description`, ni restates el idioma o la voz — el compilador ya lo hace. Detalle completo,
@@ -348,7 +442,7 @@ la sección «Debug · payload» del clip o con `dry_run`.
 
 | Campo | Qué poner |
 |---|---|
-| `description` | Solo la descripción de la escena, empezando por el encuadre (punto 6), con `@alias` para mencionar elementos. Es lo que ve el usuario |
+| `description` | Solo la descripción de la escena: encuadre, capas (primer término, medio, fondo), quién está dónde y mirando a qué, la acción y la luz (punto 6), con `@alias`. Sin segundos, sonido ni rótulos. Es lo que ve el usuario |
 | `duration_seconds` | Dentro de los límites del modelo, según la acción y el texto |
 | `characters` / `location` / `props` | Nombres exactos de los elementos que salen (o déjalos a las `@menciones` de la descripción) |
 | `wardrobe` | Solo para personajes con vestuarios alternativos: cuál lleva cada uno (dos si se transforma) |
@@ -356,7 +450,10 @@ la sección «Debug · payload» del clip o con `dry_run`.
 | `transition` | `continue` (encadenado) o `cut` |
 | `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
 | `lines` | Las intervenciones habladas del clip |
-| `last_frame_context` | «Así termina»: cómo queda el último fotograma (quién, dónde, postura, objetos contados). En todos los clips; el siguiente continue parte de aquí |
+| `timeline` | 2-4 tramos `{from, to, action}` que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
+| `last_frame_context` | «Así termina»: cómo queda el último fotograma (quién, dónde, postura, mirada, objetos contados). En todos los clips; el siguiente continue parte de aquí |
+| `sound` | Ambiente y efectos del clip, sin música |
+| `on_screen_text` | Rótulo o texto en pantalla (lugar, fecha). No se envía al modelo: se incrusta en el montaje |
 | `audio_mode` | `"model"` (por defecto, voz generada desde el texto) o `"references"` (voz real de quien habla, si el modelo la admite). Ver `references/14-dialogo-y-voz.md` |
 
 `plan_shots` **reemplaza** todos los clips del episodio: pasa siempre la lista completa. Para corregir
@@ -386,3 +483,53 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 - Escribir en la descripción el estilo o el movimiento de cámara («Plano medio fijo, cámara
   estática…», «travelling de avance…»): van en `set_visual_style` y `camera_motion`, y si además están
   en el texto se contradicen. El encuadre («Plano medio de…») sí va en la descripción.
+- Escribir en la descripción el sonido, los segundos o un rótulo: van en `sound`, `timeline` y
+  `on_screen_text`. Un rótulo dentro del clip sale con letras inventadas y no se puede corregir.
+- Pedir música en un clip: va en el montaje del episodio.
+- Un clip sin `timeline`, o con un solo tramo: el modelo reparte la acción a su aire y el final no
+  coincide con el «así termina».
+- Diálogo dentro de los tramos de `timeline`: se duplica con `lines`.
+- Composición plana: todo en un mismo término, sin nada delante ni detrás, o caras en el tercio inferior
+  (donde irán los subtítulos).
+- Interpretación con adjetivos («está triste») en vez de gestos visibles («baja la mirada y suelta la
+  taza»).
+- En un primer plano que habla, describir la frase como «en voz baja», «entre dientes» o «con media
+  sonrisa» sin decir que mueve la boca: el modelo la dice con los labios casi cerrados (pasó el
+  20-12-2026 con la amenaza de Ofión). Escribe en el tramo que **mueve los labios** al hablar
+  (*"@ofion le dice su amenaza moviendo despacio los labios, con media sonrisa fría"*). El compilador
+  avisa si falta.
+- Escribir la hora del día con una sola palabra («al amanecer»): sale con la luz base del estilo.
+- Un tramo que hace protagonista a un rasgo (ojos, pelo) sin su color, o un efecto sobre ese rasgo sin
+  escribir que pasa y el rasgo vuelve: sale con el color de otro personaje o del efecto.
+
+## Detalle que el QA exige (escríbelo a la primera)
+
+El QA de la escena (`15-qa-escena.md`) avisa de todo lo que el modelo de vídeo tendría que adivinar. Un
+clip bien planificado sale del QA **sin bloqueos ni avisos**. Antes de entregar cada clip, comprueba:
+
+1. **El sol y la luz tienen sitio.** No basta con la hora: di dónde está el sol respecto al encuadre
+   («bajo, a la izquierda, ilumina de lado el acantilado») y mantenlo igual en los tramos y en el «así
+   termina». Un reflejo en el agua solo se ve si la cámara mira hacia el sol.
+2. **Cada mano tiene dueño.** Si alguien sostiene algo y hace otra cosa (toser, coger, señalar), di con
+   qué mano lo hace y que no suelta lo que lleva en la otra («tose golpeándose el pecho con la mano
+   izquierda, sin soltar el pan de la derecha»). Igual con los ojos abiertos o cerrados.
+3. **Cada personaje en cuadro hace algo en cada tramo.** Sin acción se queda congelado o improvisa.
+   Basta con una línea: «@aristeo los mira sonriendo con la boca cerrada».
+4. **Quien no habla tiene la boca cerrada.** Risas en silencio con la boca cerrada mientras otro habla.
+   Nada de «se queda con la boca abierta» mientras habla otro: el modelo le pone la frase a él.
+5. **Los cambios de postura son graduales y empiezan donde acaba el anterior.** Si el fotograma inicial
+   es una risa abierta, el primer tramo dice cómo se va cerrando («sigue riéndose en silencio y va
+   cerrando la boca»), no la cambia de golpe.
+6. **El final está al alcance de la cámara.** El encuadre de la descripción es el de INICIO; el
+   movimiento de cámara tiene que poder llevarlo al encuadre del «así termina» en el tiempo que dura.
+   Un empuje «casi imperceptible» apenas cambia el encuadre: para pasar de plano medio corto a primer
+   plano hace falta un empuje lento pero visible. Lo que debe salir de cuadro al final, dilo.
+7. **Cada sonido tiene su acción y su momento.** Un sonido que nadie hace en un tramo sobra (o añade la
+   acción). Un sonido que el modelo podría dibujar (un siseo de serpiente) lleva «fuera de cuadro; no
+   se ve ninguna serpiente». Si algo cambia en el sonido («los pájaros se callan»), di cuándo.
+8. **Cada frase cabe en su tramo** (~2,5 palabras/s más 0,2 s de entrada): si no, alarga el tramo o
+   acorta la frase. En un `continue`, el primer tramo dura al menos 1 s (la pose se mantiene un segundo).
+9. **Los colores de la escena mandan sobre la paleta.** La paleta y la luz del estilo son la base; si la
+   escena es un amanecer o una noche, sus colores se dicen en la descripción y no se contradicen en
+   ningún tramo.
+

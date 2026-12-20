@@ -1,5 +1,10 @@
 import { getRepo } from "@/lib/repo";
-import { resolveEffectiveProduction, buildShotActionText } from "@/lib/production";
+import { resolveEffectiveProduction, buildShotJobData } from "@/lib/production";
+import { listAllProviderCapabilities } from "@/lib/providers";
+import { buildVulcanoVideoRequest } from "@/lib/providers/vulcano";
+import { assembleR2VJobPayload, firstLastFrames } from "@/lib/jobs/submit";
+import type { JobPayload } from "@/lib/providers/types";
+import { savedReviewFor } from "@/lib/scene-qa";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { compileShot, planVoices, shotSpeakers, type CompiledShot, type VoicePlanItem } from "@/lib/r2v/compiler";
 import { startStateFor } from "@/lib/continuity-check";
@@ -25,14 +30,14 @@ interface PreviewOverrides {
 /** Forma mínima cuando el modelo efectivo no tiene reglas R2V: sigue el flujo normal (i2v/t2v de siempre). */
 interface LegacyPreview {
   transport: "legacy";
-  prompt: string;
-  payload: null;
+  /** El flujo antiguo resuelve el fotograma al enviar: su cuerpo exacto solo se ve en «Último envío». */
+  request: null;
   refs: [];
   warnings: [];
   blockers: [];
-  voiceCheck: null;
   /** Quién habla y con qué voz (nada se adjunta: el flujo normal no envía audio de referencia). */
   voices: VoicePlanItem[];
+  line_timings: [];
 }
 
 /**
@@ -95,13 +100,12 @@ export async function POST(
   if (!r2vModel) {
     const legacy: LegacyPreview = {
       transport: "legacy",
-      prompt: buildShotActionText(patchedShot),
-      payload: null,
+      request: null,
       refs: [],
       warnings: [],
       blockers: [],
-      voiceCheck: null,
       voices: planVoices(shotSpeakers(graph, lines), null, false),
+      line_timings: [],
     };
     return Response.json(legacy);
   }
@@ -131,17 +135,38 @@ export async function POST(
     startState: firstLast ? null : startStateFor(patchedShot, graph),
   });
 
-  if (firstLast) {
-    // Lo que se enviaría además del prompt: `image` (inicio) + `last_frame` (final), como en jobs/submit.ts.
-    const start = patchedShot.start_frame_url || previousShotLastFrameUrl || null;
-    const end = patchedShot.end_frame_url || null;
-    const missing = [!start ? "fotograma inicial" : null, !end ? "fotograma final" : null].filter(Boolean);
-    return Response.json({
-      ...compiled,
-      payload: { ...compiled.payload, image: start, last_frame: end },
-      blockers: missing.length ? [...compiled.blockers, `Start & end frame: falta ${missing.join(" y ")}.`] : compiled.blockers,
+  // Frenos antes de gastar: los del compilador (referencias, voces) y, en Start & end frame, los fotogramas.
+  const frames = firstLast ? firstLastFrames(patchedShot, {} as JobPayload, previousShotLastFrameUrl) : null;
+  const missing = frames ? [!frames.start ? "fotograma inicial" : null, !frames.end ? "fotograma final" : null].filter(Boolean) : [];
+  const blockers = missing.length ? [...compiled.blockers, `Start & end frame: falta ${missing.join(" y ")}.`] : compiled.blockers;
+
+  // La petición EXACTA a Vulcano: el mismo camino que el envío real (payload del job → compilado →
+  // adaptador del transporte → cuerpo de `VulcanoVideoProvider`). Otros transportes (directos) no van a Vulcano.
+  let request: { route: string; body: Record<string, unknown> } | null = null;
+  if (compiled.transport.startsWith("vulcano_")) {
+    const caps = await listAllProviderCapabilities().catch(() => null);
+    const job = buildShotJobData("video", { shot: patchedShot, graph, caps });
+    const jobPayload = assembleR2VJobPayload({
+      payload: job.payload as JobPayload,
+      compiled,
+      entry: r2vModel,
+      shot: patchedShot,
+      frames,
+      previousFrame: firstLast ? null : previousShotLastFrameUrl,
     });
+    const { route, body } = buildVulcanoVideoRequest(jobPayload);
+    request = { route, body };
   }
 
-  return Response.json(compiled);
+  return Response.json({
+    transport: compiled.transport,
+    request,
+    blockers,
+    warnings: compiled.warnings,
+    refs: compiled.refs,
+    voices: compiled.voices,
+    line_timings: compiled.line_timings,
+    // QA de la escena: ¿la revisión guardada es de este mismo prompt? (si no, «Revisar escena» otra vez).
+    review_stale: savedReviewFor(graph, patchedShot, compiled.prompt)?.stale ?? null,
+  });
 }

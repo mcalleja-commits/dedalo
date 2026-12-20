@@ -62,8 +62,28 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] Cada clip en el que un personaje lleva un vestuario alternativo lo indica en `wardrobe` (dos
       vestuarios si se transforma) y lo escribe en el texto con las palabras de la ficha.
 - [ ] El clip que sigue a una transformación es un corte (`cut`).
-- [ ] El primer episodio abre con clips de establecimiento, rótulo y voz en off.
+- [ ] El primer episodio abre con clips de establecimiento y voz en off; el rótulo va en
+      `on_screen_text`, nunca en la descripción.
+- [ ] Cada clip tiene `timeline` (2-4 tramos que cubren su duración, sin diálogo) y el último tramo acaba
+      en su «así termina»; el tramo en que alguien habla lo dice con un verbo («@x le contesta»), sin la frase.
+- [ ] Cada clip tiene `sound` (ambiente y efectos) y ninguno pide música: la música va en el montaje.
+- [ ] Ninguna descripción lleva segundos, sonido, rótulos ni movimientos de cámara.
+- [ ] Cada descripción compone en capas (primer término, medio, fondo), dice hacia dónde mira cada
+      personaje y deja libre el tercio inferior.
+- [ ] La hora del día está descrita con lo que se ve (sol, cielo, sombras), no solo con la palabra.
+- [ ] En los tramos donde alguien habla en cuadro, se dice que mueve los labios si la frase es «en voz
+      baja» o «con media sonrisa».
+- [ ] Cada tramo que hace protagonista a un rasgo de identidad (ojos, pelo) dice su color, y ningún
+      efecto lo deja cambiado: el tramo dice que pasa y el «así termina» describe el rasgo normal.
 - [ ] El último clip es el cliffhanger.
+
+## QA de la escena
+
+- [ ] `review_shots` del episodio sin **bloqueos** (ver `references/15-qa-escena.md`). Cada bloqueo se ha
+      enseñado al usuario con su arreglo y se ha corregido (`update_shot` + `review_shots`), o el usuario
+      ha decidido generar igualmente (`ignore_review_blockers` / `ignore_scene_qa`).
+- [ ] Los **avisos** del QA se han contado al usuario (no frenan, pero los decide él).
+- [ ] Ninguna frase sin personaje: la narración la dice el **narrador**, creado como personaje con su voz.
 
 ## Coste
 

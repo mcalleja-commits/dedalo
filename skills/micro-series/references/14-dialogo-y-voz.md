@@ -70,7 +70,7 @@ orden en que se oye. Cada línea tiene:
 | Campo | Qué poner |
 |---|---|
 | `kind` | `"dialogue"` si se ve hablar a un personaje en pantalla, `"narration"` si es voz en off |
-| `character` | Nombre exacto del personaje que habla. Vacío en `narration` sin voz atribuida (narrador genérico) |
+| `character` | Nombre exacto del personaje que habla. En `narration`, el narrador (si lo dejas vacío, se asigna el narrador de la serie) |
 | `text` | El texto exacto que se oye, en `series.language` (ver punto 9) |
 
 El habla va **solo** aquí, nunca también en el texto de `description` (punto 6 de
@@ -117,12 +117,23 @@ sincronía, o mejor, como voz en off).
 
 - Diálogo con lip-sync: cara visible + llaves `{…}` en el texto + `requires_lip_sync: true`.
 - Voz en off: sin llaves, vale sobre cualquier plano, `requires_lip_sync` no aplica (déjalo en `false`).
+- **Que se vea la boca moverse.** El compilador ya pide que quien habla en cuadro abra y mueva la boca,
+  pero la interpretación que escribes puede más: «en voz baja», «entre dientes», «con media sonrisa» o
+  «labios apretados» en el tramo en que habla hacen que diga la frase con la boca cerrada (20-12-2026,
+  primer plano de Ofión). En ese tramo escribe que **mueve los labios** (*"le dice su amenaza moviendo
+  despacio los labios, con media sonrisa fría"*). Si no, el compilador avisa.
 
 ## 5. El narrador es un personaje
 
 En Dedalo no existe una "voz de serie" aparte: la voz en off, si la serie la usa, es un `Character`
-más, con `kind: "narrator"` (por ejemplo, con `alias: "narrador"`). Créalo igual que a cualquier
-personaje la primera vez que la historia necesite voz en off, con `create_character`.
+más, con `kind: "narrator"` (por ejemplo, con `alias: "narrador"`). **Créalo en el paso de personajes**,
+en cuanto veas que el guion tiene voz en off o narrador (no esperes a planificar los clips): con
+`create_character`, y dale su voz en ese mismo turno (`design_character_voice`). El usuario lo
+confirma eligiendo la muestra; dile que puede cambiar la voz cuando quiera desde la ficha.
+
+En `lines`, una narración sin `character` (o con «Narrador») se asigna sola al narrador de la serie. Si
+la serie no tiene narrador, `plan_shots`/`update_shot` avisan y el QA lo marca: sin personaje no hay voz
+de referencia y el modelo se inventa una voz distinta en cada clip.
 
 Un personaje `narrator`:
 
@@ -240,11 +251,16 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
 | `audio_mode` | `"model"` o `"references"` (punto 7) |
 | `wardrobe` | Qué vestuario lleva cada personaje en el clip |
 | `last_frame_context` | «Así termina»: cómo queda el último fotograma (ver `09-planificacion-clips.md`, relación A) |
+| `timeline` | 2-4 tramos en segundos; la frase de cada personaje cae en el tramo en que escribes que habla («@x le contesta») |
+| `sound` | Ambiente y efectos (sin música) |
 
-**Lo que monta el compilador**, en este orden exacto, para el modelo elegido:
+**Lo que monta el compilador**, en este orden exacto y por secciones con título (REFERENCES, VISUAL
+STYLE, CAMERA, START STATE, SCENE, TIMELINE, END STATE, DIALOGUE o VOICE-OVER, SOUND, CONSTRAINTS),
+para el modelo elegido:
 
 1. **Cabecera de identificación**: una línea por cada `@alias` que aparece por primera vez
-   (`"${tag} is ${Nombre}"`) y, si se adjunta una voz real (punto 7), la asociación voz-personaje.
+   (`"${tag} is ${Nombre}: …"`, con lo que debe conservar de ella) y, si se adjunta una voz real
+   (punto 7), la asociación voz-personaje. A un clip no se le habla de personajes que no salen en él.
 2. **El estilo visual** guardado de la serie (`set_visual_style`).
 3. **La cámara** (`camera_motion`), como frase propia, justo detrás del estilo: es donde el modelo la
    obedece (al final la ignora).
@@ -256,12 +272,14 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
    y solo `TAG` las siguientes veces.
 7. **El bloque de diálogo/voz en off**, construido a partir de `lines`. Cada réplica va atada a la cara
    (`the person from TAG`) y a la voz (`with the voice of AUDIO`) de quien la dice. Si hay varias, cada
-   una lleva su turno en segundos (~2,5 palabras/s).
+   una lleva su turno en segundos (~2,5 palabras/s), alineado con el tramo de `timeline` en que
+   escribiste que habla. Antes van tus tramos (TIMELINE) y tu «así termina» (END STATE).
 8. **Una línea de idioma** (de `series.language`), el orden de los turnos y quién no habla (con la boca
    cerrada); la narración, como voz en off que nadie en pantalla vocaliza. Cierra con «No other
    speech.»
-9. **El pie de consistencia** (identidad, vestuario, no reproducir la hoja de referencia), el de estilo
-   y la música (o «No background music.»).
+9. **SOUND**: tu `sound` y siempre «No background music.» (la música va en el montaje).
+10. **CONSTRAINTS**: toma única, sin texto en pantalla, misma cara y ropa de principio a fin, y lo que
+    el estilo pide evitar.
 
 **Nunca hagas tú**:
 

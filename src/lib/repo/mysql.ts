@@ -99,6 +99,8 @@ function mapShot(r: Record<string, unknown>): Shot {
     prop_ids: typeof propIds === "string" ? JSON.parse(propIds) : (propIds ?? null),
     wardrobe_looks: typeof looks === "string" ? JSON.parse(looks) : (looks ?? null),
     continuity_check: typeof r.continuity_check === "string" ? JSON.parse(r.continuity_check) : (r.continuity_check ?? null),
+    timeline: typeof r.timeline === "string" ? JSON.parse(r.timeline) : (r.timeline ?? null),
+    scene_review: typeof r.scene_review === "string" ? JSON.parse(r.scene_review) : (r.scene_review ?? null),
   } as Shot;
 }
 function mapLocation(r: Record<string, unknown>): SeriesLocation {
@@ -412,7 +414,11 @@ export class MysqlRepo implements Repo {
       end_frame_url: i.end_frame_url ?? null,
       last_frame_url: i.last_frame_url ?? null,
       last_frame_context: i.last_frame_context ?? null,
+      timeline: i.timeline ? JSON.stringify(i.timeline) : null,
+      sound: i.sound ?? null,
+      on_screen_text: i.on_screen_text ?? null,
       continuity_check: i.continuity_check ? JSON.stringify(i.continuity_check) : null,
+      scene_review: i.scene_review ? JSON.stringify(i.scene_review) : null,
       reference_audio_urls: i.reference_audio_urls ? JSON.stringify(i.reference_audio_urls) : null,
       transition: i.transition ?? "continue",
       context: i.context ?? null,
@@ -434,8 +440,10 @@ export class MysqlRepo implements Repo {
     //   ALTER TABLE dedalo_shots ADD COLUMN aspect_ratio VARCHAR(16) NULL;
     //   db/migrations/0010_shot_start_end_frames.sql (start_frame_url, end_frame_url)
     //   db/migrations/0011_shot_last_frame_context.sql (last_frame_context, continuity_check)
-    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,start_frame_url,end_frame_url,last_frame_url,last_frame_context,continuity_check,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,audio_mode,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:start_frame_url,:end_frame_url,:last_frame_url,:last_frame_context,:continuity_check,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:audio_mode,:status,:cost_usd,:created_by,:updated_by)`, row);
+    //   db/migrations/0012_shot_timeline_sound_text.sql (timeline, sound, on_screen_text)
+    //   db/migrations/0013_shot_scene_review.sql (scene_review)
+    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,start_frame_url,end_frame_url,last_frame_url,last_frame_context,timeline,sound,on_screen_text,continuity_check,scene_review,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,audio_mode,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:start_frame_url,:end_frame_url,:last_frame_url,:last_frame_context,:timeline,:sound,:on_screen_text,:continuity_check,:scene_review,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:audio_mode,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "shot", row.id, row.series_id, { node_id: row.node_id, order_index: row.order_index });
     return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
   }
@@ -448,6 +456,8 @@ export class MysqlRepo implements Repo {
     if ("prop_ids" in p && p.prop_ids) p.prop_ids = JSON.stringify(p.prop_ids);
     if ("wardrobe_looks" in p && p.wardrobe_looks) p.wardrobe_looks = JSON.stringify(p.wardrobe_looks);
     if ("continuity_check" in p && p.continuity_check) p.continuity_check = JSON.stringify(p.continuity_check);
+    if ("scene_review" in p && p.scene_review) p.scene_review = JSON.stringify(p.scene_review);
+    if ("timeline" in p && p.timeline) p.timeline = JSON.stringify(p.timeline);
     if ("requires_lip_sync" in p) p.requires_lip_sync = p.requires_lip_sync ? 1 : 0;
     if ("clip_stale" in p) p.clip_stale = p.clip_stale ? 1 : 0;
     await updateRow("dedalo_shots", sid, p);

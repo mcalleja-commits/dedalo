@@ -115,7 +115,9 @@ Esto se hace cuando llega su turno de producción (Fase B), pero las reglas son 
 - **Diálogo con subtexto:** los personajes rara vez dicen lo que sienten. Cada línea revela carácter,
   mueve la trama o sube la tensión. Escribe las frases reales, nunca "hablan del tema".
 - **Lugar y época** se sitúan con un **rótulo corto** en el clip de apertura (*«ROMA · 95 d.C.»*,
-  *«Tres días después»*) y/o una **voz en off**. El diálogo **nunca** se subtitula.
+  *«Tres días después»*), escrito en el campo `on_screen_text` del clip (se incrusta en el montaje, nunca
+  dentro del vídeo), y/o una **voz en off**. Subtítulos, títulos y música también van en el montaje del
+  episodio, no en los clips.
 
 El resumen y el guion del nodo **se derivan de sus clips**: cuando estén planificados, componlos con
 `compose_scene_from_shots` y guárdalos. Vuelve a componerlos cada vez que cambie un clip.

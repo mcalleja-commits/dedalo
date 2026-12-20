@@ -18,6 +18,7 @@ import { resolveMentions } from "@/lib/elements/alias";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
+import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -114,6 +115,92 @@ function syncMentionsIntoShot(
   return { character_ids: resolved.character_ids, location_id: resolved.location_id, prop_ids: resolved.prop_ids };
 }
 
+const TIMELINE_SCHEMA = z
+  .array(
+    z.object({
+      from: z.number().describe("segundo en que empieza el tramo (0 = inicio del clip)"),
+      to: z.number().describe("segundo en que acaba el tramo (el último = duración del clip)"),
+      action: z
+        .string()
+        .describe(
+          "qué ocurre en ese tramo, en español con @alias: acción física concreta, interpretación (gesto, mirada, emoción " +
+            "visible). Sin la frase: va en `lines`. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
+            "boca llena»): el compilador coloca la frase de ese personaje en este tramo. La cámara va en camera_motion.",
+        ),
+    }),
+  )
+  .max(5)
+  .optional()
+  .describe(
+    "LÍNEA DE TIEMPO del clip: 2-4 tramos seguidos que cubren de 0 a la duración (máx. 1 tramo cada ~2 s). Dice al modelo QUÉ " +
+      "pasa y CUÁNDO. Escríbela en todos los clips de más de 3 s. Ver references/09-planificacion-clips.md, punto 6.",
+  );
+const SOUND_SCHEMA = z
+  .string()
+  .optional()
+  .describe("Efectos de sonido y ambiente de ESTE clip (olas, viento, pasos, golpe…), en español. Nunca música: la música va en postproducción.");
+const ON_SCREEN_TEXT_SCHEMA = z
+  .string()
+  .optional()
+  .describe(
+    "Texto que debe verse en pantalla (rótulo de lugar/época, título). NO se envía al modelo de vídeo: se incrusta en " +
+      "postproducción. Nunca lo escribas en la descripción.",
+  );
+
+/**
+ * Valida y ordena la línea de tiempo del planificador: tramos dentro de [0, duración], seguidos y sin
+ * solaparse. Avisa (no bloquea) de huecos, desbordes o demasiados tramos para la duración.
+ */
+/**
+ * Quién dice una línea: el personaje por nombre; una narración sin personaje (o con «Narrador») la dice
+ * el narrador de la serie si existe (decisión del 20-12-2026: sin personaje no hay voz de referencia y el
+ * modelo se inventa una distinta en cada clip). Avisa si hay voz en off y la serie no tiene narrador.
+ */
+function lineSpeaker(
+  line: { kind: "narration" | "dialogue"; character?: string | null },
+  chars: Character[],
+  label: string,
+  warnings: string[],
+): { character_id: string | null; speaker: string | null } {
+  const byName = line.character ? chars.find((c) => c.name === line.character) ?? null : null;
+  if (byName) return { character_id: byName.id, speaker: byName.name };
+  if (line.kind === "narration") {
+    const narrator = chars.find((c) => c.kind === "narrator") ?? null;
+    if (narrator) return { character_id: narrator.id, speaker: narrator.name };
+    warnings.push(
+      `${label}: hay voz en off y la serie no tiene narrador. Créalo (create_character con kind:"narrator"), dale su voz ` +
+        `(design_character_voice; que el usuario elija la muestra) y vuelve a asignarle estas frases.`,
+    );
+    return { character_id: null, speaker: line.character ?? "Narrador" };
+  }
+  if (line.character) warnings.push(`${label}: línea de "${line.character}" sin personaje (no existe ese personaje).`);
+  return { character_id: null, speaker: line.character ?? null };
+}
+
+function normalizeTimeline(
+  beats: { from: number; to: number; action: string }[] | undefined,
+  duration: number,
+  label: string,
+  warnings: string[],
+): Shot["timeline"] {
+  const list = (beats ?? [])
+    .map((b) => ({ from: Math.max(0, Number(b.from)), to: Math.min(duration, Number(b.to)), action: b.action.trim() }))
+    .filter((b) => b.action && b.to > b.from)
+    .sort((a, b) => a.from - b.from);
+  if (!list.length) return null;
+  if (list[0].from > 0.25) warnings.push(`${label}: la línea de tiempo empieza en ${list[0].from} s; el primer tramo debe empezar en 0.`);
+  if (duration - list[list.length - 1].to > 0.25) warnings.push(`${label}: la línea de tiempo acaba en ${list[list.length - 1].to} s y el clip dura ${duration} s.`);
+  for (let k = 1; k < list.length; k++) {
+    if (list[k].from < list[k - 1].to - 0.05) warnings.push(`${label}: los tramos ${k} y ${k + 1} de la línea de tiempo se solapan.`);
+  }
+  if (list.length > Math.max(2, Math.ceil(duration / 2))) warnings.push(`${label}: ${list.length} tramos para ${duration} s son demasiados; deja 2-4 (uno cada ~2 s como mucho).`);
+  for (const b of list) if (/"|«|»/.test(b.action) && /dice|grita|responde|pregunta/i.test(b.action)) {
+    warnings.push(`${label}: un tramo de la línea de tiempo parece llevar diálogo; las frases van en \`lines\` (el compilador las coloca en su tramo).`);
+    break;
+  }
+  return list;
+}
+
 const SHOT_SCHEMA = z.object({
   duration_seconds: z.number().optional(),
   description: z
@@ -122,8 +209,9 @@ const SHOT_SCHEMA = z.object({
       "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: el encuadre (plano medio, primer plano…), quién sale y " +
         "dónde (posición en el plano), qué hace, los objetos que importan, el lugar, el momento del día y la luz " +
         "(con LAS MISMAS PALABRAS en todos los clips de la misma escena), el estado de la ropa si cambia (mojada, " +
-        "rota) y el sonido ambiente; en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
-        "ni el «así termina» (`last_frame_context`): todo eso lo añade el compilador. En un \"continue\", parte " +
+        "rota); en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
+        "ni sonido (`sound`), ni rótulos (`on_screen_text`), ni tiempos (`timeline`), ni el «así termina» (`last_frame_context`): " +
+        "todo eso tiene su campo y lo coloca el compilador. En un \"continue\", parte " +
         "del «así termina» del clip anterior: no hagas entrar ni sentarse a quien ya está.",
     ),
   characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
@@ -159,6 +247,9 @@ const SHOT_SCHEMA = z.object({
         "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
         "Escríbelo en TODOS los clips.",
     ),
+  timeline: TIMELINE_SCHEMA,
+  sound: SOUND_SCHEMA,
+  on_screen_text: ON_SCREEN_TEXT_SCHEMA,
 });
 
 /**
@@ -192,7 +283,7 @@ const GENERATE_BASE_SCHEMA = {
     .optional()
     .describe(
       "true para generar igualmente cuando algún clip con audio_mode:'references' tiene un hablante sin voz " +
-        "utilizable por el modelo: se generará describiendo la voz por texto, sin referencia de audio.",
+        "utilizable por el modelo: esos clips pasan a audio_mode:'model' (la voz se describe por texto, sin referencia de audio).",
     ),
   set_audio_mode_model: z
     .boolean()
@@ -200,6 +291,13 @@ const GENERATE_BASE_SCHEMA = {
     .describe(
       "true para cambiar a audio_mode:'model' (voz generada por el modelo) los clips afectados por el aviso de " +
         "voz sin referencia, y continuar generando.",
+    ),
+  ignore_scene_qa: z
+    .boolean()
+    .optional()
+    .describe(
+      "Solo si el USUARIO lo decide tras ver los bloqueos del QA de la escena: true = generar igualmente con los " +
+        "bloqueos del revisor de coherencia (quedan marcados como ignorados). Los de las comprobaciones fijas no se pueden ignorar.",
     ),
 };
 
@@ -227,6 +325,7 @@ interface GenerateInput {
   approve_and_generate?: boolean;
   acknowledge_voice_fallback?: boolean;
   set_audio_mode_model?: boolean;
+  ignore_scene_qa?: boolean;
 }
 
 export const SHOT_TOOLS: ToolDef[] = [
@@ -361,6 +460,9 @@ export const SHOT_TOOLS: ToolDef[] = [
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
           last_frame_context: sh.last_frame_context?.trim() || null,
+          timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings),
+          sound: sh.sound?.trim() || null,
+          on_screen_text: sh.on_screen_text?.trim() || null,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
           audio_mode: sh.audio_mode ?? undefined,
@@ -377,10 +479,10 @@ export const SHOT_TOOLS: ToolDef[] = [
 
         let lineOrder = 0;
         for (const line of sh.lines ?? []) {
-          const characterId = line.character ? chars.find((c) => c.name === line.character)?.id ?? null : null;
+          const who = lineSpeaker(line, chars, `Clip ${order + 1}`, warnings);
           await ctx.repo.createLine({
             series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
-            kind: line.kind, character_id: characterId, speaker: line.character ?? (line.kind === "narration" ? "Narrador" : null),
+            kind: line.kind, character_id: who.character_id, speaker: who.speaker,
             text: line.text,
           });
         }
@@ -398,10 +500,29 @@ export const SHOT_TOOLS: ToolDef[] = [
       if (missingLocs.size) warnings.push(`Localizaciones no encontradas en el inventario (créalas y reasigna): ${[...missingLocs].join(", ")}.`);
       if (missingProps.size) warnings.push(`Objetos no encontrados en el inventario (créalos y reasigna): ${[...missingProps].join(", ")}.`);
 
+      // QA de la escena nada más planificar (references/15-qa-escena.md): el Director enseña los bloqueos y
+      // avisos al usuario para revisarlos y corregirlos antes de validar el storyboard.
+      const planned = await ctx.repo.getGraph(sid);
+      const qaBlock = planned
+        ? await (async () => {
+            const shots = planned.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+            const qa = await qaShots({ graph: planned, shots, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+            const issues = qa.some((r) => r.blockers.length || r.warnings.length);
+            return (
+              `\n\n🔎 ${qaReportText(qa, i.node_code)}` +
+              (issues
+                ? "\nObjetivo: cero bloqueos y cero avisos. Corrige TÚ cada hallazgo de contenido con update_shot (el arreglo " +
+                  "propuesto) y vuelve a llamar a review_shots; repite hasta que no quede ninguno (como mucho 3 rondas). Luego " +
+                  "cuenta al usuario qué has corregido en cada clip. Pregúntale solo lo que no es del clip (estilo, voces, modelo) " +
+                  "o lo que cambie la historia (references/15-qa-escena.md)."
+                : "")
+            );
+          })()
+        : "";
       ctx.emit({ type: "patch", seriesId: sid });
       const replaced = existing.length ? ` (reemplazados ${existing.length} plano(s) previos del nodo)` : "";
       const warnBlock = warnings.length ? `\n\n⚠️ Avisos:\n- ${warnings.join("\n- ")}` : "";
-      return `Planificados ${i.shots.length} planos para ${i.node_code}${replaced}.${warnBlock}`;
+      return `Planificados ${i.shots.length} planos para ${i.node_code}${replaced}.${warnBlock}${qaBlock}`;
     },
   }),
 
@@ -461,6 +582,9 @@ export const SHOT_TOOLS: ToolDef[] = [
         "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
         "Si cambias la acción y cambia cómo acaba, actualízalo; revisa también el clip siguiente si es \"continue\".",
     ),
+      timeline: TIMELINE_SCHEMA.describe("Línea de tiempo del clip (sustituye a la anterior; [] = sin tramos). Ver plan_shots."),
+      sound: SOUND_SCHEMA,
+      on_screen_text: ON_SCREEN_TEXT_SCHEMA,
       ignore_continuity_conflicts: z
         .boolean()
         .optional()
@@ -468,17 +592,35 @@ export const SHOT_TOOLS: ToolDef[] = [
           "Solo si el usuario lo decide tras ver el aviso de continuidad (el guion contradice el último fotograma real del " +
             "clip anterior): true = generar igualmente con esas contradicciones. Vale solo para la comprobación actual.",
         ),
+      ignore_review_blockers: z
+        .boolean()
+        .optional()
+        .describe(
+          "Solo si el usuario lo decide tras ver los bloqueos del revisor de coherencia (review_shots): true = generar este " +
+            "clip igualmente. Vale solo para la revisión actual: si el clip cambia, se revisa de nuevo.",
+        ),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const { shot_id, characters, props, location, wardrobe, lines, ignore_continuity_conflicts, ...rest } = i;
+      const { shot_id, characters, props, location, wardrobe, lines, ignore_continuity_conflicts, ignore_review_blockers, ...rest } = i;
       const warnings0: string[] = [];
       const patch: Record<string, unknown> = { ...rest };
       if (rest.last_frame_context !== undefined) patch.last_frame_context = rest.last_frame_context.trim() || null;
+      if (rest.sound !== undefined) patch.sound = rest.sound.trim() || null;
+      if (rest.on_screen_text !== undefined) patch.on_screen_text = rest.on_screen_text.trim() || null;
+      if (rest.timeline !== undefined) {
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        patch.timeline = normalizeTimeline(rest.timeline, rest.duration_seconds ?? current?.duration_seconds ?? 5, "Plano", warnings0);
+      }
       if (ignore_continuity_conflicts !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
         if (current?.continuity_check) patch.continuity_check = { ...current.continuity_check, ignored: ignore_continuity_conflicts };
         else warnings0.push("ignore_continuity_conflicts: este plano aún no tiene comprobación de continuidad; no hay nada que ignorar.");
+      }
+      if (ignore_review_blockers !== undefined) {
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        if (current?.scene_review) patch.scene_review = { ...current.scene_review, ignored: ignore_review_blockers };
+        else warnings0.push("ignore_review_blockers: este clip aún no tiene revisión de coherencia (usa review_shots); no hay nada que ignorar.");
       }
       const warnings: string[] = warnings0;
       const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
@@ -564,11 +706,10 @@ export const SHOT_TOOLS: ToolDef[] = [
         const chars = await ctx.repo.listCharacters(sid);
         let lineOrder = 0;
         for (const line of lines) {
-          const characterId = line.character ? (chars.find((c) => c.name === line.character)?.id ?? null) : null;
-          if (line.character && !characterId) warnings.push(`Plano: línea de "${line.character}" ignorada (no existe ese personaje).`);
+          const who = lineSpeaker(line, chars, "Plano", warnings);
           await ctx.repo.createLine({
             series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
-            kind: line.kind, character_id: characterId, speaker: line.character ?? (line.kind === "narration" ? "Narrador" : null),
+            kind: line.kind, character_id: who.character_id, speaker: who.speaker,
             text: line.text,
           });
         }
@@ -597,6 +738,43 @@ export const SHOT_TOOLS: ToolDef[] = [
       ctx.emit({ type: "patch", seriesId: sid });
       const warnBlock = warnings.length ? `\n\n⚠️ Avisos:\n- ${warnings.join("\n- ")}` : "";
       return `Plano actualizado (orden ${shot.order_index}).${warnBlock}`;
+    },
+  }),
+
+  def({
+    name: "review_shots",
+    description:
+      "QA de la escena ANTES de generar (no genera ni cuesta vídeo): revisa un clip (shot_order) o todos los de un " +
+      "episodio. Pasa las comprobaciones fijas (hojas de referencia, voces, imágenes, fotogramas…) y la revisión de " +
+      "coherencia del prompt compilado entero (contradicciones entre secciones, hora del día y luz, END STATE alcanzable, " +
+      "continuidad con el clip anterior, personajes, rasgos de identidad, habla). Devuelve por clip los BLOQUEOS y AVISOS " +
+      "con dónde y cómo arreglarlos. Úsala cuando el usuario pida revisar, al terminar de planificar un episodio y tras " +
+      "corregir con update_shot (para confirmar). Las reglas están en references/15-qa-escena.md. La revisión se guarda " +
+      "por clip y solo se repite si el clip cambió (force:true la repite).",
+    schema: z.object({
+      node_code: z.string(),
+      shot_order: z.number().optional().describe("Índice del clip (0-based); sin él, todos los clips del episodio"),
+      force: z.boolean().optional().describe("true para repetir la revisión aunque el clip no haya cambiado"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const node = await ctx.repo.getNodeByCode(sid, i.node_code);
+      if (!node) return `No existe el nodo ${i.node_code}.`;
+      const graph = await ctx.repo.getGraph(sid);
+      if (!graph) return "No se pudo cargar la serie.";
+      const shots = graph.shots
+        .filter((s) => s.node_id === node.id && (i.shot_order === undefined || s.order_index === i.shot_order))
+        .sort((a, b) => a.order_index - b.order_index);
+      if (!shots.length) return `No hay clip${i.shot_order !== undefined ? ` con orden ${i.shot_order}` : "s"} en ${i.node_code}.`;
+      const results: ShotQA[] = await qaShots({ graph, shots, review: "run", force: i.force, updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+      ctx.emit({ type: "patch", seriesId: sid });
+      return (
+        qaReportText(results, i.node_code) +
+        (results.some((r) => r.blockers.length || r.warnings.length)
+          ? "\n\nSi estás planificando, corrígelos tú (update_shot) y vuelve a revisar hasta que no quede ninguno. Si el guion " +
+            "lo ha tocado el usuario, enséñale cada hallazgo con su arreglo y corrígelo cuando diga que sí. No generes con bloqueos."
+          : "")
+      );
     },
   }),
 
@@ -700,6 +878,7 @@ export const SHOT_TOOLS: ToolDef[] = [
 interface GenerateEpisodesInput {
   node_codes?: string[];
   all?: boolean;
+  ignore_scene_qa?: boolean;
   user_confirmed_cost?: boolean;
   estimated_cost_usd?: number;
   dry_run?: boolean;
@@ -738,8 +917,8 @@ async function runGenerateEpisodesBatch(ctx: ToolContext, input: GenerateEpisode
     let total = 0;
     const warnings: string[] = [];
     for (const node_code of codes) {
-      const probe = await runGenerateStructured(ctx, { node_code, dry_run: true, approve_and_generate: input.approve_and_generate });
-      if (probe.status === "error" || probe.status === "blocked") return probe;
+      const probe = await runGenerateStructured(ctx, { node_code, dry_run: true, approve_and_generate: input.approve_and_generate, ignore_scene_qa: input.ignore_scene_qa });
+      if (probe.status === "error" || probe.status === "blocked" || probe.code === "scene_qa_blockers") return probe;
       total += probe.cost_usd ?? 0;
       if (probe.warnings?.length) warnings.push(...probe.warnings);
     }
@@ -764,7 +943,7 @@ async function runGenerateEpisodesBatch(ctx: ToolContext, input: GenerateEpisode
   for (const node_code of codes) {
     const outcome = await runGenerateStructured(
       ctx,
-      { node_code, user_confirmed_cost: true, estimated_cost_usd: input.estimated_cost_usd, approve_and_generate: input.approve_and_generate },
+      { node_code, user_confirmed_cost: true, estimated_cost_usd: input.estimated_cost_usd, approve_and_generate: input.approve_and_generate, ignore_scene_qa: input.ignore_scene_qa },
       priorDeps,
     );
     if (outcome.status === "error" || outcome.status === "blocked") return outcome;
@@ -974,12 +1153,13 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   }
 
   if (voiceFailingShots.length) {
-    if (input.set_audio_mode_model) {
+    // «Describir la voz con texto» ES voz del modelo: con audio_mode:"references" el envío lo bloquearía.
+    if (input.set_audio_mode_model || input.acknowledge_voice_fallback) {
       for (const { shot } of voiceFailingShots) {
         await ctx.repo.updateShot(shot.id, { audio_mode: "model" });
         shot.audio_mode = "model";
       }
-    } else if (!input.acknowledge_voice_fallback) {
+    } else {
       const detail = voiceFailingShots
         .map(({ shot, characterNames }) => `plano #${shot.order_index + 1} de ${input.node_code} (${characterNames.join(", ")})`)
         .join("; ");
@@ -990,8 +1170,8 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
           message:
             `Sin voz utilizable para el modelo elegido en: ${detail}. Pregunta al usuario si quiere añadir la voz ` +
             `a esos personajes (para Grok/xai: list_provider_voices + set_character_provider_voice; para otros ` +
-            `proveedores, update_character, campo voice), generar describiendo la voz por texto, o cambiar ` +
-            `esos clips a audio_mode:"model".`,
+            `proveedores, update_character, campo voice) o generar esos clips con voz del modelo, que la describe ` +
+            `por texto (set_audio_mode_model:true).`,
         };
       }
       return {
@@ -999,11 +1179,54 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
         code: "voice_reference_missing",
         message: `Sin voz utilizable para el modelo elegido en: ${detail}.`,
         options: [
-          { id: "text_fallback", label: "Generar describiendo la voz con texto", input_patch: { acknowledge_voice_fallback: true } },
-          { id: "use_model_voice", label: "Cambiar este clip a voz del modelo", input_patch: { set_audio_mode_model: true } },
+          { id: "use_model_voice", label: "Generar con voz del modelo (descrita por texto)", input_patch: { set_audio_mode_model: true } },
         ],
       };
     }
+  }
+
+  // QA de la escena (references/15-qa-escena.md): antes de enseñar el coste o encolar, cada clip pasa las
+  // comprobaciones fijas y la revisión de coherencia del prompt entero (guardada por clip: solo se repite
+  // si el clip cambió). Con bloqueos no se genera: el Director los enseña y propone corregirlos.
+  // `targetShots` ya lleva los cambios de este mismo turno (p. ej. audio_mode:"model" del aviso de voz).
+  const qaTargets = targetShots.map((s) => (breakChainShotId === s.id ? { ...s, transition: "cut" as const } : s));
+  const qa = await qaShots({ graph, shots: qaTargets, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+  const qaBlocked = qa.filter((r) => r.blockers.length > 0);
+  if (qaBlocked.length) {
+    const onlyReview = qaBlocked.every((r) => r.blockers.every((b) => b.source === "review"));
+    if (input.ignore_scene_qa && onlyReview) {
+      for (const r of qaBlocked) {
+        if (r.review) await ctx.repo.updateShot(r.shot_id, { scene_review: { ...r.review, ignored: true } });
+      }
+    } else {
+      const report = qaReportText(qa, input.node_code);
+      if (ctx.actor === "director" || !onlyReview) {
+        return {
+          status: "blocked",
+          code: "scene_qa_blockers",
+          message:
+            `${report}\n\nNo genero todavía: el QA de la escena ha encontrado bloqueos. Enseña al usuario cada uno (clip, dónde, ` +
+            `qué falla y el arreglo propuesto) y pregúntale si quieres corregirlos. Si dice que sí: update_shot con cada arreglo ` +
+            `y review_shots para confirmar que no quedan bloqueos; luego vuelve a generar. ` +
+            (onlyReview
+              ? "Si el usuario decide generar igualmente, vuelve a llamar con ignore_scene_qa:true."
+              : "Los bloqueos de comprobación fija (falta una hoja, una voz, un fotograma…) hay que resolverlos: no se pueden ignorar."),
+        };
+      }
+      return {
+        status: "needs_confirmation",
+        code: "scene_qa_blockers",
+        message: `${report}\n\nPide al Director que lo revise y lo corrija, o genera igualmente.`,
+        options: [{ id: "ignore_scene_qa", label: "Generar igualmente", input_patch: { ignore_scene_qa: true } }],
+      };
+    }
+  }
+  for (const r of qa) {
+    if (!r.warnings.length) continue;
+    warnings.push(`QA clip #${r.order + 1}: ${r.warnings.map((w) => `${w.where ? `[${w.where}] ` : ""}${w.message}`).join(" · ")}`);
+  }
+  if (qa.some((r) => r.review_status === "unavailable")) {
+    warnings.push("QA: no se pudo hacer la revisión de coherencia de algún clip (solo se pasaron las comprobaciones fijas).");
   }
 
   const hasConfirmedCost = input.user_confirmed_cost === true && typeof input.estimated_cost_usd === "number";

@@ -11,12 +11,12 @@
  * ${audioTag}"` para quien hable con voz REALMENTE adjunta); 2) estilo visual de la serie;
  * 3) movimiento de cámara (`camera_motion`), justo detrás del estilo; 4) en un "continue",
  * estado inicial y pose mantenida; 5) recuento de personajes; 6) `description` con cada `@alias` →
- * `"${Name} from ${tag}"` la primera vez, `${tag}` a secas después; 7) diálogo/voz en off, idioma,
+ * `"${Name} from ${tag}"` la primera vez y el nombre solo después; 7) diálogo/voz en off, idioma,
  * turnos y restricción de habla extra; 8) cierre de consistencia y estilo + banda sonora.
  */
-import type { SeriesGraph, StoryNode, Shot, DialogueLine, Character } from "@/lib/types";
+import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
-import { buildShotActionText, buildSoundtrackClause, HOLD_POSE_SENTENCE, resolveEffectiveProduction, seriesVisualStyleText } from "@/lib/production";
+import { buildShotActionText, HOLD_POSE_SENTENCE, resolveEffectiveProduction, videoStyleForShot } from "@/lib/production";
 import { getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
 import { buildReferenceItems, checkVoiceReferences, splitWarnings, type ReferencePlanItem, type VoiceCheckResult } from "@/lib/r2v/validator";
 import { languagePhraseForCode } from "@/lib/r2v/language";
@@ -42,6 +42,8 @@ export interface CompiledShot {
   voiceCheck: VoiceCheckResult;
   /** Quién habla en el plano y qué voz se adjunta (o no): fila «Audio» del panel Referencias. */
   voices: VoicePlanItem[];
+  /** Turno (s) de cada frase tal como va en el prompt (bloque «Diálogo» del editor). Vacío = sin turnos. */
+  line_timings: { line_id: string; start: number; end: number }[];
 }
 
 /** Voz de un personaje que habla en el plano, tal como se enviaría (o no) al modelo. */
@@ -100,12 +102,22 @@ export function planVoices(speakers: Character[], model: R2VModelEntry | null, u
   });
 }
 
-const CONSISTENCY_FOOTER =
-  "Preserve each character's and location's identity, clothing and appearance from their reference images. Do not reproduce the reference sheet layout or its white background.";
+const SHEET_LAYOUT_SENTENCE = "Do not reproduce the reference sheet layout or its white background.";
+const STYLE_KEEP_SENTENCE = "Keep this style in every frame, also in shots without characters; never switch to another look.";
+const SINGLE_SHOT_SENTENCE = "One single continuous shot: no cuts, transitions or scene changes.";
+const NO_TEXT_SENTENCE = "No on-screen text, titles, subtitles, logos or watermarks.";
+// Ojos incluidos: un efecto (destello, aura) sobre un rasgo de identidad lo cambiaba (20-12-2026: el ojo
+// verde de Ofión acabó ámbar tras un destello violeta).
+const KEEP_IDENTITY_SENTENCE =
+  "Every character keeps the same face, hair, eye colour and outfit from the first to the last frame; glows, flashes and other effects never change them.";
+// Quien habla en cuadro mueve la boca: «en voz baja» o «con media sonrisa» bastaban para que el modelo
+// dijera la frase con los labios cerrados (20-12-2026, primer plano de Ofión).
+const VISIBLE_SPEECH_SENTENCE =
+  "Whoever speaks on screen visibly opens and moves their mouth with every word, even when whispering or smiling.";
+const NO_PEOPLE_SENTENCE = "No people on screen unless the scene describes them.";
 // Solo habla: la música la decide `buildSoundtrackClause` al final (antes ponía «No other speech or
 // music.» y luego pedía música de fondo, una contradicción que desorienta al modelo).
 const NO_EXTRA_SPEECH_SENTENCE = "No other speech.";
-const STYLE_FOOTER = "Keep the series visual style above in every frame, also in shots without characters; never switch to another look.";
 const ALREADY_IN_PLACE_SENTENCE = "Everyone there is already in place: nobody walks in, sits down again or appears twice unless the action below says so.";
 /** Ritmo de habla para repartir los turnos (el mismo presupuesto que usa el skill: ~2,5 palabras/s). */
 const WORDS_PER_SECOND = 2.5;
@@ -120,11 +132,17 @@ function shotTypeSuggestsCloseUp(shotType: string | null | undefined): boolean {
 
 /** Palabras de MOVIMIENTO de cámara en la descripción (el encuadre sí va en ella), o null. */
 const CAMERA_WORDS =
-  /\b(c[aá]mara|travelling|traveling|dolly|paneo|panor[aá]mica|barrido|zoom|gr[uú]a|steadicam|plano fijo|plano secuencia)\b/i;
+  /\b(c[aá]mara (?:fija|est[aá]tica|se (?:mueve|acerca|aleja|detiene|eleva)|avanza|retrocede|sube|baja|gira|sigue|lenta)|travelling|traveling|dolly|paneo|panor[aá]mica|barrido|zoom|gr[uú]a|steadicam|plano fijo|plano secuencia)\b/i;
 
 function describesCamera(description: string | null | undefined): string | null {
   const m = (description ?? "").match(CAMERA_WORDS);
   return m ? m[0] : null;
+}
+
+/** Cierra una frase de diálogo: si termina en comillas tras un punto, no añade otro. */
+function endLine(text: string): string {
+  const t = text.trim();
+  return /[.!?…]["»”]?$/.test(t) ? t : `${t}.`;
 }
 
 /** Añade un punto final si la frase no termina ya en puntuación. */
@@ -135,7 +153,8 @@ function ensureSentence(text: string): string {
 
 /**
  * Sustituye cada `@alias` de la descripción: `"Name from TAG"` la primera vez (dentro de ESTE texto)
- * que aparece un alias con imagen adjunta, `TAG` a secas después. Un alias conocido pero sin imagen
+ * que aparece un alias con imagen adjunta y el nombre solo después (un `[Image n]` suelto a mitad de
+ * frase se confunde con la hoja de referencia; el resto del prompt también nombra). Un alias conocido pero sin imagen
  * (hoja pendiente) se sustituye solo por el nombre, nunca por el texto `@alias` crudo. Un alias
  * desconocido (no está en `refInfo`) se deja tal cual: ya queda señalado aparte como bloqueo.
  */
@@ -146,7 +165,7 @@ function substituteDescriptionAliases(description: string, refInfo: Record<strin
     const info = refInfo[alias];
     if (!info) return full;
     if (!info.tag) return info.name;
-    if (seenWithTag.has(alias)) return info.tag;
+    if (seenWithTag.has(alias)) return info.name;
     seenWithTag.add(alias);
     return `${info.name} from ${info.tag}`;
   });
@@ -170,13 +189,16 @@ function listNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** Personajes en cuadro (sin narradores): los del plano y los que la descripción menciona con hoja. */
-function onScreenCharacters(graph: SeriesGraph, shot: Shot, refs: ReferencePlanItem[]): Character[] {
+/**
+ * Personajes en cuadro (sin narradores): los que la descripción nombra con @alias. Un personaje fijado en
+ * el plano (`character_ids`) que la descripción no nombra NO cuenta: ni se adjunta su ficha ni entra en el
+ * recuento (el compilador avisa), para que el prompt no hable de quien no sale.
+ */
+function onScreenCharacters(graph: SeriesGraph, _shot: Shot, refs: ReferencePlanItem[]): Character[] {
   const out: Character[] = [];
   const add = (c: Character | undefined) => {
     if (c && c.kind !== "narrator" && !out.some((x) => x.id === c.id)) out.push(c);
   };
-  for (const id of shot.character_ids ?? []) add(graph.characters.find((c) => c.id === id));
   for (const r of refs) if (r.kind === "character") add(graph.characters.find((c) => (r.alias && c.alias?.toLowerCase() === r.alias) || c.name === r.label));
   return out;
 }
@@ -327,6 +349,7 @@ export function compileShot(opts: {
       blockers: [], // fallback documentado, nunca un bloqueo.
       voiceCheck: checkVoiceReferences({ modelId, speakers: legacySpeakers }),
       voices: planVoices(legacySpeakers, null, false),
+      line_timings: [],
     };
   }
 
@@ -340,8 +363,9 @@ export function compileShot(opts: {
   const hasFirstFrame = !firstLast && !!(model.supportsFirstFrame && (shot.transition ?? "continue") === "continue" && previousShotLastFrameUrl);
   const tagStart = hasFirstFrame ? imageRule.start + 1 : imageRule.start;
 
-  const mentionText = [shot.description ?? "", ...orderedLines.map((l) => l.text)].join("\n");
-  const mentions = extractMentions(mentionText);
+  // Solo hay imagen de referencia de lo que la DESCRIPCIÓN nombra con @alias (decisión del 20-12-2026):
+  // ni los personajes fijados en el plano sin nombrar, ni los de la escena, ni los del texto de las frases.
+  const mentions = extractMentions(shot.description ?? "");
   const built = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
   // Start & end frame: solo los dos fotogramas (`image` + `last_frame`) y las voces; ninguna imagen de
   // referencia (fichas, localización, objetos). Los @alias quedan como nombres en el prompt y la falta de
@@ -366,11 +390,21 @@ export function compileShot(opts: {
   // con caer a describirla en texto (eso ya lo hace `buildPrompt`) — además es un bloqueo, porque el
   // resultado no sería lo que se pidió.
   const blockers: string[] = refWarnings.blockers.map((w) => w.message);
-  if (wantsVoiceRefs && !voiceCheck.ok && voiceCheck.issues.length > 0) {
+  if (wantsVoiceRefs && !voiceCheck.ok) {
     blockers.push(
-      `Se pidió voz por referencia para este plano pero falta para: ${voiceCheck.issues.map((i) => i.character_name).join(", ")}.`,
+      voiceCheck.issues.length > 0
+        ? `Se pidió voz por referencia para este plano pero falta para: ${voiceCheck.issues.map((i) => i.character_name).join(", ")}.`
+        : "Se pidió voz por referencia para este plano pero este modelo no admite voces de referencia: elige «Voz del modelo» u otro modelo.",
     );
   }
+  // Una frase sin personaje (narración suelta) no tiene voz que adjuntar: el modelo se inventa una
+  // distinta en cada clip. El narrador es un personaje con su voz (decisión del proyecto).
+  const voiceless = orderedLines.filter((l) => !l.character_id);
+  const voicelessMsg =
+    `${voiceless.length === 1 ? "Una frase no tiene" : `${voiceless.length} frases no tienen`} personaje que la diga ` +
+    `(«${voiceless[0]?.text.slice(0, 40) ?? ""}…»): sin voz de referencia, el modelo se inventa la voz y cambia de un clip a otro. ` +
+    "Crea el narrador como personaje con su voz y asígnale la frase.";
+  if (voiceless.length > 0 && wantsVoiceRefs) blockers.push(voicelessMsg);
   // Suma de duraciones de las referencias de audio (Seedance: ~30 s). Solo se conoce la de los recortes;
   // si falta alguna, no se bloquea (el envío lo rellena antes con ensureVoiceReference).
   const maxTotal = model.audio?.maxTotalSeconds;
@@ -391,7 +425,7 @@ export function compileShot(opts: {
     );
   }
 
-  const { prompt, warnings: promptWarnings } = buildPrompt({
+  const { prompt, warnings: promptWarnings, timings } = buildPrompt({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null),
   });
@@ -410,13 +444,115 @@ export function compileShot(opts: {
     modelId,
     aliasMap,
     refs,
-    warnings: [...refWarnings.warnings.map((w) => w.message), ...promptWarnings],
+    warnings: [...refWarnings.warnings.map((w) => w.message), ...promptWarnings, ...(voiceless.length > 0 && !wantsVoiceRefs ? [voicelessMsg] : [])],
     blockers,
     voiceCheck,
     voices: planVoices(speakers, model, useVoiceRefs),
+    line_timings: timings,
   };
 }
 
+/** Para qué sirve cada referencia de imagen: qué debe conservar el modelo y qué puede cambiar. */
+function referenceRole(r: ReferencePlanItem): string {
+  if (r.kind === "character") return "keep the face, hair, body proportions and outfit exactly; pose and expression follow the action";
+  if (r.kind === "location")
+    return "keep its architecture, layout and landmarks exactly; use it as the identity of the place, not as the composition of the shot, and take the time of day and light from the scene, not from this image";
+  return "keep its shape, colours and materials exactly";
+}
+
+/** Segundos con un decimal como mucho («2», «2.5»). */
+function secs(x: number): string {
+  return String(Math.round(x * 10) / 10);
+}
+
+/** Posición de la primera mención de un personaje (por @alias o por nombre) en un texto; -1 si no sale. */
+function mentionAt(text: string, c: Character): number {
+  const t = text.toLowerCase();
+  const hits = [c.alias ? t.indexOf(`@${c.alias.toLowerCase()}`) : -1, t.indexOf(c.name.toLowerCase())].filter((i) => i >= 0);
+  return hits.length ? Math.min(...hits) : -1;
+}
+
+/** Verbos de habla: el tramo en que el planificador escribe que alguien «dice», «grita»… */
+const SPEECH_VERB = /\b(dice|dicen|habla|hablan|grita|gritan|responde|contesta|pregunta|exclama|susurra|murmura|replica|anuncia|narra|says|speaks|shouts|replies|answers|asks|whispers)\b/i;
+
+/**
+ * Cuánto encaja un tramo con la frase de un personaje: 3 = es quien habla en él; 2 = es quien
+ * hace la acción (el primer personaje que nombra el tramo); 1 = solo lo nombra; 0 = no lo nombra.
+ */
+function beatScore(action: string, c: Character | null | undefined, cast: Character[]): number {
+  if (!c) return 0;
+  const at = mentionAt(action, c);
+  if (at < 0) return 0;
+  const verb = action.search(SPEECH_VERB);
+  if (verb >= 0) {
+    // Quien habla es el personaje nombrado más cerca ANTES del verbo («@a se ríe y @b le contesta» → b).
+    let speaker: Character | null = null;
+    let pos = -1;
+    for (const x of cast) {
+      const i = mentionAt(action.slice(0, verb), x);
+      if (i > pos) [speaker, pos] = [x, i];
+    }
+    if (speaker?.id === c.id) return 3;
+  }
+  const first = Math.min(...cast.map((x) => mentionAt(action, x)).filter((i) => i >= 0));
+  return at === first ? 2 : 1;
+}
+
+/**
+ * Turno (s) de cada frase. Con línea de tiempo, la frase de un personaje empieza en el tramo (desde el
+ * de la frase anterior) que mejor encaja con ella (ver `beatScore`: el que dice que habla, si no el
+ * que protagoniza, si no el que lo nombra), para que lo que se dice caiga cuando el planificador lo
+ * puso; sin tramo que lo nombre, sigue a la anterior. Sin línea de tiempo, el reparto de siempre
+ * (`lineTimings`), y solo con 2 o más frases. null = sin turnos.
+ */
+export function alignLineTimings(
+  lines: DialogueLine[],
+  beats: ShotBeat[] | null | undefined,
+  durationSeconds: number,
+  graph: SeriesGraph,
+): { start: number; end: number }[] | null {
+  if (lines.length === 0) return null;
+  const base = lineTimings(lines, durationSeconds);
+  if (!beats?.length) return lines.length >= 2 ? base : null;
+  const duration = durationSeconds || base[base.length - 1].end;
+  const round = (x: number) => Math.round(x * 10) / 10;
+  let cursor = base[0].start;
+  let beatIdx = 0;
+  return lines.map((l, k) => {
+    const span = Math.max(0.8, base[k].end - base[k].start);
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    let best = -1;
+    let bestScore = 0;
+    for (let j = beatIdx; j < beats.length; j++) {
+      const score = beatScore(beats[j].action, c, graph.characters);
+      if (score > bestScore) {
+        best = j;
+        bestScore = score;
+        if (score === 3) break;
+      }
+    }
+    let start = cursor;
+    if (best >= 0) {
+      start = Math.max(cursor, beats[best].from + 0.2);
+      beatIdx = best;
+    }
+    start = Math.min(start, Math.max(cursor, duration - span));
+    const end = Math.min(duration, start + span);
+    cursor = end + 0.3;
+    return { start: round(start), end: round(end) };
+  });
+}
+
+/**
+ * Prompt del clip por SECCIONES con título (decisión del 20-12-2026: «hay mucha literatura junta»). Cada
+ * sección solo aparece si aporta algo a ESTE plano (relevancia), y nada se dice dos veces:
+ * REFERENCES (qué es y para qué sirve cada imagen, y qué voz usa cada uno) → VISUAL STYLE (solo lo que
+ * toca al plano, ver `videoStyleForShot`) → CAMERA (justo detrás del estilo: los modelos ignoran lo del
+ * final) → START STATE (solo en un "continue") → SCENE (recuento + descripción) → TIMELINE (tramos en
+ * segundos) → END STATE («así termina») → DIALOGUE / VOICE-OVER (cada frase con su turno) → SOUND
+ * (efectos y ambiente; sin música, que va en postproducción) → CONSTRAINTS (toma única, sin texto en
+ * pantalla, «evitar» del estilo).
+ */
 function buildPrompt(opts: {
   graph: SeriesGraph;
   shot: Shot;
@@ -429,61 +565,80 @@ function buildPrompt(opts: {
   /** El plano encadenado lleva de verdad el último fotograma del anterior como imagen de inicio. */
   hasInputFrame?: boolean;
   startState?: StartState | null;
-}): { prompt: string; warnings: string[] } {
+}): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
   const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState } = opts;
   const warnings: string[] = [];
-  const parts: string[] = [];
-
-  // 1) Cabecera de identificación (alias → tag) + asociación de voz para quien hable con una
-  // referencia de audio realmente adjunta en esta llamada.
+  const sections: string[] = [];
+  const add = (title: string, body: (string | null | undefined | false)[], sep = " ") => {
+    const parts = body.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+    if (parts.length) sections.push(`${title}:\n${parts.join(sep)}`);
+  };
   const taggedRefs = refs.filter((r) => r.tag);
-  for (const r of taggedRefs) parts.push(`${r.tag} is ${r.label}.`);
-  if (useVoiceRefs && audioRule) {
-    speakers.forEach((s, idx) => {
-      const audioTag = audioRule.template.replace("{n}", String(idx + audioRule.start));
-      parts.push(`${s.name} speaks using ${audioTag}.`);
-    });
+  const onScreen = onScreenCharacters(graph, shot, refs);
+  let lineTimingsOut: { line_id: string; start: number; end: number }[] = [];
+  // Personajes del plano o de la línea de tiempo que la descripción no nombra: no se adjunta su ficha.
+  const described = new Set(refs.map((r) => r.alias).filter(Boolean));
+  const unnamed = new Set<string>();
+  for (const id of shot.character_ids ?? []) {
+    const c = graph.characters.find((x) => x.id === id);
+    if (c && c.kind !== "narrator" && (!c.alias || !described.has(c.alias.toLowerCase()))) unnamed.add(c.name);
   }
+  for (const b of shot.timeline ?? []) {
+    for (const m of b.action.matchAll(/@([a-z][a-z0-9_]*)/gi)) {
+      const a = m[1].toLowerCase();
+      if (described.has(a)) continue;
+      const el = graph.characters.find((x) => x.alias?.toLowerCase() === a) ?? graph.locations.find((x) => x.alias?.toLowerCase() === a) ?? graph.props.find((x) => x.alias?.toLowerCase() === a);
+      if (el) unnamed.add(el.name);
+    }
+  }
+  if (unnamed.size > 0) {
+    warnings.push(
+      `${[...unnamed].join(", ")} sale(n) en el plano o en la línea de tiempo pero la descripción no lo(s) nombra con @alias: ` +
+        "no se adjunta su imagen de referencia. Si se ve en el clip, nómbralo en la descripción; si no, quítalo.",
+    );
+  }
+  const narrationOnly = (l: DialogueLine) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    return l.kind === "narration" || c?.kind === "narrator";
+  };
 
-  const refInfo: Record<string, { tag: string | null; name: string }> = {};
-  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  // REFERENCES: qué es cada imagen y para qué sirve; qué voz usa quien habla con voz adjunta.
+  const refLines = taggedRefs.map((r) => `${r.tag} is ${r.label}: ${referenceRole(r)}.`);
+  if (useVoiceRefs && audioRule) {
+    speakers.forEach((s, idx) => refLines.push(`${s.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+  }
+  if (taggedRefs.length > 0) refLines.push(SHEET_LAYOUT_SENTENCE);
+  add("REFERENCES", refLines, "\n");
 
-  // 1a) Estilo visual de la serie, el MISMO en todos los clips y pronto en el prompt: sin él, un clip sin
-  // personajes (un plano de establecimiento) no tiene nada que le dé el estilo y sale fotorrealista en
-  // una serie de anime (visto el 16-12-2026 en «Guardianes del Santuario»). Sin estilo guardado, se
-  // usa el género como pista y se avisa.
-  const style = seriesVisualStyleText(graph.series);
+  // VISUAL STYLE: el MISMO en todos los clips y pronto en el prompt (sin él, un plano sin personajes sale
+  // fotorrealista en una serie de anime: 16-12-2026), pero solo con lo que toca al plano.
+  const style = videoStyleForShot(graph.series, { hasCharacters: onScreen.length > 0 });
   if (style) {
-    parts.push(`Visual style of the whole series, mandatory in every frame: ${ensureSentence(style)}`);
+    add("VISUAL STYLE (whole series: the rendering look is mandatory in every frame)", [ensureSentence(style.look), STYLE_KEEP_SENTENCE]);
   } else {
-    if (graph.series.genre?.trim()) parts.push(`Visual style of the whole series, mandatory in every frame: ${ensureSentence(graph.series.genre.trim())}`);
+    if (graph.series.genre?.trim()) add("VISUAL STYLE (whole series: the rendering look is mandatory in every frame)", [ensureSentence(graph.series.genre.trim()), STYLE_KEEP_SENTENCE]);
     warnings.push(
       "La serie no tiene estilo visual guardado (set_visual_style): cada clip puede salir con un estilo distinto" +
         (graph.series.genre?.trim() ? "; de momento se usa el género como pista." : "."),
     );
   }
 
-  // 1b) Movimiento de cámara (`camera_motion`) JUSTO DETRÁS DEL ESTILO, nunca en la descripción: al
-  // final del prompt el modelo lo ignora. Probado el 16/17-12-2026 con Seedance 2.5 Reference (mismo
-  // clip, «truck right»): detrás del estilo la cámara se desliza; detrás de la descripción se queda
-  // quieta. El encuadre (plano medio, primer plano…) sí va en la descripción de la escena.
-  if (shot.camera_motion?.trim()) parts.push(ensureSentence(shot.camera_motion));
+  // CAMERA, justo detrás del estilo: probado el 16/17-12-2026 con Seedance 2.5 Reference («truck right»):
+  // aquí la cámara se mueve; detrás de la descripción se queda quieta.
+  if (shot.camera_motion?.trim()) add("CAMERA", [ensureSentence(shot.camera_motion)]);
 
-  // 1c) Estado inicial de un "continue": dónde acabó el anterior (fotograma real o «así termina») y, si
-  // de verdad lleva el fotograma del anterior, la pose mantenida un segundo (en Start & end frame no: lo
-  // fijan las dos imágenes).
+  // START STATE: en un "continue", dónde acabó el anterior (fotograma real o «así termina»).
   const continues = !firstLast && (shot.transition ?? "continue") === "continue";
-  if (continues && startState?.text.trim()) {
-    const state = ensureSentence(namesForAliases(startState.text.trim(), graph));
-    parts.push(
-      hasInputFrame
-        ? `The clip opens exactly on the input frame, where the previous clip ended: ${state} ${ALREADY_IN_PLACE_SENTENCE}`
-        : `At the start of the clip, exactly where the previous clip ended: ${state} ${ALREADY_IN_PLACE_SENTENCE}`,
-    );
-  }
-  if (continues && hasInputFrame) parts.push(HOLD_POSE_SENTENCE);
+  add("START STATE", [
+    continues && startState?.text.trim()
+      ? hasInputFrame
+        ? `The clip opens exactly on the input frame, where the previous clip ended: ${ensureSentence(namesForAliases(startState.text.trim(), graph))} ${ALREADY_IN_PLACE_SENTENCE}`
+        : `At the start of the clip, exactly where the previous clip ended: ${ensureSentence(namesForAliases(startState.text.trim(), graph))} ${ALREADY_IN_PLACE_SENTENCE}`
+      : null,
+    continues && hasInputFrame ? HOLD_POSE_SENTENCE : null,
+  ]);
 
-  // La descripción es la escena (lo que ve el usuario, con su encuadre): si trae movimiento de cámara, se avisa.
+  // SCENE: recuento (evita clones y que alguien «llegue» dos veces) + la descripción con los @alias.
   const cameraWords = describesCamera(shot.description);
   if (cameraWords) {
     warnings.push(
@@ -491,16 +646,24 @@ function buildPrompt(opts: {
         "compilador pone delante. Déjala con la escena y su encuadre para que no se contradigan.",
     );
   }
+  const refInfo: Record<string, { tag: string | null; name: string }> = {};
+  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  add("SCENE", [onScreen.length > 0 ? headcountSentence(onScreen) : null, ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo))]);
 
-  // 1d) Recuento: quién sale, una sola vez cada uno (evita clones y que alguien «llegue» dos veces).
-  const onScreen = onScreenCharacters(graph, shot, refs);
-  if (onScreen.length > 0) parts.push(headcountSentence(onScreen));
+  // TIMELINE: qué pasa y cuándo (2-4 tramos que escribe el planificador).
+  const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
+  add(
+    `TIMELINE (${secs(shot.duration_seconds)} s)`,
+    beats.map((b) => `${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(namesForAliases(b.action.trim(), graph))}`),
+    "\n",
+  );
 
-  // 2) Descripción de la escena con @alias sustituidos ("Name from TAG" la primera vez, TAG después).
-  parts.push(substituteDescriptionAliases(shot.description ?? "", refInfo));
+  // END STATE: el «así termina» de ESTE clip (lo que debe entregar al siguiente).
+  if (shot.last_frame_context?.trim()) {
+    add("END STATE", [`The last frame of the clip shows: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`]);
+  }
 
-  // 4-5) Diálogo/voz en off (cada frase atada a la cara y la voz de quien la dice, con su turno) +
-  // idioma (una sola línea) + quién NO habla + restricción de habla extra.
+  // DIALOGUE / VOICE-OVER: cada frase atada a la cara y a la voz de quien la dice, con su turno.
   if (lines.length > 0) {
     const tagByCharacter = new Map<string, string>();
     for (const r of refs) {
@@ -510,8 +673,8 @@ function buildPrompt(opts: {
     }
     const voiceTagByCharacter = new Map<string, string>();
     if (useVoiceRefs && audioRule) speakers.forEach((sp, idx) => voiceTagByCharacter.set(sp.id, audioRule.template.replace("{n}", String(idx + audioRule.start))));
-    const timings = lines.length >= 2 ? lineTimings(lines, shot.duration_seconds) : null;
-    lines.forEach((l, k) => parts.push(lineSentence(l, graph, { imageTag: tagByCharacter, voiceTag: voiceTagByCharacter, timing: timings?.[k] ?? null })));
+    const timings = alignLineTimings(lines, shot.timeline, shot.duration_seconds, graph);
+    lineTimingsOut = timings ? lines.map((l, k) => ({ line_id: l.id, start: timings[k].start, end: timings[k].end })) : [];
     const needed = dialogueSecondsNeeded(lines);
     if (shot.duration_seconds && needed > shot.duration_seconds + 0.2) {
       warnings.push(
@@ -519,29 +682,63 @@ function buildPrompt(opts: {
           `(se pisan o se aceleran). Alarga el clip, acorta las réplicas o repártelas en otro clip.`,
       );
     }
-    parts.push(`Natural dialogue in ${languagePhraseForCode(graph.series.language)}.`);
-    parts.push(...turnTakingSentences(lines, graph, onScreen));
-    parts.push(NO_EXTRA_SPEECH_SENTENCE);
-
+    // Una frase que se sale de su tramo pisa la acción del siguiente (p. ej. sigue hablando mientras
+    // otro reacciona): es un fallo de planificación, el tramo es corto para la frase.
+    if (timings && beats.length) {
+      lines.forEach((l, k) => {
+        const t = timings[k];
+        const b = beats.find((x, i) => t.start >= x.from && (t.start < x.to || i === beats.length - 1));
+        // La voz en off puede abarcar varios tramos: nadie la dice en cuadro.
+        if (narrationOnly(l) || !b || t.end <= b.to + 0.2 || b === beats[beats.length - 1]) return;
+        const who = graph.characters.find((c) => c.id === l.character_id)?.name ?? l.speaker ?? "Narrador";
+        warnings.push(
+          `Tramo ${secs(b.from)}-${secs(b.to)} s: la frase de ${who} («${l.text.slice(0, 40)}${l.text.length > 40 ? "…" : ""}») necesita ` +
+            `~${secs(Math.round((t.end - t.start) * 10) / 10)} s y acaba en ${secs(t.end)} s, dentro del tramo siguiente: alarga este tramo o acorta la frase.`,
+        );
+      });
+    }
+    const body: string[] = lines.map((l, k) => endLine(lineSentence(l, graph, { imageTag: tagByCharacter, voiceTag: voiceTagByCharacter, timing: timings?.[k] ?? null })));
+    const rules: string[] = [`Natural dialogue in ${languagePhraseForCode(graph.series.language)}.`, ...turnTakingSentences(lines, graph, onScreen), NO_EXTRA_SPEECH_SENTENCE];
     if (!useVoiceRefs) {
       for (const c of speakers) {
         const desc = voiceDescriptionFor(c);
-        if (desc) parts.push(`${c.name}'s voice: ${desc.replace(/\.\s*$/, "")}.`);
+        if (desc) rules.push(`${c.name}'s voice: ${desc.replace(/\.\s*$/, "")}.`);
       }
     }
-
-    if (shot.requires_lip_sync && shotTypeSuggestsCloseUp(shot.shot_type)) parts.push(LIP_SYNC_SENTENCE);
+    if (lines.some((l) => !narrationOnly(l) && onScreen.some((c) => c.id === l.character_id))) rules.push(VISIBLE_SPEECH_SENTENCE);
+    if (shot.requires_lip_sync && shotTypeSuggestsCloseUp(shot.shot_type)) rules.push(LIP_SYNC_SENTENCE);
+    add(lines.every(narrationOnly) ? "VOICE-OVER" : "DIALOGUE", [...body, rules.join(" ")], "\n");
   } else if (shot.requires_lip_sync) {
     // Sin diálogo no hay labios que sincronizar; se avisa para que quien revise el plano lo note.
     warnings.push("El plano pide lip-sync pero no tiene líneas de diálogo: no se añade la instrucción de sincronía.");
   }
 
-  // 6) Cierre de consistencia + banda sonora.
-  if (taggedRefs.length > 0) parts.push(CONSISTENCY_FOOTER);
-  if (style || graph.series.genre?.trim()) parts.push(STYLE_FOOTER);
-  parts.push(buildSoundtrackClause(shot, graph.series));
+  // Un tramo donde alguien habla «en voz baja», «entre dientes» o «con media sonrisa» sin decir que mueve
+  // los labios: el modelo tiende a decir la frase con la boca cerrada.
+  for (const b of beats) {
+    if (SPEECH_VERB.test(b.action) && /(voz baja|entre dientes|susurr|media sonrisa|labios apretados|boca cerrada)/i.test(b.action) && !/(mueve|moviendo|abre|abriendo)[^.;]{0,25}(labios|boca)/i.test(b.action)) {
+      warnings.push(
+        `Tramo ${secs(b.from)}-${secs(b.to)} s: quien habla lo hace «en voz baja» o «con media sonrisa» sin mover la boca; el modelo puede decir la frase con los labios cerrados. Añade «moviendo los labios» al tramo.`,
+      );
+    }
+  }
 
-  return { prompt: parts.filter((p) => p.trim().length > 0).join(" "), warnings };
+  // SOUND: efectos y ambiente del clip. Nunca música: va en postproducción, sobre el episodio montado.
+  add("SOUND", [shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null, "No background music."]);
+  if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
+    warnings.push("La descripción pide texto en pantalla (rótulo, título…): los modelos lo escriben mal. Pásalo a on_screen_text (se incrusta en postproducción) y quítalo de la descripción.");
+  }
+
+  // CONSTRAINTS: lo que nunca debe pasar en este plano.
+  add("CONSTRAINTS", [
+    SINGLE_SHOT_SENTENCE,
+    NO_TEXT_SENTENCE,
+    onScreen.length > 0 ? KEEP_IDENTITY_SENTENCE : null,
+    onScreen.length === 0 && lines.every(narrationOnly) ? NO_PEOPLE_SENTENCE : null,
+    style?.avoid ? `Avoid: ${ensureSentence(style.avoid)}` : null,
+  ]);
+
+  return { prompt: sections.join("\n\n"), warnings, timings: lineTimingsOut };
 }
 
 function buildPayload(opts: {

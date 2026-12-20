@@ -12,7 +12,7 @@ delete process.env.DEDALO_LLM;
 process.env.DEDALO_VULCANO_URL = "https://vulcano.invalid/api";
 process.env.DEDALO_VIDEO_MODEL_SOURCE = "json";
 
-const { startStateFor, scriptHash, ensureContinuityCheck } = await import("@/lib/continuity-check");
+const { startStateFor, scriptHash, ensureContinuityCheck, parseJsonObject } = await import("@/lib/continuity-check");
 const { buildShotJobData } = await import("@/lib/production");
 const { getJsonVideoCapabilities } = await import("@/lib/models/video-source");
 const { resolveR2VPayload } = await import("@/lib/jobs/submit");
@@ -37,7 +37,7 @@ function check(g: SeriesGraph, over: Partial<ContinuityCheck> = {}): ContinuityC
     frame_url: FRAME,
     observed_state: "Maria sits on the left of the table; one apple on the plate.",
     conflicts: [],
-    script_hash: scriptHash(shotB(g), g.lines.filter((l) => l.shot_id === "shot_b")),
+    script_hash: scriptHash(shotB(g), g.lines.filter((l) => l.shot_id === "shot_b"), shotA),
     checked_at: "2026-12-16T00:00:00Z",
     ...over,
   };
@@ -72,6 +72,10 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   const h0 = scriptHash(shotB(g), []);
   const h1 = scriptHash(shotB(g), [makeLine({ shot_id: "shot_b", character_id: maria.id, text: "La última." })]);
   assert.notEqual(h0, h1);
+  // La línea de tiempo y el «así termina» del anterior también cuentan (20-12-2026: corregir el «así
+  // termina» del anterior no repetía la comprobación y el envío seguía bloqueado con el aviso viejo).
+  assert.notEqual(h0, scriptHash({ ...shotB(g), timeline: [{ from: 0, to: 2, action: "@maria coge la manzana." }] }, []));
+  assert.notEqual(scriptHash(shotB(g), [], shotA), scriptHash(shotB(g), [], { last_frame_context: "otra cosa" }));
   shotB(g).continuity_check = check(g);
   const reused = await ensureContinuityCheck({ graph: g, shot: shotB(g), lines: [], frameUrl: FRAME, updateShot: async () => assert.fail("no debe guardar") });
   assert.equal(reused, shotB(g).continuity_check);
@@ -112,6 +116,14 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   const prompt = String(res.payload.prompt);
   assert.ok(prompt.includes("where the previous clip ended: Maria sentada a la izquierda de la mesa; queda UNA manzana en el plato."), prompt);
   assert.ok(!prompt.includes("@maria"), prompt);
+}
+
+// JSON casi válido del verificador (comillas sin escapar): se rescatan los dos campos.
+{
+  const r = parseJsonObject('{"observed_state": "Castor holds the "bread" in his left hand.", "conflicts": ["Castor no tiene las manos vacías."]}');
+  assert.equal(r?.observed_state, 'Castor holds the "bread" in his left hand.');
+  assert.deepEqual(r?.conflicts, ["Castor no tiene las manos vacías."]);
+  assert.deepEqual(parseJsonObject('{"observed_state": "ok", "conflicts": []}'), { observed_state: "ok", conflicts: [] });
 }
 
 console.log("continuity-check.test.ts OK");

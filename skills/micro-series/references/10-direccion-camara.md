@@ -40,7 +40,7 @@ Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (ba
 | Soledad o derrota | Alejamiento | Grúa hacia arriba, o picado |
 | Cliffhanger | Acercamiento rápido a la cara o cámara fija sobre la reacción | Cambio de foco a la amenaza |
 
-## Las tres reglas
+## Las reglas
 
 1. **La cámara va en su campo, nunca en la descripción.** Escribe el movimiento en `camera_motion`; el
    compilador lo pone **justo detrás del estilo**, al principio del prompt. Si va al final, el modelo lo
@@ -53,6 +53,13 @@ Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (ba
    cada uno su propio segmento de tiempo; úsalo solo si el modelo lo admite y de verdad hace falta.
 3. **Añade una palabra de ritmo:** *lento*, *suave*, *slow*, *gentle*. Los movimientos lentos se
    renderizan nítidos; los rápidos tienden a deformar y difuminar el fotograma.
+
+4. **Motivada.** Cada movimiento responde a la intención del plano (ver `09-planificacion-clips.md`,
+   punto 6): se acerca cuando crece la tensión o alguien descubre algo, se aleja para aislar o revelar,
+   acompaña a quien se mueve, se queda fija cuando lo importante es la interpretación. Si no sabes decir
+   por qué se mueve, déjala fija.
+5. **Di dónde acaba.** Termina `camera_motion` con el encuadre final (*"…ending on a medium close-up of
+   Aristeo, camera still for the last second"*): así el «así termina» y la cámara cuentan lo mismo.
 
 ## Cámara y encadenado
 

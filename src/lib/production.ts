@@ -239,21 +239,14 @@ export function collectShotReferences(graph: SeriesGraph, node: StoryNode, shot:
   const seen = new Set<string>();
   const add = (r: SceneRef) => { if (r.url && !seen.has(r.url)) { seen.add(r.url); refs.push(r); } };
 
-  // Personajes del plano. Prioridad: los que fija el plano (character_ids) → los que hablan en el
-  // plano → como último recurso, los que aparecen en la escena (para que el modelo SIEMPRE tenga
-  // las referencias de identidad del inventario, aunque el director no las haya fijado en el plano).
+  // Personajes del plano: los que fija el plano (character_ids) o, si no fija ninguno, los que hablan en
+  // él. Nunca los de toda la escena: un plano sin personajes (un establecimiento) no lleva fichas
+  // (20-12-2026: el plano aéreo del santuario enseñaba las fichas de los tres chicos).
   const charIds = new Set<string>(shot.character_ids ?? []);
   let chars = graph.characters.filter((c) => charIds.has(c.id) && characterRefImage(c));
   if (chars.length === 0) {
-    const speakIds = new Set(graph.lines.filter((l) => l.shot_id === shot.id && l.character_id).map((l) => l.character_id as string));
+    const speakIds = new Set(graph.lines.filter((l) => l.shot_id === shot.id && l.kind === "dialogue" && l.character_id).map((l) => l.character_id as string));
     chars = graph.characters.filter((c) => speakIds.has(c.id) && characterRefImage(c));
-  }
-  if (chars.length === 0) {
-    const sceneCharIds = new Set<string>([
-      ...graph.lines.filter((l) => l.node_id === node.id && l.character_id).map((l) => l.character_id as string),
-      ...graph.shots.filter((sh) => sh.node_id === node.id).flatMap((sh) => sh.character_ids ?? []),
-    ]);
-    chars = graph.characters.filter((c) => sceneCharIds.has(c.id) && characterRefImage(c));
   }
   // Una hoja por vestuario del plano (`wardrobe_looks`, lo fija el planificador): sin indicación, la hoja
   // por defecto; con dos vestuarios (transformación), las dos, en orden antes → después. Si un vestuario
@@ -404,12 +397,47 @@ export function withSeriesStyle(prompt: string, series: Pick<Series, "visual_sty
  * como alternativa a `Series.visual_style` (el texto ya compilado por `set_visual_style`) cuando hay
  * ficha estructurada: se prefiere la ficha, por si queda más al día que el texto compilado.
  */
+/**
+ * Estilo de la serie para UN CLIP de vídeo, solo con lo que le toca a ese plano (relevancia): medio,
+ * paleta, luz, textura y «evitar» siempre; cómo se dibujan los personajes y los efectos, solo si sale
+ * alguien en cuadro. Nunca las referencias de obras/estudios (`references`), la frase de identidad ni la
+ * época y el vestuario (`era_world`): en el clip los fijan las referencias de imagen y la descripción.
+ * Sin ficha estructurada, el texto libre de la serie tal cual. null si no hay estilo guardado.
+ */
+export function videoStyleForShot(
+  series: Pick<Series, "visual_style" | "visual_style_spec">,
+  opts: { hasCharacters: boolean },
+): { look: string; avoid: string | null } | null {
+  const spec = series.visual_style_spec;
+  if (!spec) {
+    const text = series.visual_style?.trim();
+    return text ? { look: text, avoid: null } : null;
+  }
+  const clean = (x: string | null | undefined) => x?.trim().replace(/\.+$/, "") || null;
+  const parts = [
+    clean(spec.medium),
+    clean(spec.texture),
+    // Paleta y luz son la BASE de la serie: la hora del día y la luz que describe la escena mandan sobre
+    // ellas (un amanecer no puede salir con el mar turquesa del mediodía; QA del 20-12-2026).
+    spec.palette?.trim() ? `Base palette, adapted to the time of day and light the scene describes: ${clean(spec.palette)}` : null,
+    // La luz de la ficha es la de por defecto: si la escena pide otra hora o luz (amanecer, noche), manda
+    // la escena (20-12-2026: «amanecer dorado» salió a mediodía porque ganaba la luz base del estilo).
+    spec.light?.trim() ? `Base light, only when the scene does not set its own time of day or light: ${clean(spec.light)}` : null,
+    opts.hasCharacters && spec.characters?.trim() ? `Characters: ${clean(spec.characters)}` : null,
+    opts.hasCharacters && spec.effects?.trim() ? `Effects: ${clean(spec.effects)}` : null,
+  ].filter((p): p is string => !!p);
+  if (!parts.length) return null;
+  return { look: parts.map((p) => `${p}.`).join(" "), avoid: clean(spec.avoid) };
+}
+
 export function compileVisualStyleSpec(spec: VisualStyleSpec): string {
   const parts = [
     spec.medium,
     spec.palette,
     spec.light,
     spec.texture,
+    spec.characters,
+    spec.effects,
     spec.references,
     spec.identity,
     spec.era_world ? `Era/world: ${spec.era_world}` : null,

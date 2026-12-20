@@ -2,7 +2,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { isActiveJobStatus } from "@/lib/types";
-import { EditableArea } from "./fields";
+import { ClipScript } from "./ClipScript";
 import { Trash2, Sparkles, RotateCcw, Plus, ChevronDown, ChevronRight, Loader2, AlertTriangle } from "lucide-react";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 import { jobDurationSecs } from "@/lib/jobTime";
@@ -28,20 +28,52 @@ interface AllCapabilities {
 /** Respuesta de `POST .../preview-payload` (ver esa ruta): forma compartida por el caso R2V compilado y el fallback "legacy". */
 interface PreviewPayloadResult {
   transport: string;
-  prompt: string;
-  payload: Record<string, unknown> | null;
-  endpoint?: string;
-  modelId?: string;
-  aliasMap?: Record<string, string>;
+  /** Petición EXACTA a Vulcano (ruta + cuerpo), la misma que haría el envío. null si no va a Vulcano o es el flujo antiguo. */
+  request: { route: string; body: Record<string, unknown> } | null;
   refs: { tag: string | null; alias: string | null; kind: string; label: string; look?: string | null; url: string | null }[];
+  /** Avisos para corregir el plano (no frenan el envío). */
   warnings: string[];
+  /** Frenos: con alguno, no se envía nada (incluye las voces de referencia que falten). */
   blockers: string[];
-  voiceCheck: {
-    ok: boolean;
-    modelAcceptsAudioRefs: boolean;
-    issues: { character_id: string; character_name: string; reason: string }[];
-  } | null;
   voices: VoicePlanItem[];
+  /** Turno de cada frase tal como va en el prompt (solo R2V). */
+  line_timings?: { line_id: string; start: number; end: number }[];
+  /** QA de la escena: true si la revisión guardada es de otro prompt (el clip cambió); null si no hay revisión. */
+  review_stale?: boolean | null;
+}
+
+/** Cuerpo exacto de una petición a Vulcano (ruta + JSON), con botón de copiar. */
+function PayloadBlock({
+  title,
+  request,
+  empty,
+  note,
+}: {
+  title: string;
+  request: { route: string; body: Record<string, unknown> } | null;
+  empty: React.ReactNode;
+  note: string | null;
+}) {
+  const json = request ? JSON.stringify(request.body, null, 2) : "";
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-2">
+        <span className="font-semibold text-foreground/80">{title}</span>
+        {request && <span className="font-mono text-muted-foreground">POST {request.route}</span>}
+        {request && (
+          <button onClick={() => void navigator.clipboard.writeText(json)} className="ml-auto text-primary hover:underline">
+            Copiar
+          </button>
+        )}
+      </div>
+      {note && <div className="mb-1 text-red-300">{note}</div>}
+      {request ? (
+        <pre className="max-h-80 overflow-auto rounded bg-background/60 p-1.5 font-mono text-[9px] text-foreground/80">{json}</pre>
+      ) : (
+        <div className="text-muted-foreground">{empty}</div>
+      )}
+    </div>
+  );
 }
 
 /** Color de borde + etiqueta por tipo de imagen de referencia. */
@@ -326,18 +358,13 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     () => (node ? collectShotReferences(graph, node, shot, uploads) : []),
     [graph, node, shot, uploads],
   );
-  // Con un modelo R2V: etiqueta del prompt (<IMAGE_0>, [Image 1]…) de cada imagen ya listada, y las
-  // que el compilador adjuntaría por @alias sin estar en la lista de arriba.
-  const r2vTagByUrl = useMemo(() => {
-    const m = new Map<string, string>();
-    if (preview && preview.transport !== "legacy") for (const r of preview.refs) if (r.url && r.tag) m.set(r.url, r.tag);
-    return m;
-  }, [preview]);
-  const extraR2VRefs = useMemo(() => {
-    if (!preview || preview.transport === "legacy") return [];
-    const listed = new Set(refs.map((r) => r.url));
-    return preview.refs.filter((r) => !r.url || !listed.has(r.url));
-  }, [preview, refs]);
+  // Con un modelo de referencias (R2V), el panel enseña la lista del compilador: lo que se envía de verdad.
+  const compiledRefs = preview && preview.transport !== "legacy" ? preview.refs : null;
+  // Frases del plano, en orden, con su turno en el prompt (si lo hay).
+  const shotLines = useMemo(
+    () => graph.lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index),
+    [graph.lines, shot.id],
+  );
 
   // El panel Referencias se calcula solo al abrir el plano y cada vez que cambian el modelo o el modo
   // de voz (con un pequeño retardo para no disparar una petición por tecla). Solo lectura, nunca cobra.
@@ -346,7 +373,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     const t = setTimeout(() => void fetchPreview(), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPreview lee estos mismos valores
-  }, [open, provider, model, audioMode, resolution, aspectRatio, durationSeconds, effectiveMode, shot.start_frame_url, shot.end_frame_url, graph.lines, graph.characters]);
+  }, [open, provider, model, audioMode, resolution, aspectRatio, durationSeconds, effectiveMode, shot.start_frame_url, shot.end_frame_url, shot.description, shot.timeline, shot.scene_review, graph.lines, graph.characters]);
 
   // Personajes del plano con vestuarios alternativos: el planificador elige cuál lleva cada uno (y si se
   // transforma, el de antes y el de después); aquí se puede corregir.
@@ -477,22 +504,37 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         </button>
       </div>
 
-      {/* Descripción (siempre visible, como resumen del plano) */}
-      <button onClick={() => setOpen((o) => !o)} className="mt-1 block w-full text-left">
-        <p className={`text-[11px] text-foreground/80 ${open ? "" : "line-clamp-2"}`}>
-          {shot.description || <span className="text-muted-foreground/60">Sin descripción — abre para editar</span>}
-        </p>
-      </button>
+      {/* Resumen del plano solo plegado: abierto, la escena ya está en el Guion del clip. */}
+      {!open && (
+        <button onClick={() => setOpen(true)} className="mt-1 block w-full text-left">
+          <p className="line-clamp-2 text-[11px] text-foreground/80">
+            {shot.description || <span className="text-muted-foreground/60">Sin descripción — abre para editar</span>}
+          </p>
+        </button>
+      )}
 
       {!open ? null : (
       <>
-      {/* Referencias (identidad: imágenes de personajes/lugar/objetos + voces de quien habla) — ANTES
-          del guión. Un único bloque: lo que se usa de verdad para este plano con los ajustes locales. */}
+      {/* Guion del clip: escena, línea de tiempo con las frases intercaladas en su tramo, «así termina»,
+          sonido y rótulo, en una sola lectura (ver ClipScript.tsx). */}
+      <ClipScript
+        shot={shot}
+        graph={graph}
+        lines={shotLines}
+        timings={preview?.line_timings ?? []}
+        warnings={preview?.warnings ?? []}
+        reviewStale={preview?.review_stale ?? null}
+        prevShot={prevShot}
+        clipNumber={clipNumber}
+      />
+
+      {/* Referencias (identidad: imágenes de personajes/lugar/objetos + voces de quien habla), detrás
+          del guion. Un único bloque: lo que se usa de verdad para este plano con los ajustes locales. */}
       <div className="mt-3 space-y-2 rounded-md border border-border/60 bg-background/40 p-2">
         <div className="flex items-center gap-2">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Referencias</div>
           {previewLoading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
-          <button
+          {!compiledRefs && <button
             onClick={() => {
               const url = window.prompt("URL de la imagen de referencia (https://…)")?.trim();
               if (url) setUploads((u) => [...u, { label: "referencia", url, kind: "upload" }]);
@@ -501,27 +543,55 @@ export function ShotEditor({ shot }: ShotEditorProps) {
             title="Añadir una imagen de referencia por URL"
           >
             <Plus className="size-3" /> ref
-          </button>
+          </button>}
         </div>
 
         {/* Fila Imágenes */}
         <div className="space-y-1">
           <div className="text-[10px] text-muted-foreground">Imágenes</div>
-          {refs.length === 0 && extraR2VRefs.length === 0 ? (
-            <div className="text-[10px] text-muted-foreground/70">Sin imágenes. Se toman de los personajes y la localización de la escena (asigna la localización al nodo/plano para que aparezca aquí).</div>
+          {compiledRefs ? (
+            // Modelo con referencias: EXACTAMENTE lo que se envía, que sale solo de los @alias de la
+            // descripción (ver compiler.ts). Nada de fichas de la escena que el clip no nombra.
+            compiledRefs.length === 0 ? (
+              <div className="text-[10px] text-muted-foreground/70">Sin imágenes: la descripción no nombra ningún elemento con @alias.</div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {compiledRefs.map((r, i) => {
+                  const ks = REF_KIND_STYLE[(r.kind as SceneRef["kind"]) in REF_KIND_STYLE ? (r.kind as SceneRef["kind"]) : "upload"];
+                  return (
+                    <div key={`${r.alias ?? r.label}-${i}`} className="w-16">
+                      {r.url ? (
+                        <div className={`relative aspect-square overflow-hidden rounded-md border-2 ${ks.ring} bg-background/60`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={r.url} alt={r.label} className="h-full w-full object-cover" />
+                          <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[8px] font-mono text-white/90" title="Etiqueta en el prompt">
+                            {r.tag ?? "—"}
+                          </span>
+                          <span className={`absolute bottom-0.5 left-0.5 rounded px-1 text-[7px] font-semibold uppercase tracking-wide text-white ${ks.chip}`}>{ks.label}</span>
+                        </div>
+                      ) : (
+                        <div className="flex aspect-square w-full items-center justify-center rounded-md border-2 border-dashed border-amber-500/40 text-center text-[8px] text-amber-400">sin hoja</div>
+                      )}
+                      <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={r.alias ? `@${r.alias} · ${r.label}` : r.label}>
+                        {r.label}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : refs.length === 0 ? (
+            <div className="text-[10px] text-muted-foreground/70">Sin imágenes. Se toman de los personajes y la localización del plano.</div>
           ) : (
             <div className="flex flex-wrap gap-2">
               {refs.map((r, i) => {
                 const ks = REF_KIND_STYLE[r.kind];
-                const tag = r2vTagByUrl.get(r.url);
                 return (
                   <div key={r.url} className="group relative w-16">
                     <div className={`relative aspect-square overflow-hidden rounded-md border-2 ${ks.ring} bg-background/60`}>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={r.url} alt={r.label} className="h-full w-full object-cover" />
-                      <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[8px] font-mono text-white/90" title={tag ? "Etiqueta en el prompt" : undefined}>
-                        {tag ?? i + 1}
-                      </span>
+                      <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[8px] font-mono text-white/90">{i + 1}</span>
                       <span className={`absolute bottom-0.5 left-0.5 rounded px-1 text-[7px] font-semibold uppercase tracking-wide text-white ${ks.chip}`}>{ks.label}</span>
                       {r.kind === "upload" && (
                         <button
@@ -537,20 +607,6 @@ export function ShotEditor({ shot }: ShotEditorProps) {
                   </div>
                 );
               })}
-              {/* Referencias que el modelo R2V adjuntaría por @alias y no están arriba (p. ej. hoja pendiente). */}
-              {extraR2VRefs.map((r, i) => (
-                <div key={`r2v-${r.alias ?? r.label}-${i}`} className="w-16">
-                  {r.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={r.url} alt={r.label} className="aspect-square w-full rounded-md border-2 border-sky-500/60 object-cover" />
-                  ) : (
-                    <div className="flex aspect-square w-full items-center justify-center rounded-md border-2 border-dashed border-amber-500/40 text-center text-[8px] text-amber-400">sin hoja</div>
-                  )}
-                  <div className="mt-0.5 truncate text-center text-[9px] text-muted-foreground" title={r.label}>
-                    {r.tag ?? "—"} · {r.label}
-                  </div>
-                </div>
-              ))}
             </div>
           )}
           {wardrobeChars.length > 0 && (
@@ -643,80 +699,31 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         )}
       </div>
 
-      {/* Guión del clip: la descripción de la escena en lenguaje natural (acción + diálogo inline
-          + estilo). Es el texto único que se envía al proveedor. */}
-      <div className="mt-2 rounded-md border border-primary/30 bg-primary/5 p-2">
-        <div className="mb-1 flex items-center gap-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-primary">Guión</div>
-          <span className="text-[9px] text-muted-foreground">se envía al proveedor</span>
-        </div>
-        <EditableArea
-          value={shot.description ?? ""}
-          onSave={(v) => mutate("shot", "update", { id: shot.id, data: { description: v } })}
-          rows={10}
-          placeholder={'Describe la escena: encuadre, quién sale y dónde, qué hace, luz y sonido ambiente. Sin estilo, movimiento de cámara ni diálogo: van en sus campos.'}
-        />
-      </div>
-
-      {/* DEBUG · «Así termina»: estado previsto del último fotograma; el clip "continue" siguiente parte de
-          aquí (el compilador lo usa como estado inicial). No es el guion. */}
-      <div className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
-        <div className="mb-1 flex items-center gap-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-500">Debug · Continuidad</div>
-          <span className="text-[9px] text-muted-foreground">se inyecta en el prompt, no es el guion</span>
-        </div>
-        <label className="mb-1 block text-[9px] uppercase tracking-wide text-muted-foreground">
-          Así termina (last frame context) · estado previsto al final de este clip
-        </label>
-        <EditableArea
-          value={shot.last_frame_context ?? ""}
-          onSave={(v) => mutate("shot", "update", { id: shot.id, data: { last_frame_context: v.trim() || null } })}
-          rows={2}
-          placeholder={'Lo escribe el planificador. Ej.: "@dani sentado a la izquierda de la mesa con el móvil en la mano; @lucia de pie a la derecha; queda UNA manzana en el plato."'}
-        />
-        {transition === "continue" && prevShot && (
-          <div className="mt-1.5 text-[9px] text-muted-foreground">
-            <span className="uppercase tracking-wide">Empieza en (así termina el clip {clipNumber - 1}):</span>{" "}
-            {prevShot.last_frame_context
-              ? <span className="text-foreground/80">{prevShot.last_frame_context}</span>
-              : <span className="text-amber-500/80">— (el clip anterior no tiene «así termina»)</span>}
-          </div>
-        )}
-        {shot.continuity_check && (
-          <div className="mt-1.5 rounded border border-border/60 p-1.5 text-[9px] text-muted-foreground">
-            <div className="uppercase tracking-wide">
-              Comprobación con el último fotograma real del anterior
+      {/* DEBUG · Continuidad: solo en un "continue" ya comprobado contra el fotograma REAL del anterior
+          (bloquea el envío si el guion lo contradice). La imagen del lugar sale de su @alias en el guion. */}
+      {shot.continuity_check && (
+        <div className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2 text-[9px] text-muted-foreground">
+          <div className="mb-1 flex items-center gap-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-500">Debug · Continuidad</div>
+            <span>
+              comprobación con el último fotograma real del anterior
               {prevShot?.last_frame_url && shot.continuity_check.frame_url !== prevShot.last_frame_url ? " (de un fotograma anterior: se repetirá al generar)" : ""}
               {shot.continuity_check.cost_usd != null ? ` · ${shot.continuity_check.cost_usd.toFixed(3)} $` : ""}
-            </div>
-            <div className="mt-0.5">
-              Se ve: <span className="text-foreground/80">{shot.continuity_check.observed_state}</span>
-            </div>
-            {shot.continuity_check.conflicts.length > 0 ? (
-              <ul className="mt-0.5 list-disc pl-4 text-red-300/90">
-                {shot.continuity_check.conflicts.map((c, k) => <li key={k}>{c}</li>)}
-                {shot.continuity_check.ignored && <li className="text-amber-400/90">Ignoradas: se genera igualmente.</li>}
-              </ul>
-            ) : (
-              <div className="mt-0.5 text-emerald-400/90">Sin contradicciones.</div>
-            )}
+            </span>
           </div>
-        )}
-        <div className="mt-1.5 text-[9px] text-muted-foreground">
-          <span className="uppercase tracking-wide">Localización (referencia del lugar):</span>{" "}
-          {(() => {
-            const locId = shot.location_id ?? node?.location_id ?? null;
-            const loc = locId ? graph.locations.find((l) => l.id === locId) : null;
-            if (!loc) return <span className="text-amber-500/80">— (ninguna: el clip no tiene imagen de lugar)</span>;
-            return (
-              <span className="text-foreground/80">
-                {loc.name}{shot.location_id ? " (propia del plano)" : " (heredada del nodo)"}
-                {loc.image_url ? "" : <span className="text-amber-500/80"> · sin imagen base</span>}
-              </span>
-            );
-          })()}
+          <div>
+            Se ve: <span className="text-foreground/80">{shot.continuity_check.observed_state}</span>
+          </div>
+          {shot.continuity_check.conflicts.length > 0 ? (
+            <ul className="mt-0.5 list-disc pl-4 text-red-300/90">
+              {shot.continuity_check.conflicts.map((c, k) => <li key={k}>{c}</li>)}
+              {shot.continuity_check.ignored && <li className="text-amber-400/90">Ignoradas: se genera igualmente.</li>}
+            </ul>
+          ) : (
+            <div className="mt-0.5 text-emerald-400/90">Sin contradicciones.</div>
+          )}
         </div>
-      </div>
+      )}
 
       {/* Controles de generación */}
       <div className="mt-3 space-y-2 text-[11px]">
@@ -1088,53 +1095,38 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         </div>
       )}
 
-      {/* DEBUG · payload: (i) lo que se envió REALMENTE la última vez (congelado en `Job.request_debug`),
-          (ii) lo que se enviaría AHORA con los ajustes locales — vía el mismo preview de arriba, nunca cobra. */}
+      {/* DEBUG · payload: SOLO el cuerpo que recibe Vulcano. (i) El del último envío real (guardado en
+          `Job.request_debug.vulcano_request`); (ii) el que se enviaría AHORA con los ajustes locales (mismo
+          camino que el envío, nunca cobra). Blockers y avisos no van aquí: se ven arriba y frenan el envío. */}
       <details className="mt-2 rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 p-2">
-        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-amber-400">Debug · payload</summary>
+        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wider text-amber-400">Debug · payload a Vulcano</summary>
         <div className="mt-2 space-y-3 text-[10px]">
-          <div>
-            <div className="mb-1 flex items-center gap-2">
-              <span className="font-semibold text-foreground/80">Último envío</span>
-              {lastDebugJob && (
-                <button
-                  onClick={() => void navigator.clipboard.writeText(JSON.stringify(lastDebugJob.request_debug, null, 2))}
-                  className="ml-auto text-primary hover:underline"
-                >
-                  Copiar
+          <PayloadBlock
+            title="Se enviaría ahora (vista previa, nunca se cobra)"
+            request={preview?.request ?? null}
+            empty={
+              !preview ? (
+                <button onClick={() => void fetchPreview()} className="text-primary hover:underline">
+                  {previewLoading ? "Calculando…" : "Calcular"}
                 </button>
-              )}
-            </div>
-            {lastDebugJob ? (
-              <pre className="max-h-56 overflow-auto rounded bg-background/60 p-1.5 font-mono text-[9px] text-foreground/80">
-                {JSON.stringify(lastDebugJob.request_debug, null, 2)}
-              </pre>
-            ) : (
-              <div className="text-muted-foreground">Todavía no se envió ningún job con debug para este plano.</div>
-            )}
-          </div>
-          <div>
-            <div className="mb-1 flex items-center gap-2">
-              <span className="font-semibold text-foreground/80">Payload que se enviaría (preview, nunca se cobra)</span>
-              {preview && (
-                <button
-                  onClick={() => void navigator.clipboard.writeText(JSON.stringify(preview, null, 2))}
-                  className="ml-auto text-primary hover:underline"
-                >
-                  Copiar
-                </button>
-              )}
-            </div>
-            {!preview ? (
-              <button onClick={() => void fetchPreview()} className="text-primary hover:underline">
-                {previewLoading ? "Calculando…" : "Calcular preview"}
-              </button>
-            ) : (
-              <pre className="max-h-56 overflow-auto rounded bg-background/60 p-1.5 font-mono text-[9px] text-foreground/80">
-                {JSON.stringify(preview, null, 2)}
-              </pre>
-            )}
-          </div>
+              ) : preview.transport === "legacy" ? (
+                "Este modelo va por el flujo antiguo: su cuerpo exacto se ve en «Último envío» al generar."
+              ) : (
+                "Este modelo no va por Vulcano (conexión directa)."
+              )
+            }
+            note={preview?.blockers.length ? "Con los bloqueos de arriba no se enviaría." : null}
+          />
+          <PayloadBlock
+            title="Último envío"
+            request={(lastDebugJob?.request_debug?.vulcano_request as PreviewPayloadResult["request"]) ?? null}
+            empty={
+              lastDebugJob
+                ? "El último envío es anterior a este registro: no guardó el cuerpo exacto. Se guardará en el próximo."
+                : "Todavía no se ha enviado este plano."
+            }
+            note={null}
+          />
         </div>
       </details>
       </>

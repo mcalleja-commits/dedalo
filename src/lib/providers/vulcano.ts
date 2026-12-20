@@ -81,14 +81,18 @@ export class VulcanoRejectedError extends Error {}
  * Llama a Vulcano por su dirección interna y devuelve su `result`.
  * Lanza si la env no está configurada, si la red falla o si Vulcano devuelve error.
  */
+/** El `config` siempre acarrea project + description (traza en Vulcano), preservando lo que ya traiga. */
+export function withVulcanoConfig(body: Record<string, unknown>): Record<string, unknown> {
+  const config = { ...((body.config as Record<string, unknown>) ?? {}), project: PROJECT, description: "Dedalo" };
+  return { ...body, config };
+}
+
 async function callVulcano(route: string, body: Record<string, unknown>): Promise<VulcanoResult> {
   if (!VULCANO_URL) {
     throw new Error("VulcanoProvider: DEDALO_VULCANO no configurada. Usa MockProvider.");
   }
 
-  // El `config` siempre acarrea project + description (traza en Vulcano), preservando lo que ya traiga.
-  const config = { ...((body.config as Record<string, unknown>) ?? {}), project: PROJECT, description: "Dedalo" };
-  const payload = { ...body, config };
+  const payload = withVulcanoConfig(body);
 
   const t0 = Date.now();
   const res = await fetch(`${VULCANO_URL}/${route}`, {
@@ -296,6 +300,58 @@ function applyImageProviderParams(provider: string, body: Record<string, unknown
  */
 const GROK_VIDEO_MAX_DURATION_SECONDS = Number(process.env.DEDALO_GROK_VIDEO_MAX_DURATION_SECONDS) || 10;
 
+/**
+ * Petición EXACTA de vídeo a Vulcano para un job: ruta y cuerpo tal cual viajan (con `config.project`).
+ * La usan el envío real (`VulcanoVideoProvider.submit`) y la vista previa del editor, para que lo que se
+ * enseña sea lo que se manda. Pura: sin red.
+ */
+export function buildVulcanoVideoRequest(job: JobPayload): { route: string; body: Record<string, unknown>; duration: number; model: string } {
+  // i2v/first_last/r2v parten de una imagen inicial; t2v no.
+  const base = job.frame_image_url && job.generation_mode !== "t2v" ? job.frame_image_url : "";
+  const provider = job.vulcano_provider ?? PROVIDER;
+  const model = job.model ?? MODELO_VIDEO; // en routers, el alias (p. ej. wiroai_dynamic)
+  const duration = Math.max(1, Math.min(30, job.duration_seconds ?? 4));
+
+  const body: Record<string, unknown> = {
+    config: { provider, model },
+    prompt: job.prompt,
+    aspect_ratio: normalizeRatio(job.aspect_ratio),
+    duration_seconds: duration,
+    asynchronous_method: true,
+  };
+  if (job.resolution) body.resolution = job.resolution;
+  if (base) body.image = base;
+  // Parámetros propios del modelo (Wiro: `audioEnabled`, `inputImageReference`…; ver `R2VRefRule.via`
+  // en r2v/registry.ts). Vulcano los reenvía tal cual al proveedor y tienen prioridad.
+  if (job.extra_params && typeof job.extra_params === "object" && !Array.isArray(job.extra_params)) {
+    body.extra_params = { ...(job.extra_params as Record<string, unknown>) };
+  }
+
+  // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
+  applyVideoProviderParams(provider, body, job, duration);
+
+  // R2V: reference images y audio (Grok 1.5, Seedance 2.5 Reference vía Wiro, Seedance 2.5 vía OpenRouter,
+  // otros modelos que lo soporten). Actualizado 15-12-2026: Vulcano forwarda estos campos comunes a los
+  // drivers que los acepten (Grok, Wiro, OpenRouter para audio en modelos Seedance 2+).
+  if (job.reference_images && Array.isArray(job.reference_images) && job.reference_images.length > 0) {
+    body.reference_images = job.reference_images;
+  }
+  if (job.reference_audios && Array.isArray(job.reference_audios) && job.reference_audios.length > 0) {
+    body.reference_audios = job.reference_audios;
+  }
+
+  // Campos de referencia adicionales (last_frame, video, audio/audio_url, task, previous_job_id) que la
+  // guía menciona como comunes pero que hoy Dédalo no usa: se pasarían aquí si el job los trajera.
+  if (job.last_frame) body.last_frame = job.last_frame;
+  if (job.video) body.video = job.video;
+  if (job.audio) body.audio = job.audio;
+  if (job.audio_url) body.audio_url = job.audio_url;
+  if (job.task) body.task = job.task;
+  if (job.previous_job_id) body.previous_job_id = job.previous_job_id;
+
+  return { route: base ? "model/ImageToVideo" : "model/TextToVideo", body: withVulcanoConfig(body), duration, model };
+}
+
 export class VulcanoVideoProvider implements VideoProvider {
   name = "vulcano";
 
@@ -319,50 +375,8 @@ export class VulcanoVideoProvider implements VideoProvider {
   }
 
   async submit(job: JobPayload): Promise<SubmitResult> {
-    // i2v/first_last/r2v parten de una imagen inicial; t2v no.
-    const base = job.frame_image_url && job.generation_mode !== "t2v" ? job.frame_image_url : "";
-    const provider = job.vulcano_provider ?? PROVIDER;
-    const model = job.model ?? MODELO_VIDEO; // en routers, el alias (p. ej. wiroai_dynamic)
-    const duration = Math.max(1, Math.min(30, job.duration_seconds ?? 4));
-
-    const body: Record<string, unknown> = {
-      config: { provider, model },
-      prompt: job.prompt,
-      aspect_ratio: normalizeRatio(job.aspect_ratio),
-      duration_seconds: duration,
-      asynchronous_method: true,
-    };
-    if (job.resolution) body.resolution = job.resolution;
-    if (base) body.image = base;
-    // Parámetros propios del modelo (Wiro: `audioEnabled`, `inputImageReference`…; ver `R2VRefRule.via`
-    // en r2v/registry.ts). Vulcano los reenvía tal cual al proveedor y tienen prioridad.
-    if (job.extra_params && typeof job.extra_params === "object" && !Array.isArray(job.extra_params)) {
-      body.extra_params = { ...(job.extra_params as Record<string, unknown>) };
-    }
-
-    // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
-    applyVideoProviderParams(provider, body, job, duration);
-
-    // R2V: reference images y audio (Grok 1.5, Seedance 2.5 Reference vía Wiro, Seedance 2.5 vía OpenRouter,
-    // otros modelos que lo soporten). Actualizado 15-12-2026: Vulcano forwarda estos campos comunes a los
-    // drivers que los acepten (Grok, Wiro, OpenRouter para audio en modelos Seedance 2+).
-    if (job.reference_images && Array.isArray(job.reference_images) && job.reference_images.length > 0) {
-      body.reference_images = job.reference_images;
-    }
-    if (job.reference_audios && Array.isArray(job.reference_audios) && job.reference_audios.length > 0) {
-      body.reference_audios = job.reference_audios;
-    }
-
-    // Campos de referencia adicionales (last_frame, video, audio/audio_url, task, previous_job_id) que la
-    // guía menciona como comunes pero que hoy Dédalo no usa: se pasarían aquí si el job los trajera.
-    if (job.last_frame) body.last_frame = job.last_frame;
-    if (job.video) body.video = job.video;
-    if (job.audio) body.audio = job.audio;
-    if (job.audio_url) body.audio_url = job.audio_url;
-    if (job.task) body.task = job.task;
-    if (job.previous_job_id) body.previous_job_id = job.previous_job_id;
-
-    const result = await callVulcano(base ? "model/ImageToVideo" : "model/TextToVideo", body);
+    const { route, body, duration, model } = buildVulcanoVideoRequest(job);
+    const result = await callVulcano(route, body);
     const extId = result.async_job_struct?.id != null ? String(result.async_job_struct.id) : undefined;
     if (!extId) throw new Error("Vulcano no devolvió async_job_struct.id para el vídeo");
 
@@ -370,7 +384,7 @@ export class VulcanoVideoProvider implements VideoProvider {
     const catalog = typeof job.catalog_cost === "number" ? (job.catalog_cost as number) : undefined;
     const baseRate = BASE_VIDEO_COST_PER_SECOND[model];
     const cost = baseRate != null ? baseRate * duration : catalog;
-    return { extId, cost };
+    return { extId, cost, request: { route, body } };
   }
 
   async poll(extId: string): Promise<PollResult> {

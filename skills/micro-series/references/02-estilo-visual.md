@@ -45,15 +45,20 @@ Se guarda estructurada (en inglés, que es el idioma en que mejor responden los 
 | Campo | Qué contiene | Ejemplo |
 |---|---|---|
 | **Medium** | Técnica de imagen. **Decide cómo serán los retratos de los personajes** | `photorealistic live-action film still` · `cel-shaded illustrated comic style` · `stylized 3D animation` |
-| **Palette** | 3-4 colores con su función | Teal shadows, warm amber highlights, desaturated midtones, deep black |
-| **Light** | Calidad, dirección, dureza y temperatura | Cool, low-key, single-source, hard-edged. Warmth only from one practical light |
+| **Palette** | 3-4 colores **del mundo** con su función. **Nunca nombres de personajes** (el color de cada uno va en su ficha) | Teal shadows, warm amber highlights, desaturated midtones, deep black |
+| **Light** | La luz **base** de la serie: calidad, dirección, dureza y temperatura. Sin efectos de personajes. Es la luz por defecto: si un clip describe otra hora (amanecer, noche), manda el clip | Cool, low-key, single-source, hard-edged. Warmth only from one practical light |
+| **Characters** | Cómo se dibujan los personajes (proporciones, ojos, línea, sombreado), **sin nombres**. Solo se envía a clips con personajes | Slim, tall proportions, large expressive eyes, clean ink outlines, two-tone cel shading on skin |
+| **Effects** | Efectos propios del género (auras, energía, magia), sin nombres. Solo se envía a clips con personajes | Glowing energy auras with soft bloom, speed lines only during attacks |
 | **Texture** | Grano, nitidez, acabado | Fine 35mm grain, gentle halation on highlights |
-| **References** | 2-3 películas o directores de fotografía | Roger Deakins single-source interiors, Fincher cool desaturation |
+| **References** | 2-3 películas o directores de fotografía. **Solo para ti y para las imágenes**: no se envía a los clips de vídeo (nombrar obras ajenas arrastra su aspecto y personajes) | Roger Deakins single-source interiors, Fincher cool desaturation |
 | **Identity** | Una frase que resuma el mundo | A cold, grain-kissed world where warmth arrives only from a single practical light |
 | **Era & world** | Época, vestuario general, arquitectura y atrezo | Present-day Madrid, contemporary clothing, concrete and glass interiors |
-| **Avoid** | Lo que **no** debe aparecer | No modern clothing or objects (si es de época), no neon, no oversaturated colors |
+| **Avoid** | Lo que **no** debe aparecer. No hace falta prohibir el texto en pantalla: el compilador ya lo pide en cada clip | No modern clothing or objects (si es de época), no neon, no oversaturated colors |
 
-El backend compila la ficha en un sufijo de estilo y lo añade a cada prompt de fotograma y de clip.
+El backend compila la ficha completa en el estilo de cada imagen (fichas, fotogramas). En los **clips de
+vídeo** solo envía lo que toca al plano: técnica, textura, paleta y luz base siempre; personajes y
+efectos, solo si salen personajes; nunca referencias, identidad ni época (ya están en las fichas de los
+elementos). Por eso cada campo debe valer por sí solo, sin depender de los demás.
 
 ### Época y prohibiciones: no te las saltes
 

@@ -113,7 +113,7 @@ Si el usuario quiere saltarse o reordenar un paso, permíteselo, pero avisa de q
 |---|---|---|---|---|
 | 1 | **Idea y guion** | Premisa, secreto, pistas, verdad, título, logline, sinopsis, género, tono, **formato e idioma confirmados por el usuario** | `references/01-idea-y-guion.md` | Guion base guardado y aprobado, con formato e idioma confirmados (`set_series_format_and_language`) |
 | 2 | **Estilo visual** | Ficha de estilo (paleta, luz, textura, referencias, identidad) | `references/02-estilo-visual.md` | Estilo guardado en la serie y aprobado |
-| 3 | **Personajes** | Ficha completa + retrato + hoja de referencia + muestra de voz real de cada personaje | `references/03-personajes.md` | El usuario confirma que no hay más personajes |
+| 3 | **Personajes** | Ficha completa + retrato + hoja de referencia + muestra de voz real de cada personaje. Si el guion tiene voz en off, también el **narrador** (sin retrato ni hoja) con su voz, que el usuario confirma eligiendo la muestra | `references/03-personajes.md` | El usuario confirma que no hay más personajes |
 | 4 | **Localizaciones** | Ficha + imagen + hoja de cada lugar donde ocurre algo | `references/04-localizaciones.md` | El usuario confirma que no hay más lugares |
 | 5 | **Objetos clave** | Ficha + hoja de los objetos que importan a la trama (opcional) | `references/05-objetos.md` | El usuario confirma, o decide que no hay objetos |
 | 6 | **Episodios** | Nº de episodios, duración y esqueleto del grafo (idioma y formato ya quedaron fijados y confirmados en el paso 1) | `references/06-episodios.md` | Esqueleto del grafo creado y aprobado |
@@ -152,16 +152,25 @@ valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` a
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → `references/09-planificacion-clips.md`
    y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`). La **descripción de cada clip es solo la escena**, lo que
-   ve el usuario, empezando por el encuadre: el estilo, la cámara (`camera_motion`) y el diálogo
-   (`lines`) van en sus campos y los añade el compilador. Modelo, duración máxima por clip, resolución y ratio salen
+   ve el usuario, empezando por el encuadre y compuesta en capas: el estilo, la cámara
+   (`camera_motion`), el orden en segundos (`timeline`), el sonido (`sound`), el rótulo
+   (`on_screen_text`, que va al montaje) y el diálogo (`lines`) van en sus campos y los añade el
+   compilador. Música, rótulos, títulos y subtítulos se hacen en postproducción, nunca en el clip. Modelo, duración máxima por clip, resolución y ratio salen
    **siempre** de los ajustes de producción (`get_production_settings`): `plan_shots` los estampa en
    cada clip al crearlo, que pasa a ser su único dueño (si algún clip necesita otro modelo, se cambia
    en ese clip).
-2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa.
+2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa. `plan_shots`
+   ya devuelve el **QA de la escena** del episodio: el objetivo es **cero bloqueos y cero avisos**.
+   Corrígelos tú (`update_shot` + `review_shots`, hasta 3 rondas) y luego cuenta al usuario qué has
+   corregido; solo le preguntas lo que no es del clip o cambia la historia (`references/15-qa-escena.md`).
+   Para no generarlos, sigue «Detalle que el QA exige» de `09-planificacion-clips.md`.
 3. **Bucle de cambios con checklist**, hasta que el usuario diga que no quiere más cambios.
 4. **Validación explícita** del storyboard completo → `approve_storyboard`. Si pide cambios, vuelve al 3.
 5. **Componer resumen y guion de cada episodio** (`compose_scene_from_shots`).
-6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`.
+6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`, y el **QA de la escena** →
+   `review_shots` sobre el episodio (reglas en `references/15-qa-escena.md`). Enseña al usuario cada
+   bloqueo y aviso con su arreglo; si te pide corregirlo, `update_shot` y `review_shots` otra vez hasta
+   que no queden bloqueos. `generate_*` pasa el QA solo y no genera con bloqueos.
 7. **Estimar el coste total** (`estimate_production_cost`) con el precio real del modelo.
 8. **Preguntar qué producir**: la serie completa, algunos episodios, una escena o más tarde. Solo con
    una respuesta explícita se llama a `generate_episode` / `generate_episodes` / `generate_shot`.
@@ -205,6 +214,7 @@ mismo coste y los mismos avisos.
 | `references/13-seguimiento-trabajos.md` | Seguir jobs/lotes hasta el final: cuándo esperar, cuándo solo informar, turno automático y bloque "Trabajos lanzados por ti" |
 | `references/14-dialogo-y-voz.md` | Líneas de diálogo/voz en off, lip-sync, el narrador como personaje, voz de la ficha y `audio_mode` |
 | `references/tools.md` | Catálogo de tools de la skill |
+| `references/15-qa-escena.md` | QA de la escena antes de generar: comprobaciones fijas, revisión de coherencia, gravedad y qué hacer con cada hallazgo |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |
 

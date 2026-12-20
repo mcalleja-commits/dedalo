@@ -173,6 +173,7 @@
     "set_cover",
     "plan_shots",
     "update_shot",
+    "review_shots",
     "approve_storyboard",
     "generate_shot",
     "generate_episode",

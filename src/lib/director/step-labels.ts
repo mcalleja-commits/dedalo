@@ -127,6 +127,7 @@ const LABELS: Record<string, StepLabelEntry> = {
   check_video_setup: entry("Comprobando la configuración de vídeo…", () => null, () => "Configuración de vídeo comprobada"),
   plan_shots: entry("Planificando los clips…", (i) => (code(i) ? `Planificando los clips de ${code(i)}` : null), (i) => (code(i) ? `Clips de ${code(i)} planificados` : "Clips planificados")),
   update_shot: entry("Actualizando un clip…", () => null, () => "Clip actualizado"),
+  review_shots: entry("Revisando las escenas (QA)…", (i) => (code(i) ? `Revisando las escenas de ${code(i)}` : null), (i) => (code(i) ? `Escenas de ${code(i)} revisadas` : "Escenas revisadas")),
   estimate_production_cost: entry("Estimando el coste de producción…", () => null, () => "Coste de producción estimado"),
   list_video_models: entry("Consultando los modelos de vídeo disponibles…", () => null, () => "Modelos de vídeo consultados"),
   set_production_settings: entry("Guardando los ajustes de producción…", () => null, () => "Ajustes de producción guardados"),

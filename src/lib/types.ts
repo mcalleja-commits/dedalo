@@ -84,6 +84,13 @@ export interface VisualStyleSpec {
   identity: string;
   era_world?: string | null;
   avoid?: string | null;
+  /**
+   * Cómo se dibujan/filman los PERSONAJES (ojos, proporciones, luz en el pelo…), sin nombrar a ninguno.
+   * En los clips solo se envía si sale algún personaje en cuadro.
+   */
+  characters?: string | null;
+  /** Efectos propios del estilo (auras, líneas de velocidad, marcas de comedia…). En los clips, solo con personajes en cuadro. */
+  effects?: string | null;
 }
 
 /** Límites del modelo de generación de vídeo elegido (duración, resoluciones, aspect ratios…). */
@@ -402,12 +409,30 @@ export interface Shot {
    */
   last_frame_context?: string | null;
   /**
+   * Línea de tiempo del clip: 2-4 tramos (segundos desde el inicio del clip) con lo que ocurre en cada
+   * uno (acción, interpretación, qué hace la cámara). La escribe el planificador; el compilador la manda
+   * en la sección TIMELINE y coloca cada frase de `lines` en su tramo. null = sin tramos.
+   */
+  timeline?: ShotBeat[] | null;
+  /** Efectos de sonido y ambiente propios del clip (sin música: va en postproducción). Sección SOUND. */
+  sound?: string | null;
+  /**
+   * Texto que debe verse en pantalla (rótulo de lugar/época, título): NO se envía al modelo de vídeo, se
+   * incrusta en postproducción al montar el episodio. Los modelos escriben mal el texto.
+   */
+  on_screen_text?: string | null;
+  /**
    * Comprobación de continuidad de ESTE plano "continue" contra el último fotograma REAL del anterior
    * (la hace el envío con un modelo de visión, ver `src/lib/continuity-check.ts`). `observed_state` es
    * lo que se ve en ese fotograma (pasa a ser el estado inicial del prompt) y `conflicts`, lo que el
    * guion de este plano contradice; con contradicciones el envío se bloquea salvo `ignored`.
    */
   continuity_check?: ContinuityCheck | null;
+  /**
+   * QA de la escena (ver `src/lib/scene-qa.ts`): revisión de coherencia del prompt compilado entero por un
+   * modelo de texto antes de generar. Se reutiliza mientras no cambie el prompt (`hash`).
+   */
+  scene_review?: SceneReview | null;
   reference_audio_urls?: string[] | null;
   // Transición desde el plano anterior al montar: "continue" = empieza en su último fotograma
   // (continuidad visual); "cut" = corte de cámara (empieza limpio). Por defecto "continue".
@@ -443,6 +468,13 @@ export interface Shot {
 }
 
 /** Resultado de la comprobación de continuidad de un plano "continue" (ver `Shot.continuity_check`). */
+/** Un tramo de la línea de tiempo de un clip (`Shot.timeline`): de `from` a `to` segundos ocurre `action`. */
+export interface ShotBeat {
+  from: number;
+  to: number;
+  action: string;
+}
+
 export interface ContinuityCheck {
   /** Fotograma comprobado (el `last_frame_url` del plano anterior en ese momento). */
   frame_url: string;
@@ -453,6 +485,31 @@ export interface ContinuityCheck {
   /** Firma del guion comprobado (descripción + líneas): si cambia, hay que volver a comprobar. */
   script_hash: string;
   /** El usuario decidió generar igualmente con estas contradicciones (solo vale para este fotograma). */
+  ignored?: boolean;
+  model?: string | null;
+  cost_usd?: number;
+  checked_at: string;
+}
+
+/** Un hallazgo del QA de la escena: qué falla, dónde y cómo arreglarlo. */
+export interface QAFinding {
+  severity: "blocker" | "warning";
+  /** Qué está mal, en español, para el usuario. */
+  message: string;
+  /** Dónde: "SCENE", "TIMELINE 0-4 s", "END STATE", "DIALOGUE", "CAMERA", "STYLE", "CONTINUITY"… */
+  where?: string | null;
+  /** Cómo corregirlo (qué campo cambiar y con qué texto). */
+  fix?: string | null;
+  /** "compiler" = comprobación fija del código (no se puede ignorar); "review" = revisor de coherencia. */
+  source: "compiler" | "review";
+}
+
+/** Revisión de coherencia guardada en el plano (`Shot.scene_review`). */
+export interface SceneReview {
+  /** Firma de lo revisado (prompt compilado + final del clip anterior): si cambia, hay que revisar otra vez. */
+  hash: string;
+  findings: QAFinding[];
+  /** El usuario decidió generar igualmente con los bloqueos de ESTA revisión. */
   ignored?: boolean;
   model?: string | null;
   cost_usd?: number;

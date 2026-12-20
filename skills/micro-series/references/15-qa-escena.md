@@ -1,0 +1,112 @@
+# 15 · QA de la escena (antes de generar)
+
+Antes de gastar en un clip o en un episodio, cada clip pasa un QA. El Director **avisa** de lo que encuentre
+y, si el usuario se lo pide, **lo corrige** (`update_shot`) y vuelve a revisar (`review_shots`).
+
+Este documento sirve para dos cosas:
+- son las reglas que sigue el **revisor de coherencia** (un modelo de texto que lee el prompt compilado entero);
+- es la checklist con la que el planificador se revisa **antes de entregar** un episodio planificado.
+
+## Dos capas
+
+| Capa | Quién | Qué mira | ¿Se puede ignorar? |
+|---|---|---|---|
+| Comprobaciones fijas | el compilador (código) | lo que es sí/no: falta una hoja, una voz, una imagen, un fotograma… | **No**: sin eso no se genera |
+| Revisión de coherencia | modelo de texto | contradicciones y huecos que solo se ven leyendo el prompt entero | Sí, solo si el usuario lo decide tras verlo |
+
+### Comprobaciones fijas (ya las hace el compilador)
+
+- Un `@alias` de la descripción sin hoja de referencia (personaje) o sin imagen (lugar, objeto).
+- Voz por referencia pedida y a alguien le falta la voz, o el modelo no admite voces de referencia.
+- Una frase sin personaje que la diga (narración suelta): crea el **narrador** como personaje con su voz.
+- Más voces o imágenes de las que admite el modelo; voces que suman más segundos de los admitidos.
+- Start & end frame sin imagen de inicio o de final.
+- Avisos: el diálogo no cabe en la duración, alguien habla «en voz baja» sin mover los labios, rótulo en
+  la descripción, personajes del plano o de los tramos que la descripción no nombra con `@alias`.
+
+## Qué revisa el revisor de coherencia
+
+Lee el prompt tal cual se enviará (REFERENCES → … → CONSTRAINTS), las frases y el «así termina» del clip
+anterior. Busca:
+
+1. **Contradicciones entre secciones** sobre lo que se VE. Ej.: SCENE dice «mar todavía azul oscuro al
+   amanecer» y TIMELINE dice «el mar turquesa brilla». El modelo de vídeo intentará cumplir las dos y
+   suele quedarse con la más fácil.
+2. **Hora y luz.** La hora del día de la escena frente a los tramos, el END STATE, la paleta o la luz base
+   del estilo. Si la escena dice «amanecer», nada debe describir luz de mediodía o cielo azul intenso.
+3. **END STATE alcanzable.** El último fotograma debe salir de los tramos y del movimiento de cámara:
+   no puede aparecer alguien que nunca entra, ni un encuadre al que la cámara no llega.
+4. **Continuidad con el clip anterior** (si el clip es "continue"): posiciones izquierda/centro/derecha,
+   de pie o sentado, qué tiene cada uno en las manos, objetos contados, quién ha salido de cuadro.
+5. **Personajes.** Quien actúa o habla en un tramo debe estar en la escena. Quien está en la escena y no
+   hace nada en ningún tramo, avisa (se quedará quieto o hará cosas al azar).
+6. **Rasgos de identidad.** Colores de ojos, pelo, ropa: si la acción los nombra, deben coincidir con la
+   escena; un efecto (destello, brillo) no debe cambiarlos.
+7. **Habla.** Cada frase en el tramo donde se dice que esa persona habla; quien habla en cuadro mueve la
+   boca; la voz en off nadie la dice en cuadro; nadie habla con la boca tapada o llena sin decirlo.
+8. **Cosas que no van en el clip.** Música, rótulos, títulos, subtítulos o texto en pantalla (van en el
+   montaje); cortes o cambios de plano dentro de un clip.
+9. **Ambigüedad que el modelo resolverá mal.** «Se acerca» sin decir a quién, «la mesa» cuando hay dos,
+   cantidades sin número («unos higos») cuando el clip siguiente las cuenta.
+
+## Dónde se arregla cada sección
+
+El `fix` siempre dice el **campo del clip** que hay que cambiar. Hay secciones que no se editan:
+
+| Sección del prompt | Sale de | ¿Se edita? |
+|---|---|---|
+| SCENE | `description` del clip | Sí |
+| TIMELINE | `timeline` (tramos) | Sí |
+| END STATE | `last_frame_context` («así termina») | Sí |
+| DIALOGUE / VOICE-OVER | `lines` (texto y quién habla) | El texto y quién habla, sí. **Los segundos de cada frase los pone el compilador** según el tramo donde se dice que esa persona habla: si una frase no cabe en su tramo, alarga el tramo o acorta la frase |
+| CAMERA | `camera_motion` | Sí |
+| SOUND | `sound` | Sí |
+| START STATE | lo que **se ve en el último fotograma real** del clip anterior (o su «así termina» si aún no hay fotograma) | **No**: manda. Si choca con este clip, el arreglo es adaptar SCENE/TIMELINE de este clip a ese estado (o regenerar el anterior) |
+| VISUAL STYLE | el estilo de la serie (`set_visual_style`) | No por clip: si choca con la escena, el arreglo va en SCENE (decir la luz y el color del plano) |
+| REFERENCES, CONSTRAINTS | el compilador | No |
+
+## Gravedad
+
+- **blocker**: si se genera así, el clip sale mal con mucha probabilidad y se paga para tirarlo:
+  contradicción sobre lo que se ve, hora del día contradictoria, END STATE imposible, rotura de
+  continuidad con el clip anterior, personaje que actúa sin estar, cambio de un rasgo de identidad.
+- **warning**: riesgo o ambigüedad que puede salir bien o mal: un personaje sin acción, una cantidad sin
+  número, una frase de estilo que no aplica a este plano.
+- Si no hay nada, no inventes hallazgos. Un clip correcto devuelve la lista vacía.
+
+## Qué NO es un hallazgo
+
+- Algo que ya está dicho en el prompt (no pidas repetirlo en otra sección).
+- Algo que el modelo de vídeo resuelve bien solo y no cambia lo que se ve.
+- Preferencias de estilo o de redacción sin consecuencia visible.
+- Una frase que acaba 0,2 s o menos después de su tramo: es un margen normal. Si se pasa más, ya lo
+  avisa el compilador; no lo repitas.
+
+Cada hallazgo cita las palabras en conflicto y dice qué saldría mal en el vídeo. Si no puedes decir qué
+saldría mal, no es un hallazgo.
+
+## Formato de cada hallazgo
+
+- `where`: la sección del prompt ("SCENE", "TIMELINE 0-4 s" con los segundos del tramo, "END STATE",
+  "DIALOGUE", "CAMERA", "STYLE", "CONTINUITY", "SOUND").
+- `message`: qué está mal, en una frase, en español, citando las palabras en conflicto.
+- `fix`: qué campo cambiar y con qué texto concreto (descripción, tramo, «así termina», frase…).
+
+## Qué hace el Director con el QA
+
+0. **Al planificar, el objetivo es cero bloqueos y cero avisos, y los corriges tú.** `plan_shots` pasa el
+   QA del episodio y devuelve el informe. Aplica tú cada arreglo de contenido (`update_shot`: descripción,
+   tramos, «así termina», frases, sonido, cámara) y vuelve a `review_shots`; repite hasta que no quede
+   ningún hallazgo, como mucho 3 rondas. Después cuenta al usuario, en una lista corta, qué has
+   corregido en cada clip. Solo le preguntas lo que no es del clip (estilo de la serie, voces, modelo)
+   o lo que cambiaría la historia; si tras 3 rondas queda algo, enséñaselo con tu propuesta.
+1. `generate_shot` / `generate_episode` pasan el QA solos antes de enseñar el coste (también al
+   regenerar: el usuario puede haber cambiado el guion desde la última revisión). Aquí el guion puede
+   ser del usuario: enséñale los bloqueos y avisos con tu arreglo y aplícalos cuando diga que sí
+   (`update_shot` + `review_shots`); no generes con bloqueos y propón corregir los avisos antes del coste. Con blockers, no
+   generan: el Director enseña cada hallazgo (clip, dónde, qué y cómo arreglarlo) y pregunta si lo corrige.
+2. Si el usuario pide revisar o corregir: `review_shots` (un clip o el episodio), corrige con
+   `update_shot` lo que el usuario acepte y vuelve a llamar a `review_shots` hasta que no queden blockers.
+3. Ignorar un blocker del revisor solo si el usuario lo decide tras verlo (`update_shot` con
+   `ignore_review_blockers:true`). Los de las comprobaciones fijas no se pueden ignorar.
+4. Los warnings se enseñan junto al coste; no frenan.

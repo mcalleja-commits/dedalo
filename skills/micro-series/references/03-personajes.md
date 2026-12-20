@@ -169,8 +169,12 @@ de una voz de catálogo.
 
 ### El narrador, como personaje
 
-Si la serie necesita voz en off, créala como un personaje más, con `kind: "narrator"` (por ejemplo
-`alias: "narrador"`) la primera vez que haga falta. Un narrador:
+Si el guion tiene voz en off o narrador, **créalo en este paso**, junto al resto de personajes y sin
+que el usuario lo pida: `create_character` con `kind: "narrator"` (por ejemplo `alias: "narrador"`),
+`gender` y una `voice.description` acorde al tono de la serie, y en el mismo turno su muestra de voz
+(`design_character_voice`). Díselo al usuario en una frase («El guion tiene voz en off: he creado el
+Narrador; elige su voz entre estas tres») y que confirme eligiendo una muestra. Puede cambiarla luego
+desde la ficha. Un narrador:
 
 - No tiene retrato ni hoja de referencia (nunca se le ve): no generes ninguno de los dos.
 - Nunca se adjunta como referencia visual en un clip.
