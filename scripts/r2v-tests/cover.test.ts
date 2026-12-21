@@ -143,6 +143,11 @@ const prop: Prop = { ...base, id: "p1", name: "Reloj roto", sheet_url: "https://
   assert.equal(isConfirmationMessage(undefined, COVER_COST_USD), false, "sin mensaje del usuario: debe bloquear");
   assert.equal(isConfirmationMessage("Sí, genérala", COVER_COST_USD), true, "afirmación explícita: no bloquea");
   assert.equal(isConfirmationMessage(`Adelante (~$${COVER_COST_USD.toFixed(3)})`, COVER_COST_USD), true, "elegir la opción con el importe mostrado: no bloquea");
+  // 20-12-2026: «Sí:» con dos puntos y el importe con coma decimal no se reconocían.
+  assert.equal(isConfirmationMessage("Sí: valido el storyboard y genera E1 (~31,74 $)", 31.74), true, "«Sí:» confirma");
+  assert.equal(isConfirmationMessage("Genera E1 entero (~31,74 $)", 31.74), true, "afirmación + importe con coma");
+  assert.equal(isConfirmationMessage("Quiero E1 por 31,74 $", 31.74), true, "importe con coma decimal");
+  assert.equal(isConfirmationMessage("sin prisa, ¿qué opinas?", 31.74), false, "«sin» no es «si»");
   console.log("puerta de confirmación OK");
 }
 

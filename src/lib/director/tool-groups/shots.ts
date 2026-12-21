@@ -19,6 +19,7 @@ import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
 import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
+import { reviewAndFixNode } from "@/lib/scene-autofix";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -206,7 +207,8 @@ const SHOT_SCHEMA = z.object({
   description: z
     .string()
     .describe(
-      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: el encuadre (plano medio, primer plano…), quién sale y " +
+      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: empieza por el tamaño de plano y el ángulo con lo que se ve " +
+        "(«Plano medio corto, de pecho hacia arriba, en contrapicado suave»; vocabulario en references/10c-encuadres-y-angulos.md), quién sale y " +
         "dónde (posición en el plano), qué hace, los objetos que importan, el lugar, el momento del día y la luz " +
         "(con LAS MISMAS PALABRAS en todos los clips de la misma escena), el estado de la ropa si cambia (mojada, " +
         "rota); en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
@@ -336,7 +338,9 @@ export const SHOT_TOOLS: ToolDef[] = [
       "cada personaje, localización, objetos, movimiento de cámara, transición, lip-sync y líneas " +
       "de diálogo. El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos " +
       "los planos del nodo (pásale siempre la lista completa). Valida duración/cadenas y devuelve avisos " +
-      "(no errores). Lee `references/09-planificacion-clips.md` antes de llamarla.",
+      "(no errores). Lee `references/09-planificacion-clips.md` antes de llamarla y repasa cada clip con su " +
+      "«Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA de la escena y cada hallazgo cuesta una " +
+      "ronda más. Para corregir planos ya creados usa update_shot, no vuelvas a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
       replace: z
@@ -500,22 +504,36 @@ export const SHOT_TOOLS: ToolDef[] = [
       if (missingLocs.size) warnings.push(`Localizaciones no encontradas en el inventario (créalas y reasigna): ${[...missingLocs].join(", ")}.`);
       if (missingProps.size) warnings.push(`Objetos no encontrados en el inventario (créalos y reasigna): ${[...missingProps].join(", ")}.`);
 
-      // QA de la escena nada más planificar (references/15-qa-escena.md): el Director enseña los bloqueos y
-      // avisos al usuario para revisarlos y corregirlos antes de validar el storyboard.
-      const planned = await ctx.repo.getGraph(sid);
-      const qaBlock = planned
-        ? await (async () => {
-            const shots = planned.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
-            const qa = await qaShots({ graph: planned, shots, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+      // QA de la escena nada más planificar, con REPASO INTERNO (`scene-autofix.ts`): revisa, corrige cada clip
+      // con hallazgos en paralelo y vuelve a revisar lo que cambió, antes de devolver nada. El Director recibe
+      // los planos ya limpios; solo le llega lo que no se arregla en el clip o lo que queda tras el repaso.
+      ctx.emit({ type: "patch", seriesId: sid });
+      const fixedRun = await reviewAndFixNode({
+        nodeId: node.id,
+        deps: {
+          loadGraph: () => ctx.repo.getGraph(sid),
+          updateShot: (id, patch) => ctx.repo.updateShot(id, patch),
+          updateLine: (id, patch) => ctx.repo.updateLine(id, patch),
+        },
+      });
+      const qaBlock = fixedRun
+        ? (() => {
+            const { qa, fixed } = fixedRun;
             const issues = qa.some((r) => r.blockers.length || r.warnings.length);
+            const fixedText = fixed.length
+              ? `\n\n🛠️ Repaso interno: corregidos ${fixed.reduce((a, f) => a + f.findings, 0)} hallazgo(s) en ${fixed.length} clip(s):\n` +
+                fixed.map((f) => `- Clip #${f.order + 1}: ${f.note || "ajustado"}`).join("\n")
+              : "";
+            console.log(`[plan_shots] ${i.node_code}: repaso interno ${fixedRun.rounds} ronda(s), ${fixed.length} clip(s) corregidos, ~$${fixedRun.costUsd.toFixed(2)}`);
             return (
+              fixedText +
               `\n\n🔎 ${qaReportText(qa, i.node_code)}` +
               (issues
-                ? "\nObjetivo: cero bloqueos y cero avisos. Corrige TÚ cada hallazgo de contenido con update_shot (el arreglo " +
-                  "propuesto) y vuelve a llamar a review_shots; repite hasta que no quede ninguno (como mucho 3 rondas). Luego " +
-                  "cuenta al usuario qué has corregido en cada clip. Pregúntale solo lo que no es del clip (estilo, voces, modelo) " +
-                  "o lo que cambie la historia (references/15-qa-escena.md)."
-                : "")
+                ? "\nLo que queda tras el repaso interno: corrígelo tú con update_shot (todos los clips afectados en paralelo, " +
+                  "en una sola tanda) y llama una vez a review_shots. NUNCA vuelvas a llamar a plan_shots para corregir. " +
+                  "Lo que no es del clip (una hoja, una voz, el estilo, el modelo) o lo que cambie la historia, pregúntaselo " +
+                  "al usuario (references/15-qa-escena.md)."
+                : "\nCuéntale al usuario, en una lista corta, qué has pulido en el repaso.")
             );
           })()
         : "";

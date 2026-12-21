@@ -81,6 +81,14 @@ El `fix` siempre dice el **campo del clip** que hay que cambiar. Hay secciones q
 - Preferencias de estilo o de redacción sin consecuencia visible.
 - Una frase que acaba 0,2 s o menos después de su tramo: es un margen normal. Si se pasa más, ya lo
   avisa el compilador; no lo repitas.
+- Lo que ya resuelven las frases fijas del compilador: el recuento de personajes deja sitio a los
+  figurantes que pide la escena («Besides them, only the extras…»); quien habla en cuadro mueve la boca
+  (DIALOGUE lo dice, y un tramo «en voz baja» ya lleva «moviendo los labios»); en un clip con
+  transformación, CONSTRAINTS y REFERENCES ya la dejan como excepción a mantener cara y ropa.
+- Un riesgo que solo es **posible**. Es hallazgo si es **probable** que el vídeo salga mal, no si «podría»
+  en el peor caso. Un detalle que un buen modelo de vídeo resuelve con sentido común (la mano libre que
+  baja sola, el paso que se da hacia donde mira el personaje) no lo es.
+- Dos hallazgos con la misma causa: es uno solo, con el arreglo que quita la causa.
 
 Cada hallazgo cita las palabras en conflicto y dice qué saldría mal en el vídeo. Si no puedes decir qué
 saldría mal, no es un hallazgo.
@@ -94,12 +102,13 @@ saldría mal, no es un hallazgo.
 
 ## Qué hace el Director con el QA
 
-0. **Al planificar, el objetivo es cero bloqueos y cero avisos, y los corriges tú.** `plan_shots` pasa el
-   QA del episodio y devuelve el informe. Aplica tú cada arreglo de contenido (`update_shot`: descripción,
-   tramos, «así termina», frases, sonido, cámara) y vuelve a `review_shots`; repite hasta que no quede
-   ningún hallazgo, como mucho 3 rondas. Después cuenta al usuario, en una lista corta, qué has
-   corregido en cada clip. Solo le preguntas lo que no es del clip (estilo de la serie, voces, modelo)
-   o lo que cambiaría la historia; si tras 3 rondas queda algo, enséñaselo con tu propuesta.
+0. **Al planificar, el objetivo es cero bloqueos y cero avisos, y no los ve el usuario.** `plan_shots` pasa
+   el QA del episodio y hace un **repaso interno** (`src/lib/scene-autofix.ts`): corrige cada clip con
+   hallazgos, en paralelo, y vuelve a revisar lo que cambió, hasta 2 rondas. Devuelve lo que ha pulido y lo
+   que quede. Si queda algo de contenido, corrígelo tú (`update_shot` en una sola tanda y un
+   `review_shots`). Nunca vuelvas a llamar a `plan_shots` para corregir. Cuenta al usuario, en una lista
+   corta, qué se ha pulido. Solo le preguntas lo que no es del clip (estilo de la serie, voces, modelo) o
+   lo que cambiaría la historia.
 1. `generate_shot` / `generate_episode` pasan el QA solos antes de enseñar el coste (también al
    regenerar: el usuario puede haber cambiado el guion desde la última revisión). Aquí el guion puede
    ser del usuario: enséñale los bloqueos y avisos con tu arreglo y aplícalos cuando diga que sí

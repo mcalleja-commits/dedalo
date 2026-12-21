@@ -9,13 +9,15 @@ Cómo elegir el movimiento según la emoción y las reglas generales están en `
 - Cada prompt describe **solo la cámara**, en cuatro partes: **Movement** (qué hace), **Speed** (a qué ritmo), **Framing** (qué encuadre mantiene) y **End** (cómo termina). No incluye la escena. Copia el texto entero en el campo `camera_motion` del plano, **nunca en la descripción**: el compilador lo pone justo detrás del estilo, donde el modelo lo obedece, y la descripción queda solo para la escena.
 - **Uno por clip.** Si un plano necesita dos, son dos clips.
 - **Escríbelo en inglés**, aunque la descripción esté en español: es como lo entienden los modelos.
-- **Adapta solo el objetivo y el ritmo.** Puedes cambiar *main subject* por el nombre del personaje (sin @alias: las referencias van en la descripción) y ajustar la velocidad (*slow*, *gentle*) al ritmo de la escena. No mezcles otro movimiento.
+- **Adapta el objetivo, el ritmo, el encuadre y el final a ESTE clip.** Cambia *main subject* por el nombre del personaje (sin @alias: las referencias van en la descripción) y ajusta la velocidad (*slow*, *gentle*) al ritmo de la escena. No mezcles otro movimiento.
+- **Framing y End genéricos no valen tal cual.** «Keep the subject readable» o «finish on a stable tighter composition» chocan con lo que pasa en el clip: alguien que entra en cuadro no está «readable» desde el principio, y un zoom que «termina más cerrado» puede cortar las manos que el final necesita. Escribe en **Framing** quién está dónde al empezar (y qué hueco queda para quien entra) y en **End** el mismo encuadre del «así termina», con las mismas palabras: plano, quién está dónde y qué tiene que verse.
+- **Recorrido real.** El encuadre de inicio (el de la descripción) y el del End tienen que ser distintos en un movimiento: un *dolly in* que empieza en plano medio corto no puede «terminar en plano medio corto». Y la altura de la cámara del prompt es la de la descripción (un dron no está «a la altura de los ojos»).
 - **Columna «Cierre para encadenar»:**
   - **sí**: termina quieto en un encuadre estable; sirve para el clip que va antes de un `continue`.
-  - **con pausa**: añade al final *"The camera comes to a complete stop for the last second."*
+  - **con pausa**: si el movimiento dura todo el clip, añade al final *"The camera comes to a complete stop for the last second."* Si la cámara se para antes (porque se para el personaje al que sigue), di **cuándo** y que se queda quieta hasta el final (*"…stops with him at about 5 s and stays completely still until the end of the clip."*), y no añadas la frase del último segundo: serían dos paradas.
   - **no**: no lo uses en un clip que se encadena con el siguiente. Si hace falta, pon un corte (`cut`).
 - **Los rápidos deforman.** Barridos, crash zoom, persecución, cámara en mano, snorricam, FPV y los especiales: úsalos con intención y en clips cortos (4–5 s). Revisa el resultado antes de seguir.
-- **El «así termina» del plano** (`last_frame_context`) debe cuadrar con el *End* del movimiento elegido.
+- **El «así termina» del plano** (`last_frame_context`) y el *End* del movimiento describen el mismo fotograma: escríbelos a la vez y con las mismas palabras.
 
 ## Panorámicas (pan / tilt)
 

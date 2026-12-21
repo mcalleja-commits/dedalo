@@ -358,7 +358,7 @@ console.log("compiler.test.ts OK");
   const withFrame = compileShot({ graph, node, shot, lines: [l1, l2], modelId: GROK_VULCANO, previousShotLastFrameUrl: "https://x/prev.png", startState });
   const p = withFrame.prompt;
   const iState = p.indexOf("The clip opens exactly on the input frame, where the previous clip ended: Maria stands on the left holding ONE honeycomb; Beekeeper sits on the right.");
-  const iCount = p.indexOf("The characters in this shot are exactly 2: Maria and Beekeeper.");
+  const iCount = p.indexOf("The main characters in this shot are exactly 2: Maria and Beekeeper.");
   const iDesc = p.indexOf("Maria from <IMAGE_0> hands the honeycomb");
   assert.ok(iState >= 0 && iCount > iState && iDesc > iCount, `orden estado → recuento → descripción: ${p}`);
   assert.ok(p.includes("nobody walks in, sits down again or appears twice"), p);
@@ -433,10 +433,13 @@ console.log("compiler.test.ts OK");
   assert.ok(c.prompt.includes("Base light, only when the scene does not set its own time of day or light: bright midday sun."), c.prompt);
   assert.ok(c.prompt.includes("eye colour") && c.prompt.includes("effects never change them"), c.prompt);
   assert.ok(c.prompt.includes("visibly opens and moves their mouth"), c.prompt);
-  assert.ok(c.warnings.some((w) => w.includes("moviendo los labios")), JSON.stringify(c.warnings));
+  // 21-12-2026: ya no es un aviso; el compilador añade al tramo que quien habla mueve los labios.
+  assert.ok(c.prompt.includes("2-4 s: Maria le dice su amenaza en voz baja, con media sonrisa fría, y quien habla lo hace moviendo los labios."), c.prompt);
+  assert.ok(!c.warnings.some((w) => w.includes("moviendo los labios")), JSON.stringify(c.warnings));
   const fixed = { ...shot, timeline: [shot.timeline![0], { from: 2, to: 4, action: "@maria le dice su amenaza en voz baja, moviendo despacio los labios." }] };
   const c2 = compileShot({ graph: { ...graph, shots: [fixed] }, node, shot: fixed, lines: [line], modelId: SEEDANCE_WIRO });
-  assert.ok(!c2.warnings.some((w) => w.includes("moviendo los labios")), JSON.stringify(c2.warnings));
+  assert.ok(c2.prompt.includes("2-4 s: Maria le dice su amenaza en voz baja, moviendo despacio los labios."), c2.prompt);
+  assert.ok(!c2.prompt.includes("quien habla lo hace moviendo"), "si ya mueve los labios, no se añade");
 }
 
 // 17) Imágenes de referencia SOLO de los @alias de la descripción (20-12-2026): un personaje fijado en el
@@ -488,3 +491,65 @@ console.log("compiler 18: OK");
   assert.ok(scene.includes("que Maria recogerá"), scene);
 }
 console.log("compiler 19: OK");
+
+// 20) Verbos de habla ampliados: «pronuncia el juramento» lleva la frase a su tramo, no al principio.
+{
+  const { alignLineTimings } = await import("@/lib/r2v/compiler");
+  const graph = makeGraph({ shots: [], lines: [] });
+  const beats = [
+    { from: 0, to: 2, action: "@maria toma aire y mira a su alrededor." },
+    { from: 2, to: 8, action: "@maria pronuncia el juramento moviendo los labios." },
+  ];
+  const lines = [makeLine({ id: "j", character_id: maria.id, text: "Juro proteger este valle." })];
+  const t = alignLineTimings(lines, beats, 8, graph)!;
+  assert.equal(t[0].start, 2.2, JSON.stringify(t));
+}
+console.log("compiler 20: OK");
+
+// 21) El recuento es de los personajes con ficha: deja sitio a los figurantes que pide la escena.
+{
+  const shot = makeShot({
+    id: "s_extras", provider: "wiroai", model: "bytedance/seedance-2-5-reference", duration_seconds: 5,
+    description: "@maria y @beekeeper ante siete apicultores figurantes en fila.",
+  });
+  const g = makeGraph({ shots: [shot], lines: [] });
+  const c = compileShot({ graph: g, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(c.prompt.includes("The main characters in this shot are exactly 2: Maria and Beekeeper."), c.prompt);
+  assert.ok(c.prompt.includes("Besides them, only the extras the scene describes may appear, if any."), c.prompt);
+}
+console.log("compiler 21: OK");
+
+// 22) Una transformación a propósito no choca con la regla de identidad (y sin ella, la regla de siempre).
+{
+  const mk = (id: string, action: string) =>
+    makeShot({
+      id, provider: "wiroai", model: "bytedance/seedance-2-5-reference", duration_seconds: 6,
+      description: "Plano medio de @maria junto a la colmena.",
+      timeline: [{ from: 0, to: 6, action }],
+    });
+  const tr = mk("s_tr", "@maria se convierte en piedra desde los pies hasta el pelo.");
+  const g1 = makeGraph({ shots: [tr], lines: [] });
+  const c1 = compileShot({ graph: g1, node, shot: tr, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(c1.prompt.includes("except for the transformation the scene and the timeline describe"), c1.prompt);
+  assert.ok(c1.prompt.includes("only the transformation the scene describes changes them"), c1.prompt);
+  const plain = mk("s_plain", "@maria sonríe y recoge un panal.");
+  const g2 = makeGraph({ shots: [plain], lines: [] });
+  const c2 = compileShot({ graph: g2, node, shot: plain, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(c2.prompt.includes("glows, flashes and other effects never change them."), c2.prompt);
+  assert.ok(!c2.prompt.includes("transformation"), c2.prompt);
+}
+console.log("compiler 22: OK");
+
+// 23) «lee» es verbo de habla: la frase va al tramo de lectura, no al de silencio (E2, clip 11, 21-12-2026).
+{
+  const { alignLineTimings } = await import("@/lib/r2v/compiler");
+  const graph = makeGraph({ shots: [], lines: [] });
+  const beats = [
+    { from: 0, to: 2, action: "@maria baja la mirada hacia el pergamino, con la boca cerrada." },
+    { from: 2, to: 6, action: "@maria lee en voz baja, despacio." },
+  ];
+  const lines = [makeLine({ id: "r", character_id: maria.id, text: "Aquí dice hijo de Umbreth." })];
+  const t = alignLineTimings(lines, beats, 6, graph)!;
+  assert.equal(t[0].start, 2.2, JSON.stringify(t));
+}
+console.log("compiler 23: OK");

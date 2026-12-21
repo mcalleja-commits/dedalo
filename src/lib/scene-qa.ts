@@ -200,7 +200,10 @@ export async function qaShot(opts: {
   return { shot_id: shot.id, order: shot.order_index, blockers, warnings, review_status: status, review, prompt: compiled.prompt };
 }
 
-/** QA de varios clips, como mucho `concurrency` revisiones a la vez. */
+/**
+ * QA de varios clips, como mucho `concurrency` revisiones a la vez (12 por defecto: un episodio entero de
+ * una vez; con 4 la QA de 12-14 clips tardaba ~55 s en tandas, 20-12-2026).
+ */
 export async function qaShots(opts: {
   graph: SeriesGraph;
   shots: Shot[];
@@ -217,7 +220,7 @@ export async function qaShots(opts: {
       out[k] = await qaShot({ graph: opts.graph, shot: opts.shots[k], review: opts.review, force: opts.force, updateShot: opts.updateShot });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 4, opts.shots.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 12, opts.shots.length) }, worker));
   return out;
 }
 

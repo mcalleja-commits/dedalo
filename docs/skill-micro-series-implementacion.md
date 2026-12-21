@@ -213,7 +213,7 @@ de cada tool en `skills/micro-series/references/tools.md`. Notas de implementaci
   `google/nano-banana-3`, 2K). Maestra = TextToImage con el `locked_prompt`. Hoja = ImageToImage con la
   maestra como `frame_image_url` y el prompt de hoja de la referencia correspondiente (cópialos como
   constantes). El payload del job lleva el destino (`character_id` + `target: "portrait" | "sheet"`,
-  etc.) para que el tick guarde el resultado en el campo correcto. Respetan `DEDALO_BUDGET_CAP_USD`.
+  etc.) para que el tick guarde el resultado en el campo correcto. Respetan `DEDALO_BUDGET_CAP_USD` si está definida (sin tope por defecto).
   `generate_character_base` y `generate_location_base` quedan como alias antiguos.
 - **`plan_shots`**: añade `props` (nombres → `prop_ids`), `lines` (por clip: `kind`, `character`,
   `text`; crea `DialogueLine` con `shot_id`) y `music_override`. Valida y devuelve avisos (no errores):

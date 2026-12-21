@@ -6,8 +6,11 @@ propósito por lo que debe sentir el espectador.
 
 ## Vocabulario de movimientos
 
-El movimiento va en el campo **`camera_motion`** del clip, **nunca en la descripción**. El encuadre
-(plano medio, primer plano…) sí va en la descripción, al empezar: es parte de la escena. El compilador
+El movimiento va en el campo **`camera_motion`** del clip, **nunca en la descripción**. El tamaño de
+plano (plano medio, primer plano…) y el ángulo (picado, contrapicado, sobre el hombro…) sí van en la
+descripción, al empezar: son parte de la escena. Su vocabulario, qué se ve en cada uno y cuándo
+usarlo, está en `references/10c-encuadres-y-angulos.md`. Picado y contrapicado son ángulos, no
+movimientos. El compilador
 pone la cámara justo detrás del estilo, que es donde el modelo la obedece.
 
 Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (barridos, crash zoom, pedestal, slider, arco, walk-and-talk, snorricam, FPV, time-lapse…), con su prompt de cámara en inglés listo para `camera_motion` y si sirve para cerrar un clip que se encadena, está en `references/10b-catalogo-movimientos.md`.
@@ -18,8 +21,6 @@ Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (ba
 | Alejamiento | *slow dolly pull-out* / lento travelling de retroceso | Soledad, abandono, consecuencia | El final de una escena, el personaje queda solo con lo que ha pasado |
 | Órbita | *camera slowly orbits around* | Tensión, confusión, momento decisivo | Un personaje atrapado entre dos opciones, una confrontación |
 | Elevación con grúa | *crane up and back* | Pequeñez frente al mundo, épica, distancia | Revelar el entorno, cerrar una secuencia, establecer un lugar |
-| Contrapicado | *low-angle tilt up* | Poder, amenaza, dominio | Presentar al antagonista, un personaje que impone |
-| Picado | *high-angle looking down* | Vulnerabilidad, derrota | El personaje en el suelo, vigilado, superado |
 | Cámara en mano | *handheld tracking shot, following* | Urgencia, caos, realismo | Persecuciones, huidas, peleas, pánico |
 | Seguimiento | *smooth tracking shot alongside* | Acompañar, ritmo, determinación | Caminar y hablar, un personaje que va hacia algo |
 | Paneo | *slow pan left/right* | Descubrir, vigilar | Recorrer un espacio, descubrir quién está en la sala |
@@ -34,10 +35,10 @@ Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (ba
 | Establecer un lugar | Aérea o grúa | Paneo lento |
 | Diálogo (plano / contraplano) | Cámara fija | Acercamiento muy lento en la frase clave |
 | Revelación o giro | Acercamiento lento | Cambio de foco |
-| Amenaza o antagonista | Contrapicado | Acercamiento lento |
+| Amenaza o antagonista | Plano en contrapicado con cámara fija o *tilt up* | Acercamiento lento |
 | Persecución, huida o pelea | Cámara en mano | Seguimiento |
 | Momento decisivo | Órbita lenta | Acercamiento |
-| Soledad o derrota | Alejamiento | Grúa hacia arriba, o picado |
+| Soledad o derrota | Alejamiento | Grúa hacia arriba, o plano en picado |
 | Cliffhanger | Acercamiento rápido a la cara o cámara fija sobre la reacción | Cambio de foco a la amenaza |
 
 ## Las reglas

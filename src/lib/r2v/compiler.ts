@@ -110,6 +110,9 @@ const NO_TEXT_SENTENCE = "No on-screen text, titles, subtitles, logos or waterma
 // verde de Ofión acabó ámbar tras un destello violeta).
 const KEEP_IDENTITY_SENTENCE =
   "Every character keeps the same face, hair, eye colour and outfit from the first to the last frame; glows, flashes and other effects never change them.";
+const KEEP_IDENTITY_TRANSFORM_SENTENCE =
+  "Every character keeps the same face, hair, eye colour and outfit from the first to the last frame, except for the transformation the scene and the timeline describe, which happens fully as written; glows, flashes and other effects change nothing else.";
+const TRANSFORM_REF_NOTE = "only the transformation the scene describes changes them";
 // Quien habla en cuadro mueve la boca: «en voz baja» o «con media sonrisa» bastaban para que el modelo
 // dijera la frase con los labios cerrados (20-12-2026, primer plano de Ofión).
 const VISIBLE_SPEECH_SENTENCE =
@@ -203,9 +206,27 @@ function onScreenCharacters(graph: SeriesGraph, _shot: Shot, refs: ReferencePlan
   return out;
 }
 
+// «Besides…»: con solo «exactly 2» el revisor (y el modelo) leía que sobraban los figurantes que la
+// escena pide (siete reyes, dos ejércitos): el recuento es de los personajes con ficha (20-12-2026).
+const EXTRAS_SENTENCE = "Besides them, only the extras the scene describes may appear, if any.";
+
 function headcountSentence(chars: Character[]): string {
-  if (chars.length === 1) return `${chars[0].name} appears only once: never show the same person twice.`;
-  return `The characters in this shot are exactly ${chars.length}: ${listNames(chars.map((c) => c.name))}. Each of them appears only once: never show the same person twice.`;
+  if (chars.length === 1) return `${chars[0].name} appears only once: never show the same person twice. ${EXTRAS_SENTENCE}`;
+  return `The main characters in this shot are exactly ${chars.length}: ${listNames(chars.map((c) => c.name))}. Each of them appears only once: never show the same person twice. ${EXTRAS_SENTENCE}`;
+}
+
+/**
+ * ¿El clip transforma a alguien a propósito (petrificación, vestuario que cambia, un rostro que se forma)?
+ * Entonces la regla de identidad no puede pedir la misma cara y ropa de principio a fin: el modelo frenaba
+ * o dejaba a medias la transformación para cumplirla (20-12-2026, hallazgo repetido del revisor).
+ */
+const TRANSFORM_WORDS =
+  /\b(se (?:transforma|transforman|convierte|convierten|vuelve|vuelven|petrifica|petrifican|endurece|endurecen|deshace|deshacen|disuelve|disuelven|recompone|recomponen)|transformaci[oó]n|petrific\w*|convierte en|cambia de forma|toma(?:ndo)? los rasgos|adopta(?:ndo)? los rasgos|turns? into|transforms?)\b/i;
+
+function shotTransforms(shot: Shot): boolean {
+  if ((shot.wardrobe_looks ?? []).some((w) => w.looks.length > 1)) return true;
+  const text = [shot.description, shot.last_frame_context, ...(shot.timeline ?? []).map((b) => b.action)].filter(Boolean).join(" ");
+  return TRANSFORM_WORDS.test(text);
 }
 
 /**
@@ -473,7 +494,20 @@ function mentionAt(text: string, c: Character): number {
 }
 
 /** Verbos de habla: el tramo en que el planificador escribe que alguien «dice», «grita»… */
-const SPEECH_VERB = /\b(dice|dicen|habla|hablan|grita|gritan|responde|contesta|pregunta|exclama|susurra|murmura|replica|anuncia|narra|says|speaks|shouts|replies|answers|asks|whispers)\b/i;
+// Ampliado el 20-12-2026: «pronuncia el juramento», «recita», «lanza su grito» no se reconocían y la frase
+// caía al principio del clip, en un tramo de silencio (el revisor lo marcaba en casi todos los clips).
+// Sin palabras que también son acción o cosa («llama», «ruge», «repite», «sentencia»).
+const SPEECH_VERB =
+  /\b(dice|dicen|diciendo|habla|hablan|hablando|grita|gritan|gritando|grito|responde|contesta|pregunta|exclama|susurra|susurrando|murmura|murmurando|musita|replica|anuncia|narra|pronuncia|pronunciando|recita|recitando|lee|leyendo|explica|explicando|avisa|saluda|jura|declara|proclama|suplica|ruega|reza|insiste|advierte|amenaza|confiesa|interrumpe|balbucea|canta|says|speaks|shouts|replies|answers|asks|whispers|calls|recites)\b/i;
+
+const SOFT_VOICE = /(voz baja|entre dientes|susurr|media sonrisa|murmur|musit)/i;
+const MOVES_MOUTH = /(mueve|moviendo|abre|abriendo)[^.;]{0,25}(labios|boca)/i;
+
+/** Tramo de habla en voz baja sin boca que se mueve → «…, y quien habla mueve los labios». */
+export function withVisibleSpeech(action: string): string {
+  if (!SPEECH_VERB.test(action) || !SOFT_VOICE.test(action) || MOVES_MOUTH.test(action)) return action;
+  return `${action.trim().replace(/[.;]+$/, "")}, y quien habla lo hace moviendo los labios`;
+}
 
 /**
  * Cuánto encaja un tramo con la frase de un personaje: 3 = es quien habla en él; 2 = es quien
@@ -603,7 +637,8 @@ function buildPrompt(opts: {
   };
 
   // REFERENCES: qué es cada imagen y para qué sirve; qué voz usa quien habla con voz adjunta.
-  const refLines = taggedRefs.map((r) => `${r.tag} is ${r.label}: ${referenceRole(r)}.`);
+  const transforms = shotTransforms(shot);
+  const refLines = taggedRefs.map((r) => `${r.tag} is ${r.label}: ${referenceRole(r)}${transforms && r.kind === "character" ? `; ${TRANSFORM_REF_NOTE}` : ""}.`);
   if (useVoiceRefs && audioRule) {
     speakers.forEach((s, idx) => refLines.push(`${s.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
   }
@@ -650,11 +685,14 @@ function buildPrompt(opts: {
   for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
   add("SCENE", [onScreen.length > 0 ? headcountSentence(onScreen) : null, ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo))]);
 
-  // TIMELINE: qué pasa y cuándo (2-4 tramos que escribe el planificador).
+  // TIMELINE: qué pasa y cuándo (2-4 tramos que escribe el planificador). Un tramo en que alguien habla
+  // «en voz baja», «entre dientes» o «con media sonrisa» sin decir que mueve la boca lleva añadido que
+  // quien habla mueve los labios: el modelo decía la frase con la boca cerrada (20-12-2026, Ofión). Antes
+  // era un aviso que había que corregir a mano y sobrevivía a varias rondas de QA (21-12-2026).
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
   add(
     `TIMELINE (${secs(shot.duration_seconds)} s)`,
-    beats.map((b) => `${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(namesForAliases(b.action.trim(), graph))}`),
+    beats.map((b) => `${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(withVisibleSpeech(namesForAliases(b.action.trim(), graph)))}`),
     "\n",
   );
 
@@ -713,16 +751,6 @@ function buildPrompt(opts: {
     warnings.push("El plano pide lip-sync pero no tiene líneas de diálogo: no se añade la instrucción de sincronía.");
   }
 
-  // Un tramo donde alguien habla «en voz baja», «entre dientes» o «con media sonrisa» sin decir que mueve
-  // los labios: el modelo tiende a decir la frase con la boca cerrada.
-  for (const b of beats) {
-    if (SPEECH_VERB.test(b.action) && /(voz baja|entre dientes|susurr|media sonrisa|labios apretados|boca cerrada)/i.test(b.action) && !/(mueve|moviendo|abre|abriendo)[^.;]{0,25}(labios|boca)/i.test(b.action)) {
-      warnings.push(
-        `Tramo ${secs(b.from)}-${secs(b.to)} s: quien habla lo hace «en voz baja» o «con media sonrisa» sin mover la boca; el modelo puede decir la frase con los labios cerrados. Añade «moviendo los labios» al tramo.`,
-      );
-    }
-  }
-
   // SOUND: efectos y ambiente del clip. Nunca música: va en postproducción, sobre el episodio montado.
   add("SOUND", [shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null, "No background music."]);
   if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
@@ -733,7 +761,7 @@ function buildPrompt(opts: {
   add("CONSTRAINTS", [
     SINGLE_SHOT_SENTENCE,
     NO_TEXT_SENTENCE,
-    onScreen.length > 0 ? KEEP_IDENTITY_SENTENCE : null,
+    onScreen.length > 0 ? (transforms ? KEEP_IDENTITY_TRANSFORM_SENTENCE : KEEP_IDENTITY_SENTENCE) : null,
     onScreen.length === 0 && lines.every(narrationOnly) ? NO_PEOPLE_SENTENCE : null,
     style?.avoid ? `Avoid: ${ensureSentence(style.avoid)}` : null,
   ]);

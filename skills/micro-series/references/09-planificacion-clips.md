@@ -265,8 +265,9 @@ separa una serie profesional de un vídeo generado.
 
 ### La descripción: español, un solo párrafo, en este orden
 
-1. **El encuadre**, al empezar: *"Plano medio de…"*, *"Primer plano de…"*, *"Gran plano general
-   de…"*. Es parte de la escena: dice qué ve el usuario.
+1. **El encuadre**, al empezar: tamaño de plano y ángulo, con lo que se ve (*"Plano medio corto, de
+   pecho hacia arriba, en contrapicado suave, de…"*, *"Primer plano de…, la cara llena el cuadro"*).
+   Es parte de la escena: dice qué ve el usuario. Vocabulario en `references/10c-encuadres-y-angulos.md`.
 2. **La composición vertical por capas** (formato 9:16): qué hay en **primer término**, en el **término
    medio** y al **fondo**. La profundidad es lo que hace que un plano parezca cine: un hombro o una
    columna desenfocada delante, el personaje en medio, el lugar detrás. Deja libre el **tercio inferior**
@@ -502,34 +503,99 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 - Un tramo que hace protagonista a un rasgo (ojos, pelo) sin su color, o un efecto sobre ese rasgo sin
   escribir que pasa y el rasgo vuelve: sale con el color de otro personaje o del efecto.
 
-## Detalle que el QA exige (escríbelo a la primera)
+## Repaso de coherencia (antes de escribir cada clip)
 
-El QA de la escena (`15-qa-escena.md`) avisa de todo lo que el modelo de vídeo tendría que adivinar. Un
-clip bien planificado sale del QA **sin bloqueos ni avisos**. Antes de entregar cada clip, comprueba:
+El QA de la escena (`15-qa-escena.md`) avisa de todo lo que el modelo de vídeo tendría que adivinar o de lo
+que se contradice. Cada hallazgo cuesta una ronda de corrección y revisión, así que el clip tiene que salir
+**sin bloqueos ni avisos a la primera**. Esta lista sale de los hallazgos reales que más se repiten.
+Repásala clip a clip mientras lo escribes, no al final. Al terminar, `plan_shots` hace además un repaso
+interno (revisa y corrige cada clip antes de devolvértelo), pero cada hallazgo que evites aquí es tiempo y
+coste que se ahorra.
 
-1. **El sol y la luz tienen sitio.** No basta con la hora: di dónde está el sol respecto al encuadre
-   («bajo, a la izquierda, ilumina de lado el acantilado») y mantenlo igual en los tramos y en el «así
-   termina». Un reflejo en el agua solo se ve si la cámara mira hacia el sol.
-2. **Cada mano tiene dueño.** Si alguien sostiene algo y hace otra cosa (toser, coger, señalar), di con
-   qué mano lo hace y que no suelta lo que lleva en la otra («tose golpeándose el pecho con la mano
-   izquierda, sin soltar el pan de la derecha»). Igual con los ojos abiertos o cerrados.
-3. **Cada personaje en cuadro hace algo en cada tramo.** Sin acción se queda congelado o improvisa.
-   Basta con una línea: «@aristeo los mira sonriendo con la boca cerrada».
-4. **Quien no habla tiene la boca cerrada.** Risas en silencio con la boca cerrada mientras otro habla.
-   Nada de «se queda con la boca abierta» mientras habla otro: el modelo le pone la frase a él.
-5. **Los cambios de postura son graduales y empiezan donde acaba el anterior.** Si el fotograma inicial
-   es una risa abierta, el primer tramo dice cómo se va cerrando («sigue riéndose en silencio y va
-   cerrando la boca»), no la cambia de golpe.
-6. **El final está al alcance de la cámara.** El encuadre de la descripción es el de INICIO; el
-   movimiento de cámara tiene que poder llevarlo al encuadre del «así termina» en el tiempo que dura.
-   Un empuje «casi imperceptible» apenas cambia el encuadre: para pasar de plano medio corto a primer
-   plano hace falta un empuje lento pero visible. Lo que debe salir de cuadro al final, dilo.
-7. **Cada sonido tiene su acción y su momento.** Un sonido que nadie hace en un tramo sobra (o añade la
-   acción). Un sonido que el modelo podría dibujar (un siseo de serpiente) lleva «fuera de cuadro; no
-   se ve ninguna serpiente». Si algo cambia en el sonido («los pájaros se callan»), di cuándo.
-8. **Cada frase cabe en su tramo** (~2,5 palabras/s más 0,2 s de entrada): si no, alarga el tramo o
-   acorta la frase. En un `continue`, el primer tramo dura al menos 1 s (la pose se mantiene un segundo).
-9. **Los colores de la escena mandan sobre la paleta.** La paleta y la luz del estilo son la base; si la
-   escena es un amanecer o una noche, sus colores se dicen en la descripción y no se contradicen en
-   ningún tramo.
+**La regla que evita la mitad de los hallazgos: una cosa, un sitio.** Casi todas las contradicciones salen de
+contar lo mismo dos veces con palabras distintas: el encuadre final en `camera_motion` y en el «así termina»,
+la luz en la descripción y en un tramo, una parada en la cámara y otra en el tramo. Cada dato vive en su
+campo: el encuadre de **inicio** en la descripción; el de **final** en el «así termina», y el *End* de la
+cámara lo copia; el sonido en `sound` con su segundo; las frases en `lines`.
 
+**Encuadre y cámara**
+
+1. **Todo lo que pasa cabe en el encuadre, al principio y al final.** Si el plano es «de pecho hacia
+   arriba», las manos sobre el trono, la grieta a sus pies o una corona en alto no se ven. Si el «así
+   termina» es un primer plano de la cara, no puede pedir además el medallón del pecho. Elige el tamaño
+   de plano por lo que tiene que verse.
+2. **La cámara de `camera_motion` es la de la descripción.** Misma altura y punto de vista: un «gran
+   plano general a la altura de los ojos» no es un dron. Desde un dron a 30 m no hay nada «en primer
+   término» en el suelo. Una vista casi vertical no puede hacer *tilt up*.
+3. **El movimiento lleva del encuadre inicial al del «así termina», y hay recorrido.** Adapta el
+   *Framing* y el *End* del catálogo al clip (10b, «Cómo usarlo»): nada de «keep … readable» genérico si
+   alguien entra en cuadro, y una sola parada (o «para a los 5 s y se queda quieta», o «para el último
+   segundo»). No hagas un
+   *dolly in* hasta «plano medio corto» si ya empiezas en plano medio corto. No pidas mantener a la vista
+   a quien sale de cuadro, ni pases por encima de lo que el final pide ver delante. Si la cámara sigue a
+   alguien de perfil, piensa qué lado se ve: la mano del otro lado queda oculta.
+
+**Lo que hay en cuadro**
+
+4. **Nada aparece de la nada.** Todo lo que nombran los tramos, el sonido o el «así termina» ya está en
+   la descripción, con su sitio: el arco que aprieta, el humo que sisea, la meseta hacia la que vuela, el
+   fuelle, las velas, que los reyes llevan corona. Y en el estado de partida: si la barra se enfría,
+   empieza **al rojo**.
+5. **Números y nombres exactos y siempre iguales.** «Siete reyes», no «los reyes». Una cosa, un nombre
+   en todo el clip: ni «vetas» y luego «filamentos», ni la misma palabra para dos cosas («halo» de piedras
+   y halo del sol). Di qué es cada personaje si su ficha no lo dice («el dragón Vaeroth»).
+6. **Solo lleva `@alias` quien está en cuadro en persona.** Cada `@` adjunta su ficha y cuenta en el
+   recuento: un rostro que «toma los rasgos de @madre» en el polvo mete a la madre como tercera persona.
+   Ahí escribe el nombre sin `@`. Los figurantes (ejércitos, los otros reyes) van en la descripción con
+   su número, sin `@`. Una bandada o un grupo de criaturas tampoco es un personaje: si tiene ficha,
+   descríbelo con palabras («una bandada de unas veinte aves negras como cuervos, de plumas de cristal
+   ahumado»), porque con `@` cuenta como una sola persona que no se repite.
+6b. **Cada desplazamiento dice hacia dónde respecto al cuadro.** «Da dos pasos hacia cámara», «entra por
+   la izquierda y se detiene en el centro», nunca «da dos pasos» o «se acerca» a secas. Y cada mirada,
+   hacia qué lado y a quién («mira a la izquierda del cuadro, a Kael»). Quien gira o mira hacia algo ya
+   debía mirar a otro sitio en el tramo anterior.
+7. **La luz tiene sitio y dirección.** Di dónde está la fuente respecto al encuadre y respecto a la cara.
+   Un fuego detrás de alguien le hace contraluz, no le dora la cara. Mantén la misma luz en los tramos y
+   en el «así termina», y di qué pasa con ella si se apaga algo.
+8. **El estilo no se cuela donde no toca.** Si el estilo de la serie pide ceniza o humo violeta y en
+   esta escena no hay, dilo («sin ceniza en el aire; solo humo de incienso»). Si la escena es de noche o
+   de amanecer, sus colores se escriben en la descripción y mandan sobre la paleta.
+
+**La acción en el tiempo**
+
+9. **Sin dos versiones de lo mismo.** «A la vez» o «uno tras otro», no las dos. Dos martillazos o
+   golpear sin parar. Un gesto «fugaz» no puede seguir en el último fotograma. Viento que hace restallar
+   un estandarte no deja caer la ceniza «lenta». La mirada «a cámara» o «a Kael», no las dos.
+10. **Cada cambio se cuenta entero, con su momento y su resultado.** Si algo se apaga, se transforma o
+    se baja, di en qué tramo y cómo queda: color y material finales de todo lo que cambia (también los
+    ojos y la ropa), y si vuelve a subir lo que se bajó (el martillo que acaba en alto).
+11. **Cada personaje en cuadro hace algo en cada tramo.** Sin acción se queda congelado o improvisa.
+    Basta una línea: «@aristeo los mira sonriendo con la boca cerrada». Una estatua o un cuerpo inerte:
+    «sigue totalmente inmóvil».
+12. **Cada mano tiene dueño.** Si alguien sostiene algo y hace otra cosa, di con qué mano y que no suelta
+    lo que lleva en la otra. Igual con los ojos abiertos o cerrados.
+13. **Los cambios de postura son graduales y empiezan donde acaba el anterior.** En un `continue`, el
+    primer tramo arranca del «así termina» del clip anterior y dura al menos 1 s (la pose se mantiene un
+    segundo). Lo que había (una nube de ceniza, el dragón
+    al fondo) sigue ahí o se dice cómo se va. Lo que «entra en cuadro» no está ya en la descripción
+    desde el inicio.
+
+**Diálogo y sonido**
+
+14. **La frase cae en su tramo.** El tramo en que alguien habla lo dice con un verbo de habla y su
+    nombre («@aeron pronuncia el juramento moviendo los labios»). Ese tramo dura lo que la frase (~2,5
+    palabras/s más 0,2 s de entrada): ni se queda corto ni sigue «hablando» segundos después. Los tramos
+    de antes son de silencio.
+15. **A quien habla en cuadro se le ve la boca.** Nadie habla de espaldas ni con una máscara sin decir
+    cómo se mueve («la boca de piedra de la máscara se abre con cada palabra»). Tampoco con un objeto
+    delante de la boca. Quien no habla tiene la boca cerrada.
+16. **Cada sonido tiene su acción, su fuente visible y su momento.** Un chasquido de guanteletes
+    necesita el gesto que lo hace. Un fuelle necesita a alguien que lo accione. Si algo cambia en el
+    sonido («las brasas se apagan»), di en qué segundo. El sonido no pide «sin voces» si alguien habla, ni
+    un «coro» (suena a música), ni «voces de soldados» lejanas (suenan a habla: «cascos y armas, sin
+    voces»). Nada de cuero de armadura si la descripción no le pone armadura.
+15b. **El cuerpo cuadra con la boca.** «Jadeando» es con la boca abierta: no lo juntes con «la boca
+    cerrada» (escribe «respira fuerte por la nariz, con el pecho agitado»).
+17. **Las transformaciones son la acción del clip.** Petrificar, cambiar de ropa o formar un rostro de
+    polvo se describe por fases en los tramos y se dice expresamente que la transformación es lo buscado.
+    El compilador ya avisa al modelo de que esa es la excepción a mantener cara y ropa.

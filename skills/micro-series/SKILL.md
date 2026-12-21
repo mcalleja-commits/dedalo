@@ -109,6 +109,10 @@ Guía al usuario por estos pasos **en este orden**: cada uno usa lo que se decid
 Si el usuario quiere saltarse o reordenar un paso, permíteselo, pero avisa de qué se resiente
 (p. ej. sin estilo visual, los personajes no sabrán si son fotorrealistas o ilustrados).
 
+Si el mensaje trae un guion entre `<guion_adjunto …>` y `</guion_adjunto>`, el usuario ha adjuntado su
+guion. Lee `references/01-idea-y-guion.md` (apartado «Guion adjunto») antes de responder: resume lo que
+trae, respeta lo escrito y completa solo lo que falta.
+
 | # | Paso | Qué consigues | Lee | Listo cuando |
 |---|---|---|---|---|
 | 1 | **Idea y guion** | Premisa, secreto, pistas, verdad, título, logline, sinopsis, género, tono, **formato e idioma confirmados por el usuario** | `references/01-idea-y-guion.md` | Guion base guardado y aprobado, con formato e idioma confirmados (`set_series_format_and_language`) |
@@ -151,8 +155,9 @@ valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` a
 
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → `references/09-planificacion-clips.md`
    y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
-   `references/10b-catalogo-movimientos.md`). La **descripción de cada clip es solo la escena**, lo que
-   ve el usuario, empezando por el encuadre y compuesta en capas: el estilo, la cámara
+   `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
+   `references/10c-encuadres-y-angulos.md`). La **descripción de cada clip es solo la escena**, lo que
+   ve el usuario, empezando por el tamaño de plano y el ángulo y compuesta en capas: el estilo, la cámara
    (`camera_motion`), el orden en segundos (`timeline`), el sonido (`sound`), el rótulo
    (`on_screen_text`, que va al montaje) y el diálogo (`lines`) van en sus campos y los añade el
    compilador. Música, rótulos, títulos y subtítulos se hacen en postproducción, nunca en el clip. Modelo, duración máxima por clip, resolución y ratio salen
@@ -160,10 +165,12 @@ valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` a
    cada clip al crearlo, que pasa a ser su único dueño (si algún clip necesita otro modelo, se cambia
    en ese clip).
 2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa. `plan_shots`
-   ya devuelve el **QA de la escena** del episodio: el objetivo es **cero bloqueos y cero avisos**.
-   Corrígelos tú (`update_shot` + `review_shots`, hasta 3 rondas) y luego cuenta al usuario qué has
-   corregido; solo le preguntas lo que no es del clip o cambia la historia (`references/15-qa-escena.md`).
-   Para no generarlos, sigue «Detalle que el QA exige» de `09-planificacion-clips.md`.
+   ya devuelve el **QA de la escena** del episodio tras su **repaso interno** (revisa y corrige cada clip
+   antes de devolvértelo): el objetivo es **cero bloqueos y cero avisos** sin que el usuario los vea. Si
+   queda algo de contenido, corrígelo tú (`update_shot` en paralelo + un `review_shots`; nunca vuelvas a
+   llamar a `plan_shots` para corregir) y cuenta al usuario qué se ha pulido; solo le preguntas lo que no
+   es del clip o cambia la historia (`references/15-qa-escena.md`). Para no generarlos, escribe cada clip
+   siguiendo el «Repaso de coherencia» de `09-planificacion-clips.md`.
 3. **Bucle de cambios con checklist**, hasta que el usuario diga que no quiere más cambios.
 4. **Validación explícita** del storyboard completo → `approve_storyboard`. Si pide cambios, vuelve al 3.
 5. **Componer resumen y guion de cada episodio** (`compose_scene_from_shots`).
@@ -209,6 +216,7 @@ mismo coste y los mismos avisos.
 | `references/09-planificacion-clips.md` | Del episodio a los clips: duración, lip-sync, continuidad y encadenado |
 | `references/10-direccion-camara.md` | Vocabulario de movimientos, qué movimiento para cada emoción, reglas |
 | `references/10b-catalogo-movimientos.md` | Texto exacto de 46 movimientos de cámara para `camera_motion`, y cuáles sirven para encadenar |
+| `references/10c-encuadres-y-angulos.md` | 9 tamaños de plano y 22 ángulos: qué se ve en cada uno, cuándo usarlo y cómo escribirlo al empezar la descripción |
 | `references/11-trailer.md` | Tráiler de 20 s con la fórmula Countdown |
 | `references/12-validacion-storyboard.md` | Fase B: revisión del storyboard, bucle de cambios, validación, coste y producción |
 | `references/13-seguimiento-trabajos.md` | Seguir jobs/lotes hasta el final: cuándo esperar, cuándo solo informar, turno automático y bloque "Trabajos lanzados por ti" |

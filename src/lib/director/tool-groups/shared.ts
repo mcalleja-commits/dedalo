@@ -129,9 +129,14 @@ export function needSeries(ctx: ToolContext): string {
   return ctx.state.seriesId;
 }
 
-/** Cap de presupuesto por llamada de generación (variable de entorno, 10 USD por defecto). */
+/**
+ * Cap de presupuesto por llamada de generación. Sin tope por defecto: solo se aplica si se define
+ * DEDALO_BUDGET_CAP_USD (en USD). La confirmación con el coste antes de generar se mantiene siempre.
+ */
 export function budgetCap(): number {
-  return Number(process.env.DEDALO_BUDGET_CAP_USD ?? 10);
+  const raw = process.env.DEDALO_BUDGET_CAP_USD?.trim();
+  const cap = raw ? Number(raw) : NaN;
+  return Number.isFinite(cap) && cap > 0 ? cap : Infinity;
 }
 
 /** Ruta que arranca el OAuth de Buzzy (el Director se la ofrece al usuario para conectar). */
@@ -243,13 +248,16 @@ function normalizeForConfirm(s: string): string {
 export function isConfirmationMessage(lastUserText: string | null | undefined, estimatedCostUsd: number | undefined): boolean {
   const text = normalizeForConfirm(lastUserText ?? "");
   if (!text) return false;
-  const startsAffirmative = AFFIRMATIVE_WORDS.some(
-    (w) => text === w || text.startsWith(`${w} `) || text.startsWith(`${w},`) || text.startsWith(`${w}.`) || text.startsWith(`${w}!`),
-  );
+  // La palabra afirmativa va seguida de cualquier cosa que no sea letra o número («Sí: valido…», «vale,»,
+  // «ok!»): antes solo valían espacio, coma, punto y exclamación, y «Sí: valido el storyboard y genera E1»
+  // se rechazaba (20-12-2026).
+  const startsAffirmative = AFFIRMATIVE_WORDS.some((w) => text === w || (text.startsWith(w) && /^[^\p{L}\p{N}]/u.test(text.slice(w.length))));
   if (startsAffirmative) return true;
   if (typeof estimatedCostUsd === "number") {
+    // Importe con coma o punto decimal («31,74 $» y «$31.74»).
+    const withDot = text.replace(/(\d),(\d)/g, "$1.$2");
     const amounts = [estimatedCostUsd.toFixed(2), estimatedCostUsd.toFixed(3), String(Math.round(estimatedCostUsd))];
-    if (amounts.some((a) => text.includes(a))) return true;
+    if (amounts.some((a) => withDot.includes(a))) return true;
   }
   return false;
 }

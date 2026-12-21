@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Shuffle, Sparkles } from "lucide-react";
+import { FileUp, Shuffle, Sparkles } from "lucide-react";
+import { ATTACH_SCRIPT_EVENT } from "./Composer";
 
 /** Elige `n` ideas al azar del banco, sin repetir. */
 function pickSuggestions(pool: string[], n: number): string[] {
@@ -20,7 +21,15 @@ export function EmptyState({ onPick, pool }: { onPick: (text: string) => void; p
       <p className="text-sm text-muted-foreground">
         Cuéntame qué historia quieres crear. Yo escribo el guion, los personajes y ramifico la trama.
       </p>
-      <div className="mt-5 flex flex-col gap-2">
+      <p className="mt-1 text-xs text-muted-foreground/80">¿Ya tienes guion? Adjúntalo y yo completo lo que falte.</p>
+      <button
+        onClick={() => window.dispatchEvent(new Event(ATTACH_SCRIPT_EVENT))}
+        className="mx-auto mt-3 flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+      >
+        <FileUp className="size-3.5" /> Adjuntar guion
+      </button>
+      <div className="mt-4 text-[10px] uppercase tracking-wider text-muted-foreground/60">o empieza con una idea</div>
+      <div className="mt-2 flex flex-col gap-2">
         {suggestions.map((s) => (
           <button
             key={s}

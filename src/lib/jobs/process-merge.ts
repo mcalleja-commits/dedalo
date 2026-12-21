@@ -1,7 +1,7 @@
 /**
  * Jobs `kind: "merge"`: no pasan por proveedor (son FFmpeg local), así que no tienen fase de
  * sondeo — se procesan de un tirón cuando sus dependencias (los vídeos del episodio) están listas.
- * Salida: `projects/<series_id>/clips/episode-<código>.mp4` (ver `src/lib/storage.ts`).
+ * Salida: `projects/<series_id>/clips/episode-<código>-<marca de tiempo>.mp4` (ver `src/lib/storage.ts`).
  */
 import type { Repo } from "@/lib/repo";
 import type { Job } from "@/lib/types";
@@ -20,7 +20,9 @@ export async function processMergeJob(repo: Repo, deps: PersistDeps, job: Job): 
     if (clipUrls.length === 0) throw new Error("no hay clips generados en los planos del nodo para mergear");
 
     const node = (await repo.listNodes(job.series_id)).find((n) => n.id === job.node_id);
-    const filename = `episode-${node?.code ?? job.node_id}.mp4`;
+    // Nombre nuevo en cada montaje: con un nombre fijo, al volver a montar la CDN y el navegador seguían
+    // sirviendo el fichero anterior.
+    const filename = `episode-${node?.code ?? job.node_id}-${Date.now()}.mp4`;
     const url = await deps.mergeClipsWithFFmpeg(clipUrls, { projectId: job.series_id, filename });
 
     await repo.updateNode(job.node_id, { clip_video_url: url });
