@@ -1,4 +1,5 @@
 "use client";
+import { episodeLabel, formatLabel } from "@/lib/seasons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudio, type StudioView } from "@/lib/store";
 import { Play, RotateCcw, ChevronRight, Flag, Volume2, VolumeX, Pause, Captions, CaptionsOff, Loader2, Maximize2, Minimize2, Share2, Copy, Check, ExternalLink, SkipBack, SkipForward } from "lucide-react";
@@ -548,7 +549,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
         <div className="relative flex flex-1 flex-col p-5">
           {!currentId ? (
             <div className="flex flex-1 flex-col items-center justify-end pb-2 text-center">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-primary drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">microdrama interactivo</div>
+              <div className="text-[10px] uppercase tracking-[0.2em] text-primary drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">{formatLabel(graph.series.format)}</div>
               <h2 className="text-gradient-gold mt-2 text-2xl font-bold leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">{graph.series.title}</h2>
               {graph.series.logline && <p className="mt-2 max-w-[90%] text-sm text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">{graph.series.logline}</p>}
               <button onClick={start} className="mt-6 flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-110">
@@ -558,7 +559,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
           ) : (
             <>
               <div className="flex items-center justify-between">
-                <div className="rounded-full bg-black/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary backdrop-blur">{current?.code}{current?.is_ending ? " · final" : ""}</div>
+                <div className="rounded-full bg-black/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary backdrop-blur">{current ? episodeLabel(current, graph.seasons ?? []) : ""}{current?.is_ending ? " · final" : ""}</div>
                 <div className="flex items-center gap-1.5">
                   <button onClick={() => setShowSubs((s) => !s)} title="Subtítulos" className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white">
                     {showSubs ? <Captions className="size-3.5" /> : <CaptionsOff className="size-3.5" />}
@@ -639,7 +640,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
               if (onNodeSelect) onNodeSelect(id);
               if (onViewChange) onViewChange("graph");
             };
-            return <span key={i}>{i > 0 && " → "}<button onClick={handleClick} className="hover:text-primary">{n?.code}</button></span>;
+            return <span key={i}>{i > 0 && " → "}<button onClick={handleClick} className="hover:text-primary">{n ? episodeLabel(n, graph.seasons ?? []) : ""}</button></span>;
           })}
         </div>
       )}

@@ -54,7 +54,8 @@ Esta skill existe para conseguir esas dos cosas.
    los des por decididos por los valores por defecto (`create_series`, `manifest.json`), ni por el
    idioma en que te escribe el usuario. Cada una es su propio `present_options`, una por turno, justo
    después de la idea del usuario y **antes** de `save_series_script`. Formato: «Interactiva
-   (recomendada): el espectador decide y hay varios finales» · «Lineal». Idioma: p. ej. «Español
+   (recomendada): un film interactivo, el espectador decide y hay varios finales» · «Lineal: una
+   serie por temporadas, sin decisiones». Idioma: p. ej. «Español
    (España) es-ES» · «Español (Latinoamérica) es-419» · «English en-US» · «Otro». Guarda la respuesta
    con `set_series_format_and_language`: `set_wizard_step` rechaza cerrar el paso "idea" mientras
    falte alguna de las dos.

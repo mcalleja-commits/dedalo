@@ -3,41 +3,69 @@
  * `skills/micro-series/references/06-episodios.md`.
  */
 import { z } from "zod";
+import { episodeLabel, lastEpisodeOfSeason, nextEpisodeNumber, seasonKindFor, seasonLabel, sortSeasons } from "@/lib/seasons";
+import { convertSeasonKind, ensureSeasonStructure } from "@/lib/seasons-store";
 import { def, needSeries, type ToolDef } from "./shared";
+import { findSeason } from "./seasons";
 
 export const EPISODE_TOOLS: ToolDef[] = [
   def({
     name: "set_episode_plan",
     description:
       "Guarda la forma de la serie: número de episodios y duración aproximada por episodio (segundos). " +
-      "Cierra la primera mitad del paso 6, antes de construir el esqueleto del grafo. `language`/`format` " +
-      "son solo para corregirlos: la confirmación del usuario se hace en el paso 1 con " +
-      "set_series_format_and_language, no aquí.",
+      "En una serie LINEAL el número de episodios es POR TEMPORADA: pasa `season` (por defecto, la " +
+      "última; si no hay ninguna se crea la Temporada 1). Cierra la primera mitad del paso 6, antes de " +
+      "construir el esqueleto del grafo. `language`/`format` son solo para corregirlos: la confirmación " +
+      "del usuario se hace en el paso 1 con set_series_format_and_language, no aquí.",
     schema: z.object({
       episode_count: z.number().int().optional(),
       episode_duration_seconds: z.number().optional(),
+      season: z.number().int().positive().optional().describe("Serie lineal: temporada a la que se refiere episode_count"),
       language: z.string().optional().describe("código, p.ej. es-ES"),
       format: z.enum(["interactive", "linear"]).optional(),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const { format, ...rest } = i;
-      const s = await ctx.repo.updateSeries(sid, { ...rest, ...(format ? { format } : {}) });
+      const { format, season, episode_count, ...rest } = i;
+      // Formato anterior capturado ANTES de actualizar (el backend JSON devuelve el mismo objeto).
+      const prevFormat = (await ctx.repo.getSeries(sid))?.format;
+      let s = await ctx.repo.updateSeries(sid, { ...rest, ...(format ? { format } : {}) });
+      if (format && prevFormat && prevFormat !== format) await convertSeasonKind(ctx.repo, sid, format);
+      let seasonNote = "";
+      if (s.format === "linear") {
+        const seasons = (await ensureSeasonStructure(ctx.repo, s, { createFirst: true })).filter((x) => x.kind === "season");
+        const target = season !== undefined ? seasons.find((x) => x.number === season) : seasons[seasons.length - 1];
+        if (!target) return `No existe la temporada ${season}. Créala antes con create_season.`;
+        if (episode_count !== undefined) {
+          await ctx.repo.updateSeason(target.id, { episode_count });
+          if (target.number === 1) s = await ctx.repo.updateSeries(sid, { episode_count });
+        }
+        seasonNote = ` (${seasonLabel(target)})`;
+      } else if (episode_count !== undefined) {
+        s = await ctx.repo.updateSeries(sid, { episode_count });
+      }
       ctx.emit({ type: "patch", seriesId: sid });
-      return `Plan de episodios guardado: ${s.episode_count ?? "?"} episodios × ~${s.episode_duration_seconds ?? "?"}s, ${s.language}, ${s.format}.`;
+      const count = episode_count ?? s.episode_count ?? "?";
+      return `Plan de episodios guardado${seasonNote}: ${count} episodios × ~${s.episode_duration_seconds ?? "?"}s, ${s.language}, ${s.format}.`;
     },
   }),
 
   def({
     name: "create_episode",
     description:
-      "Crea un episodio (nodo del grafo). `code` es un identificador corto único (E1, E2, FINAL_A). " +
-      "Marca is_start en el episodio inicial y is_ending en los finales (con ending_label). Rellena " +
-      "siempre, salvo que sea el final, cliffhanger, y la localización dominante.",
+      "Crea un episodio (nodo del grafo). `code` es un identificador corto único en la serie (E1, E2, " +
+      "FINAL_A; en la temporada 2 de una serie lineal, T2E1, T2E2…). Marca is_start en el episodio " +
+      "inicial y is_ending en los finales (con ending_label). Rellena siempre, salvo que sea el final, " +
+      "cliffhanger, y la localización dominante. SERIE LINEAL: el episodio va a la temporada `season` " +
+      "(por defecto la última; la Temporada 1 se crea sola) con el siguiente número; el PRIMER episodio de " +
+      "una temporada 2+ se enlaza solo con el último de la anterior (y ese deja de ser final). FILM " +
+      "INTERACTIVO: `season` es el acto (opcional).",
     schema: z.object({
-      code: z.string().describe("id corto único: E1, E2, FINAL_A"),
+      code: z.string().describe("id corto único: E1, E2, FINAL_A; T2E1 en la temporada 2"),
       title: z.string().optional(),
       summary: z.string().optional().describe("qué pasa y qué cambia (2-3 frases)"),
+      season: z.number().int().positive().optional().describe("Número de temporada (lineal) o acto (interactiva)"),
+      episode_number: z.number().int().positive().optional().describe("Número dentro de la temporada; por defecto el siguiente"),
       is_start: z.boolean().optional(),
       is_ending: z.boolean().optional(),
       ending_label: z.string().optional().describe("nombre del final, p.ej. 'Un amor imposible'"),
@@ -46,18 +74,51 @@ export const EPISODE_TOOLS: ToolDef[] = [
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
+      const series = await ctx.repo.getSeries(sid);
+      if (!series) return "No existe la serie activa.";
       const existing = await ctx.repo.getNodeByCode(sid, i.code);
       if (existing) return `Ya existe un episodio con code ${i.code} (id ${existing.id}). Usa update_episode o write_scene.`;
+      const kind = seasonKindFor(series.format);
+      const seasons = await ensureSeasonStructure(ctx.repo, series, { createFirst: true });
+      let target = findSeason(seasons, kind, { season: i.season });
+      if (i.season !== undefined && !target) {
+        return `No existe ${kind === "season" ? "la temporada" : "el acto"} ${i.season}. Créala antes con create_season.`;
+      }
+      if (!target && kind === "season") target = seasons.filter((x) => x.kind === "season").at(-1) ?? null;
       const nodes = await ctx.repo.listNodes(sid);
+      const choices = await ctx.repo.listChoices(sid);
+      const episodeNumber = target ? (i.episode_number ?? nextEpisodeNumber(target.id, nodes)) : null;
+      // Primer episodio de una temporada 2+: continúa donde acabó la anterior.
+      const prevSeason = target && kind === "season" && episodeNumber === 1
+        ? sortSeasons(seasons).filter((x) => x.kind === "season" && x.number < target!.number).at(-1) ?? null
+        : null;
+      const prevLast = prevSeason ? lastEpisodeOfSeason(prevSeason.id, nodes, choices) : null;
       const locId = i.location ? (await ctx.repo.listLocations(sid)).find((l) => l.name === i.location)?.id ?? null : null;
       const n = await ctx.repo.createNode({
         series_id: sid, code: i.code, title: i.title, summary: i.summary,
-        is_start: i.is_start, is_ending: i.is_ending, ending_label: i.ending_label,
+        season_id: target?.id ?? null, episode_number: episodeNumber,
+        is_start: prevLast ? false : i.is_start, is_ending: i.is_ending, ending_label: i.ending_label,
         cliffhanger: i.cliffhanger ?? null, location_id: locId,
         pos_x: 60 + (nodes.length % 3) * 280, pos_y: 60 + Math.floor(nodes.length / 3) * 200,
       });
+      const notes: string[] = [];
+      if (prevLast) {
+        if (!choices.some((c) => c.from_node_id === prevLast.id && c.to_node_id === n.id)) {
+          await ctx.repo.createChoice({ series_id: sid, from_node_id: prevLast.id, to_node_id: n.id, label: "", order_index: 0 });
+        }
+        const wasEnding = prevLast.is_ending;
+        const prevLabel = episodeLabel(prevLast, seasons);
+        if (wasEnding) await ctx.repo.updateNode(prevLast.id, { is_ending: false, ending_label: null });
+        notes.push(
+          `enlazado con ${prevLabel} (último de ${seasonLabel(prevSeason!)})` +
+            (wasEnding ? ", que deja de ser final" : "") +
+            ". Arranca donde acabó: su gancho final y el estado de personajes y decorados",
+        );
+      }
+      if (target && kind === "season" && n.is_start && target.number > 1) notes.push("ojo: is_start solo va en el primer episodio de la Temporada 1");
       ctx.emit({ type: "patch", seriesId: sid });
-      return `Episodio ${n.code} creado (id ${n.id})${n.is_start ? " [INICIO]" : ""}${n.is_ending ? " [FINAL]" : ""}.`;
+      const where = target ? ` en ${seasonLabel(target)} como ${episodeLabel(n, seasons)}` : "";
+      return `Episodio ${n.code} creado (id ${n.id})${where}${n.is_start ? " [INICIO]" : ""}${n.is_ending ? " [FINAL]" : ""}.${notes.length ? ` ${notes.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(". ")}.` : ""}`;
     },
   }),
 
@@ -65,7 +126,8 @@ export const EPISODE_TOOLS: ToolDef[] = [
     name: "update_episode",
     description:
       "Actualiza un episodio (título, resumen, marca de inicio/final, cliffhanger, " +
-      "localización dominante, posición en el lienzo). El proveedor/modelo/resolución/ratio de " +
+      "localización dominante, temporada/acto y número dentro de ella, posición en el lienzo). " +
+      "Para moverlo de temporada pasa `season` (y opcionalmente `episode_number`). El proveedor/modelo/resolución/ratio de " +
       "producción son SOLO de cada plano (plan_shots los estampa al crearlo); este episodio ya no " +
       "tiene ajustes de producción propios.",
     schema: z.object({
@@ -77,19 +139,40 @@ export const EPISODE_TOOLS: ToolDef[] = [
       ending_label: z.string().optional(),
       cliffhanger: z.string().optional(),
       location: z.string().optional().describe("Nombre (exacto) de la localización DOMINANTE del episodio"),
+      season: z.number().int().nonnegative().optional().describe("Temporada (lineal) o acto (interactiva); 0 = sin agrupar"),
+      episode_number: z.number().int().positive().optional(),
       pos_x: z.number().optional(),
       pos_y: z.number().optional(),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const { node_id, location, ...rest } = i;
+      const { node_id, location, season, ...rest } = i;
       const patch: Record<string, unknown> = { ...rest };
       if (location !== undefined) {
         patch.location_id = (await ctx.repo.listLocations(sid)).find((l) => l.name === location)?.id ?? null;
       }
+      let seasons = await ctx.repo.listSeasons(sid);
+      if (season !== undefined) {
+        const series = await ctx.repo.getSeries(sid);
+        if (!series) return "No existe la serie activa.";
+        seasons = await ensureSeasonStructure(ctx.repo, series);
+        if (season === 0) {
+          patch.season_id = null;
+          patch.episode_number = null;
+        } else {
+          const kind = seasonKindFor(series.format);
+          const target = findSeason(seasons, kind, { season });
+          if (!target) return `No existe ${kind === "season" ? "la temporada" : "el acto"} ${season}. Créala antes con create_season.`;
+          patch.season_id = target.id;
+          if (rest.episode_number === undefined) {
+            const node = await ctx.repo.getNode(node_id);
+            patch.episode_number = node?.season_id === target.id ? node.episode_number : nextEpisodeNumber(target.id, await ctx.repo.listNodes(sid));
+          }
+        }
+      }
       const n = await ctx.repo.updateNode(node_id, patch);
       ctx.emit({ type: "patch", seriesId: sid });
-      return `Episodio ${n.code} actualizado.`;
+      return `Episodio ${episodeLabel(n, seasons)} actualizado.`;
     },
   }),
 

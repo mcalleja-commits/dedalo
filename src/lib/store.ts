@@ -61,7 +61,7 @@ export interface ChatLine {
 export type StudioView = "graph" | "script" | "characters" | "locations" | "props" | "player" | "music";
 
 
-export type EditEntity = "series" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
+export type EditEntity = "series" | "season" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
 export type EditOp = "create" | "update" | "delete";
 
 interface StudioState {

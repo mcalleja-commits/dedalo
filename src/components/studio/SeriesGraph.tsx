@@ -8,7 +8,8 @@ import "@xyflow/react/dist/style.css";
 import { Plus } from "lucide-react";
 import { useStudio } from "@/lib/store";
 import { isActiveJobStatus } from "@/lib/types";
-import type { SeriesGraph as SeriesGraphType } from "@/lib/types";
+import type { SeriesGraph as SeriesGraphType, Season } from "@/lib/types";
+import { episodeLabel, nextEpisodeNumber, seasonLabel, sortSeasons } from "@/lib/seasons";
 
 // Espaciado del layout automático (jerárquico por niveles).
 const NODE_W = 230;
@@ -21,7 +22,7 @@ const V_GAP = 230; // separación vertical entre niveles
  * camino más largo que llega a él (longest-path layering), y cada fila se centra. Así las
  * ramas se abren y se ven ordenadas aunque el Director las creara apretadas.
  */
-function computeLayout(graph: SeriesGraphType): Map<string, { x: number; y: number }> {
+function computeLayout(graph: Pick<SeriesGraphType, "nodes" | "choices">): Map<string, { x: number; y: number }> {
   const ids = graph.nodes.map((n) => n.id);
   const idSet = new Set(ids);
   const edges = graph.choices.filter((c) => idSet.has(c.from_node_id) && idSet.has(c.to_node_id));
@@ -68,6 +69,67 @@ function computeLayout(graph: SeriesGraphType): Map<string, { x: number; y: numb
   return pos;
 }
 
+// Bandas de temporada/acto: cada una es una columna con su propio layout, una al lado de otra.
+const BAND_GAP = 120; // separación horizontal entre bandas
+const BAND_PAD = 36; // margen interior de la banda alrededor de sus episodios
+const BAND_HEAD = 64; // alto de la cabecera (título de la temporada)
+const NODE_H = 110; // alto aproximado de una tarjeta de episodio
+
+interface Band {
+  key: string;
+  label: string;
+  sub?: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Layout por temporadas: agrupa los episodios por `season_id` (y «sin agrupar» al final), calcula el
+ * layout jerárquico de cada grupo con sus propias decisiones y coloca los grupos en columnas. Sin
+ * temporadas/actos, es el layout de siempre.
+ */
+function computeSeasonLayout(graph: SeriesGraphType): { pos: Map<string, { x: number; y: number }>; bands: Band[] } {
+  const seasons = sortSeasons(graph.seasons ?? []).filter((s) => graph.nodes.some((n) => n.season_id === s.id));
+  if (seasons.length === 0) return { pos: computeLayout(graph), bands: [] };
+  const groups: { season: Season | null; ids: Set<string> }[] = seasons.map((s) => ({
+    season: s,
+    ids: new Set(graph.nodes.filter((n) => n.season_id === s.id).map((n) => n.id)),
+  }));
+  const loose = graph.nodes.filter((n) => !n.season_id || !seasons.some((s) => s.id === n.season_id));
+  if (loose.length) groups.push({ season: null, ids: new Set(loose.map((n) => n.id)) });
+
+  const pos = new Map<string, { x: number; y: number }>();
+  const bands: Band[] = [];
+  let cursor = 0;
+  for (const g of groups) {
+    const sub = computeLayout({
+      nodes: graph.nodes.filter((n) => g.ids.has(n.id)),
+      choices: graph.choices.filter((c) => g.ids.has(c.from_node_id) && g.ids.has(c.to_node_id)),
+    });
+    const xs = [...sub.values()].map((p) => p.x);
+    const ys = [...sub.values()].map((p) => p.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs) + NODE_W;
+    const maxY = Math.max(...ys) + NODE_H;
+    const dx = cursor + BAND_PAD - minX;
+    for (const [id, p] of sub) pos.set(id, { x: p.x + dx, y: p.y + BAND_HEAD });
+    const w = maxX - minX + BAND_PAD * 2;
+    bands.push({
+      key: g.season?.id ?? "loose",
+      label: g.season ? seasonLabel(g.season) : "Sin agrupar",
+      sub: g.season?.logline ?? null,
+      x: cursor,
+      y: -BAND_PAD,
+      w,
+      h: maxY + BAND_HEAD + BAND_PAD * 2,
+    });
+    cursor += w + BAND_GAP;
+  }
+  return { pos, bands };
+}
+
 export function SeriesGraph() {
   const graph = useStudio((s) => s.graph);
   const selectNode = useStudio((s) => s.selectNode);
@@ -84,7 +146,36 @@ export function SeriesGraph() {
 
   const { nodes, edges } = useMemo(() => {
     if (!graph) return { nodes: [] as Node[], edges: [] as Edge[] };
-    const layout = computeLayout(graph);
+    const { pos: layout, bands } = computeSeasonLayout(graph);
+    const seasons = graph.seasons ?? [];
+    const bandNodes: Node[] = bands.map((b) => ({
+      id: `band:${b.key}`,
+      position: { x: b.x, y: b.y },
+      width: b.w,
+      height: b.h,
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: -1,
+      data: {
+        label: (
+          <div className="pointer-events-none text-left">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[color:var(--primary)]">{b.label}</div>
+            {b.sub ? <div className="mt-0.5 line-clamp-1 text-[11px] text-[color:var(--muted-foreground)]">{b.sub}</div> : null}
+          </div>
+        ),
+      },
+      style: {
+        width: b.w,
+        height: b.h,
+        background: "color-mix(in oklch, var(--card) 35%, transparent)",
+        border: "1px dashed var(--border)",
+        borderRadius: 18,
+        padding: "14px 18px",
+        boxShadow: "none",
+        color: "var(--foreground)",
+      },
+    }));
     const nodes: Node[] = graph.nodes.map((n) => {
       const kind = n.is_start ? "start" : n.is_ending ? "ending" : "scene";
       const border =
@@ -113,7 +204,7 @@ export function SeriesGraph() {
           label: (
             <div className="text-left" style={{ width: NODE_W - 20 }}>
               <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-[color:var(--primary)]">
-                <span>{n.code}{n.is_start ? " · inicio" : n.is_ending ? " · final" : ""}</span>
+                <span>{episodeLabel(n, seasons)}{n.is_start ? " · inicio" : n.is_ending ? " · final" : ""}</span>
                 <span title={clipTitle} className={`${clipColor}${running ? " animate-pulse" : ""}`}>●</span>
               </div>
               <div className="mt-0.5 truncate text-[13px] font-semibold">{n.title || n.ending_label || "(sin título)"}</div>
@@ -156,13 +247,18 @@ export function SeriesGraph() {
         markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 },
       };
     });
-    return { nodes, edges };
+    return { nodes: [...bandNodes, ...nodes], edges };
   }, [graph, selectedNodeId, jobs]);
 
   const addNode = async () => {
     const n = (graph?.nodes.length ?? 0) + 1;
+    // Serie lineal con temporadas: el nodo nuevo va a la última temporada, con el siguiente número.
+    const last = sortSeasons((graph?.seasons ?? []).filter((s) => s.kind === "season")).at(-1);
+    const seasonData = graph?.series.format === "linear" && last
+      ? { season_id: last.id, episode_number: nextEpisodeNumber(last.id, graph.nodes) }
+      : {};
     const row = (await mutate("node", "create", {
-      data: { code: `N${n}`, title: "Nueva escena", pos_x: 0, pos_y: 0 },
+      data: { code: `N${n}`, title: "Nueva escena", pos_x: 0, pos_y: 0, ...seasonData },
     })) as { id: string } | null;
     if (row?.id) openNode(row.id);
   };
@@ -183,7 +279,9 @@ export function SeriesGraph() {
       fitViewOptions={{ padding: 0.2 }}
       minZoom={0.2}
       proOptions={{ hideAttribution: true }}
-      onNodeClick={(_e, n) => openNode(n.id)}
+      onNodeClick={(_e, n) => {
+        if (!n.id.startsWith("band:")) openNode(n.id);
+      }}
       nodesDraggable={false}
       nodesConnectable={false}
     >

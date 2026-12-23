@@ -35,6 +35,8 @@ const TOOL_VIEW: Record<string, FocusView> = {
   generate_prop_sheet: "props",
   // Episodios y grafo (paso 6)
   create_episode: "graph",
+  create_season: "graph",
+  update_season: "graph",
   update_episode: "graph",
   add_choice: "graph",
   update_choice: "graph",

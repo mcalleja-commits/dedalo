@@ -10,7 +10,7 @@ Ver `references/06b-sala-de-guion.md` (cómo rellenar el guion) y `06c-editor-de
 
 ## Qué preguntar (una cosa por turno)
 
-1. **Número de episodios.** Si el usuario no lo sabe, recomienda según la historia: 5-8 para una historia cerrada, 10-12 si tiene muchas pistas. Recuerda que cada episodio multiplica el coste.
+1. **Número de episodios.** Si el usuario no lo sabe, recomienda según la historia: 5-8 para una historia cerrada, 10-12 si tiene muchas pistas. Recuerda que cada episodio multiplica el coste. En una **serie lineal** es el número de episodios de la **Temporada 1** (ver «Serie lineal: temporadas»): no hace falta decidir ahora cuántas temporadas habrá.
 2. **Duración aproximada por episodio.** Lo habitual en microdrama vertical es **60-120 segundos**. La duración decide cuántas escenas tendrá cada episodio (ver "Densidad y ritmo" abajo).
 
 El **idioma** de la serie (`series.language`: diálogos, narración, títulos y texto en pantalla) y el **formato** (interactiva o lineal) ya quedaron fijados y confirmados por el usuario en el paso 1 (`references/01-idea-y-guion.md`, con `set_series_format_and_language`): **no los vuelvas a preguntar aquí**. Al cerrar este paso, menciona de pasada en qué idioma se va a escribir todo. Si, por lo que sea, llegas a este paso y alguno de los dos sigue sin confirmar (una serie antigua, el paso 1 saltado…), pregúntalo **ahora, antes que nada**, igual que en el paso 1 (`present_options`, una pregunta por turno) y guárdalo con `set_series_format_and_language`.
@@ -67,9 +67,24 @@ Reglas del grafo:
 - **Flujo lineal** entre episodios (`link_scene`) cuando uno lleva al siguiente sin elegir. Nunca pongas un "Continuar" como si fuera una decisión.
 - La decisión aparece **al final del episodio** y la historia se congela hasta que el espectador elige (`decision_cue: 'end'`). Si una decisión tiene que ocurrir a mitad de la acción, parte el episodio en dos nodos. El `decision_prompt` es la pregunta que verá el espectador.
 
-### Serie lineal
+### Serie lineal: temporadas
 
-Una cadena de episodios unidos con `link_scene`, el primero con `is_start` y el último con `is_ending`.
+Una serie lineal se organiza en **temporadas**. Cada temporada es un **arco completo**: de dónde parte el protagonista, qué escala, su clímax y un **gancho final** que deja al espectador esperando la siguiente. La temporada siguiente arranca exactamente donde acabó la anterior.
+
+- La **Temporada 1** se crea sola con el primer episodio. Al planificar, guarda su arco con `update_season { season: 1, title, logline, arc, finale_hook, episode_count }`. El número de episodios de `set_episode_plan` es **por temporada** (`season`).
+- Dentro de cada temporada, una cadena de episodios unidos con `link_scene`. `is_start` solo en el primer episodio de la Temporada 1; `is_ending` solo en el último episodio de la **última** temporada.
+- **Una temporada nueva** (cuando el usuario la pide o cuando la anterior está escrita): `create_season` con su arco y su gancho final, y después sus episodios con `create_episode { season: 2, code: "T2E1", … }`. El primero se enlaza solo con el último de la temporada anterior, que deja de ser final.
+- **El primer episodio de una temporada nueva continúa el gancho final de la anterior**: mismo estado de personajes (heridas, vestuario, lo que saben), de decorados y de objetos. Si hay un salto de tiempo, se dice con un rótulo («Seis meses después») y se enseña qué ha cambiado.
+- **Lo que no es de una temporada concreta es de la serie**: personajes, voces, localizaciones, objetos, estilo visual y kit musical. **Reutilízalos**: no crees otra ficha de un personaje que ya existe. Solo se añade lo que evoluciona (un vestuario nuevo, una localización destruida, un personaje que entra).
+- Reparte la fórmula **por temporada**: el secreto de la serie puede abarcar varias temporadas, pero cada temporada resuelve una pregunta propia y abre otra mayor en su gancho final.
+
+Antes de crear los episodios de una temporada, propón en el mensaje su arco en 3-4 líneas (de dónde parte, qué escala, cómo acaba y su gancho final) y pide aprobación con `present_options`.
+
+### Film interactivo: sin temporadas
+
+Una serie interactiva con varios finales es **una sola obra** (un film interactivo): no tiene temporadas. Una «temporada 2» obligaría a elegir un final canónico (y anular las decisiones del espectador) o a ramificar por cada final (y multiplicar el coste). Si el usuario la pide, explícaselo en dos frases y propón una alternativa: ampliar el grafo con más episodios antes de los finales, o una secuela como **serie nueva** que parta de un final concreto.
+
+Para orientarse en un grafo grande, los episodios se pueden agrupar en **actos** (opcional): `create_season` crea un acto en una serie interactiva, y `update_episode { season }` mueve un episodio a su acto. Las decisiones pueden cruzar de un acto a otro.
 
 ## Estructura de micro-drama vertical (lo más importante)
 
@@ -174,4 +189,4 @@ Cuando llega el turno de producir un episodio (Fase B), sigue este flujo:
 
 ## Cierre del paso
 
-Muestra el esqueleto (una línea por episodio: código, título, gancho) y pregunta: «Me gusta, seguimos» · «Quiero cambiar algo». Al confirmar, pasa a producción (Fase B: escribir los guiones estructurados con `write_episode_script`).
+Muestra el esqueleto (una línea por episodio: código —T1·E1, T1·E2… en una serie lineal—, título, gancho; en una serie lineal, encabezado por el arco y el gancho final de la temporada) y pregunta: «Me gusta, seguimos» · «Quiero cambiar algo». Al confirmar, pasa a producción (Fase B: escribir los guiones estructurados con `write_episode_script`).

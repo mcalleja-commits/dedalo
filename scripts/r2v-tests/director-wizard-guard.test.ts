@@ -39,6 +39,9 @@ function makeCtx(initialWizard: WizardState | null): { ctx: ToolContext; getSeri
       series = { ...series, ...patch };
       return series;
     },
+    listSeasons: async () => [],
+    listNodes: async () => [],
+    listChoices: async () => [],
   } as unknown as Repo;
   return {
     ctx: { repo, state: { seriesId: "s1" }, emit: () => {}, actor: "director" },

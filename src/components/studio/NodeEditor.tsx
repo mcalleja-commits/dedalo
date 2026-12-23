@@ -9,6 +9,7 @@ import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, Che
 import { cn } from "@/lib/utils";
 import { estimateShotCost, type AllProviderCaps } from "@/lib/production";
 import type { StoryNode } from "@/lib/types";
+import { nextEpisodeNumber, seasonLabel, sortSeasons } from "@/lib/seasons";
 
 /**
  * Estimación de coste de ESTE episodio (decisión 6): pendiente de generar frente a ya gastado, con
@@ -181,6 +182,38 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
             <EditableText value={node.title ?? ""} onSave={(v) => up({ title: v })} placeholder="Título de la escena" className="font-semibold" />
           </div>
         </div>
+        {(graph.seasons ?? []).length > 0 && (
+          <div className="mt-2 flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <FieldLabel>{graph.series.format === "linear" ? "Temporada" : "Acto"}</FieldLabel>
+              <select
+                value={node.season_id ?? ""}
+                onChange={(e) => {
+                  const season_id = e.target.value || null;
+                  up({ season_id, episode_number: season_id ? nextEpisodeNumber(season_id, graph.nodes.filter((n) => n.id !== node.id)) : null });
+                }}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-sm"
+              >
+                <option value="">Sin agrupar</option>
+                {sortSeasons(graph.seasons ?? []).map((x) => <option key={x.id} value={x.id}>{seasonLabel(x)}</option>)}
+              </select>
+            </div>
+            {node.season_id && (
+              <div className="w-20 shrink-0">
+                <FieldLabel>Episodio nº</FieldLabel>
+                <EditableText
+                  value={node.episode_number ? String(node.episode_number) : ""}
+                  onSave={(v) => {
+                    const n = Number.parseInt(v, 10);
+                    return up({ episode_number: Number.isFinite(n) && n > 0 ? n : null });
+                  }}
+                  mono
+                  className="text-xs"
+                />
+              </div>
+            )}
+          </div>
+        )}
         <div className="mt-2">
           <FieldLabel>Resumen (lo compone el Director desde los clips · solo lectura)</FieldLabel>
           <div className="mt-1 min-h-[96px] whitespace-pre-wrap rounded-md border border-border bg-background/40 px-3 py-2 text-sm leading-relaxed text-foreground/90">

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { Film, Clock } from "lucide-react";
 import type { Series } from "@/lib/types";
+import { formatLabel } from "@/lib/seasons";
 
 const STATUS_LABELS = {
   draft: "Borrador",
@@ -34,7 +35,7 @@ export function ProjectCard({ series }: { series: Series }) {
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Film className="size-3.5" />
-          <span>Micro-serie</span>
+          <span>{formatLabel(series.format)}</span>
         </div>
 
         <div className="flex items-center gap-3 text-xs text-muted-foreground">

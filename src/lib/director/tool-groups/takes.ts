@@ -48,7 +48,7 @@ const review_take = def({
       ctx.repo.listLines(shot.node_id),
     ]);
     if (!series) return `❌ Serie ${seriesId} no encontrada.`;
-    const graph = { series, characters, locations, props, nodes, shots, lines, variables: [], choices: [], character_refs: {} };
+    const graph = { series, characters, locations, props, nodes, shots, lines, variables: [], seasons: [], choices: [], character_refs: {} };
     const shotLines = lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
     const review = await reviewTake({
       clipUrl: shot.clip_video_url,

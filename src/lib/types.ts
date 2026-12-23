@@ -389,9 +389,47 @@ export interface Variable {
   updated_by?: string | null;
 }
 
+/**
+ * Nivel entre la serie y sus episodios (migración 0016).
+ *  - `season`: temporada de una serie LINEAL. Un arco completo (planteamiento, escalada, gancho final);
+ *    la siguiente arranca donde acabó esta.
+ *  - `act`: acto de un film INTERACTIVO (varios finales, sin temporadas). Solo agrupa episodios para
+ *    orientarse en el grafo; las decisiones pueden cruzar de un acto a otro.
+ * Personajes, voces, localizaciones, objetos, estilo y música siguen siendo de la serie.
+ */
+export type SeasonKind = "season" | "act";
+export type SeasonStatus = "planning" | "writing" | "producing" | "ready" | "published";
+
+export interface Season {
+  id: string;
+  series_id: string;
+  kind: SeasonKind;
+  /** T1, T2… o Acto 1, 2… (único por serie y tipo). */
+  number: number;
+  title?: string | null;
+  /** De qué va la temporada en una frase. */
+  logline?: string | null;
+  /** Arco: de dónde parte el protagonista, qué escala y cómo acaba. */
+  arc?: string | null;
+  /** Gancho del último episodio hacia la siguiente temporada (cliffhanger de temporada). */
+  finale_hook?: string | null;
+  /** Episodios planificados en esta temporada. */
+  episode_count?: number | null;
+  status: SeasonStatus;
+  cover_url?: string | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface StoryNode {
   id: string;
   series_id: string;
+  /** Temporada (serie lineal) o acto (film interactivo) del episodio. null = sin agrupar. */
+  season_id?: string | null;
+  /** Número del episodio dentro de su temporada (T2·E3 → 3). */
+  episode_number?: number | null;
   code: string;
   title?: string | null;
   summary?: string | null;
@@ -1173,6 +1211,8 @@ export interface SeriesGraph {
   locations: SeriesLocation[];
   props: Prop[];
   variables: Variable[];
+  /** Temporadas (serie lineal) o actos (film interactivo), ordenados por número. */
+  seasons: Season[];
   nodes: StoryNode[];
   choices: Choice[];
   shots: Shot[];

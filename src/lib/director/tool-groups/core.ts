@@ -9,6 +9,7 @@ import { def, needSeries, type ToolDef } from "./shared";
 import { shotsMissingLookSheets, resolveEffectiveProduction } from "@/lib/production";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
+import { convertSeasonKind, ensureSeasonStructure } from "@/lib/seasons-store";
 
 const WIZARD_STEPS: [WizardStepId, ...WizardStepId[]] = [
   "idea", "visual_style", "characters", "locations", "props", "episodes", "production", "cover",
@@ -158,6 +159,8 @@ export const CORE_TOOLS: ToolDef[] = [
         return "⚠️ Pasa `format` y/o `language` con la respuesta real del usuario: esta tool no tiene valores por defecto.";
       }
       const series = await ctx.repo.getSeries(sid);
+      // Antes de actualizar: el backend JSON devuelve el mismo objeto que luego modifica.
+      const prevFormat = series?.format;
       const confirmed = { ...(series?.wizard?.confirmed ?? {}) };
       if (i.format !== undefined) confirmed.format = true;
       if (i.language !== undefined) confirmed.language = true;
@@ -166,9 +169,20 @@ export const CORE_TOOLS: ToolDef[] = [
         ...(i.language !== undefined ? { language: i.language } : {}),
         wizard: { ...(series?.wizard ?? {}), steps: series?.wizard?.steps ?? {}, confirmed },
       });
+      // Temporadas ↔ actos: una serie lineal se organiza en temporadas; un film interactivo, en actos.
+      let converted = 0;
+      if (i.format !== undefined && prevFormat && prevFormat !== i.format) {
+        converted = await convertSeasonKind(ctx.repo, sid, i.format);
+        await ensureSeasonStructure(ctx.repo, s);
+      }
       ctx.emit({ type: "patch", seriesId: sid });
       const parts: string[] = [];
-      if (i.format !== undefined) parts.push(`formato ${s.format}`);
+      if (i.format !== undefined) {
+        parts.push(
+          `formato ${s.format} (${s.format === "linear" ? "serie lineal: se organiza en temporadas" : "film interactivo: una sola obra, sin temporadas"})` +
+            (converted ? `; ${converted} ${s.format === "linear" ? "actos pasan a temporadas" : "temporadas pasan a actos"}` : ""),
+        );
+      }
       if (i.language !== undefined) parts.push(`idioma ${s.language}`);
       return `Confirmado por el usuario: ${parts.join(" y ")}.`;
     },

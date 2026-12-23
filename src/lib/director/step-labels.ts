@@ -114,6 +114,18 @@ const LABELS: Record<string, StepLabelEntry> = {
   create_episode: entry("Creando un episodio…", (i) => (code(i) ? `Creando el episodio ${code(i)}` : null), (i) => (code(i) ? `Episodio ${code(i)} creado` : "Episodio creado")),
   update_episode: entry("Actualizando un episodio…", (i) => (code(i) ? `Actualizando el episodio ${code(i)}` : null), (i) => (code(i) ? `Episodio ${code(i)} actualizado` : "Episodio actualizado")),
   delete_episode: entry("Eliminando un episodio…", () => null, () => "Episodio eliminado"),
+  create_season: entry(
+    "Creando una temporada…",
+    (i) => (typeof i.number === "number" ? `Creando la temporada ${i.number}` : null),
+    (i) => (typeof i.number === "number" ? `Temporada ${i.number} creada` : "Temporada creada"),
+  ),
+  update_season: entry(
+    "Actualizando una temporada…",
+    (i) => (typeof i.season === "number" ? `Actualizando la temporada ${i.season}` : null),
+    (i) => (typeof i.season === "number" ? `Temporada ${i.season} actualizada` : "Temporada actualizada"),
+  ),
+  delete_season: entry("Eliminando una temporada…", () => null, () => "Temporada eliminada"),
+  list_seasons: entry("Repasando las temporadas…", () => null, () => "Temporadas repasadas"),
   set_episode_plan: entry("Planificando los episodios…", () => null, () => "Plan de episodios guardado"),
   write_scene: entry("Escribiendo el guion de la escena…", (i) => (code(i) ? `Escribiendo el guion de ${code(i)}` : null), (i) => (code(i) ? `Guion de ${code(i)} escrito` : "Guion escrito")),
   compose_scene_from_shots: entry("Componiendo el resumen de la escena…", (i) => (code(i) ? `Componiendo el resumen de ${code(i)}` : null), (i) => (code(i) ? `Resumen de ${code(i)} compuesto` : "Resumen compuesto")),
@@ -226,6 +238,7 @@ export function doneLabel(toolName: string, input: Input, ok: boolean): string {
 const MODEL_ONLY_RESULTS = new Set([
   "read_skill_reference",
   "get_series_overview",
+  "list_seasons",
   "get_series_checklist",
   "get_production_settings",
   "compose_scene_from_shots",

@@ -75,9 +75,11 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `set_episode_plan` | Nº de episodios y duración aproximada por episodio. También admite `language`/`format` para corregirlos, pero la confirmación del usuario (idioma y formato) ya se hizo en el paso 1 con `set_series_format_and_language`: no se vuelve a pedir aquí |
-| `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, inicio o final. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
+| `set_episode_plan` | Nº de episodios (en una serie lineal, de la temporada `season`) y duración aproximada por episodio. También admite `language`/`format` para corregirlos, pero la confirmación del usuario (idioma y formato) ya se hizo en el paso 1 con `set_series_format_and_language`: no se vuelve a pedir aquí |
+| `create_episode` · `update_episode` | Nodo del episodio: código, título, resumen, cliffhanger, localización dominante, inicio o final, y su temporada/acto (`season`) con su número dentro de ella. En una serie lineal, el primer episodio de una temporada 2+ se enlaza solo con el último de la anterior. El episodio ya NO tiene ajustes de producción propios: el modelo/resolución/ratio son solo del plano (`plan_shots` los estampa al crearlo) |
 | `delete_episode` | Elimina un episodio y sus conexiones |
+| `create_season` · `update_season` · `delete_season` | Temporadas de una serie lineal (arco, logline, gancho final, episodios planificados, estado) o actos de un film interactivo (solo agrupan). Borrar una temporada no borra sus episodios |
+| `list_seasons` | Temporadas o actos con su arco, su gancho final y sus episodios en orden (T1·E1, T1·E2…) |
 | `add_choice` · `update_choice` · `delete_choice` | Decisiones entre episodios, con su texto y su efecto sobre variables |
 | `link_scene` | Flujo lineal entre dos episodios, sin decisión |
 | `create_variable` | Variable invisible para recordar decisiones |

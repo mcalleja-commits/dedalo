@@ -138,6 +138,7 @@ export function makeGraph(overrides: Partial<SeriesGraph> = {}): SeriesGraph {
     locations: [apiary],
     props: [smoker],
     variables: [],
+    seasons: [],
     nodes: [node],
     choices: [],
     shots: [makeShot()],

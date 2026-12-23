@@ -10,6 +10,7 @@ import { VISUAL_STYLE_TOOLS } from "./tool-groups/visual-style";
 import { CHARACTER_TOOLS, LOCATION_TOOLS, PROP_TOOLS, RELIGHT_TOOLS } from "./tool-groups/elements";
 import { VOICE_TOOLS } from "./tool-groups/voice";
 import { EPISODE_TOOLS } from "./tool-groups/episodes";
+import { SEASON_TOOLS } from "./tool-groups/seasons";
 import { SCRIPT_TOOLS } from "./tool-groups/script";
 import { PRODUCTION_TOOLS } from "./tool-groups/production";
 import { COVER_TOOLS } from "./tool-groups/cover";
@@ -33,6 +34,7 @@ export const TOOLS: ToolDef[] = [
   ...RELIGHT_TOOLS,
   ...VOICE_TOOLS,
   ...EPISODE_TOOLS,
+  ...SEASON_TOOLS,
   ...SCRIPT_TOOLS,
   ...PRODUCTION_TOOLS,
   ...COVER_TOOLS,

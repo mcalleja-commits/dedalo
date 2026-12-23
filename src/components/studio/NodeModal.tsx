@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { NodeEditor } from "./NodeEditor";
 import { X } from "lucide-react";
+import { episodeLabel, seasonLabel } from "@/lib/seasons";
 
 /**
  * Vista ampliada (modal) de un nodo: el mismo NodeEditor pero a pantalla casi completa,
@@ -27,6 +28,8 @@ export function NodeModal() {
   }, [open, setNodeModal]);
 
   if (!open || !node) return null;
+  const seasons = graph?.seasons ?? [];
+  const season = node.season_id ? seasons.find((x) => x.id === node.season_id) : undefined;
 
   return (
     <div
@@ -39,8 +42,9 @@ export function NodeModal() {
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
           <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary">
-            {node.code}{node.is_start ? " · inicio" : node.is_ending ? " · final" : ""}
+            {episodeLabel(node, seasons)}{node.is_start ? " · inicio" : node.is_ending ? " · final" : ""}
           </span>
+          {season && <span className="shrink-0 text-xs text-muted-foreground">{seasonLabel(season)}</span>}
           <h2 className="truncate font-semibold">{node.title || node.ending_label || "Escena"}</h2>
           <button
             onClick={() => setNodeModal(false)}

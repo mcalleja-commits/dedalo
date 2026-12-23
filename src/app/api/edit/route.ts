@@ -10,12 +10,12 @@ export const dynamic = "force-dynamic";
 /**
  * Endpoint único de edición manual del estudio (sin pasar por el Director).
  * Body: { entity, op, id?, data?, seriesId? }
- *   entity: series | node | choice | character | location | variable | shot
+ *   entity: series | season | node | choice | character | location | variable | shot
  *   op:     create | update | delete
  * No genera imágenes ni vídeo: solo texto/estructura. Cero gasto.
  */
 
-type Entity = "series" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
+type Entity = "series" | "season" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
 type Op = "create" | "update" | "delete";
 
 interface Body {
@@ -60,6 +60,9 @@ async function dispatch(
   switch (entity) {
     case "series":
       if (op === "update" && id) return repo.updateSeries(id, data);
+      break;
+    case "season":
+      if (op === "update" && id) return repo.updateSeason(id, data);
       break;
     case "node":
       if (op === "create" && sid) return repo.createNode({ ...data, series_id: sid, code: (data.code as string) || `N${Date.now().toString().slice(-5)}` });

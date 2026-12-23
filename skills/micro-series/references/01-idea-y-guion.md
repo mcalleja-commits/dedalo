@@ -14,9 +14,11 @@ formato cambia cómo se construye la trama (una interactiva necesita dilema y va
 guion). Nunca las des por decididas por los valores por defecto de `create_series` ni por el idioma en
 que te escribe el usuario.
 
-1. **Formato.** `present_options`: «Interactiva (recomendada): el espectador decide y hay varios
-   finales» · «Lineal». Si el usuario ya lo dijo sin que preguntes (habla de decisiones, finales
-   alternativos…), no hace falta la tarjeta: confírmalo en una frase igualmente.
+1. **Formato.** `present_options`: «Interactiva (recomendada): un film interactivo, el espectador
+   decide y hay varios finales» · «Lineal: una serie por temporadas, sin decisiones». Si el usuario
+   ya lo dijo sin que preguntes (habla de decisiones, finales alternativos, temporadas…), no hace
+   falta la tarjeta: confírmalo en una frase igualmente. Una interactiva es una sola obra cerrada (no
+   tiene temporadas); una lineal puede crecer por temporadas (ver `06-episodios.md`).
 2. **Idioma de la serie** (diálogo, narración, títulos y texto en pantalla al generar las escenas).
    `present_options`: «Español (España) es-ES» · «Español (Latinoamérica) es-419» · «English en-US» ·
    «Otro». **No lo infieras del idioma en que te escribe el usuario**: alguien que te escribe en

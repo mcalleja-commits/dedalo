@@ -1,8 +1,9 @@
 "use client";
 import { useStudio } from "@/lib/store";
-import { EditableArea } from "./fields";
-import type { EpisodeScript, ScriptScene } from "@/lib/types";
+import { EditableArea, EditableText, FieldLabel } from "./fields";
+import type { EpisodeScript, ScriptScene, SeriesGraph, Season } from "@/lib/types";
 import { useState } from "react";
+import { episodeLabel, formatLabel, seasonEpisodes, seasonLabel, sortSeasons } from "@/lib/seasons";
 
 /**
  * Pestaña «Guion»: muestra el guion de la serie (sinopsis) Y, si hay un nodo seleccionado con guion
@@ -22,12 +23,11 @@ export function ScriptView() {
       <header>
         <h1 className="text-gradient-gold text-2xl font-bold">{title}</h1>
         {logline && <p className="mt-1 text-muted-foreground">{logline}</p>}
-        {(genre || tone) && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {genre && <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary">{genre}</span>}
-            {tone && <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">{tone}</span>}
-          </div>
-        )}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-foreground/80">{formatLabel(graph.series.format)}</span>
+          {genre && <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary">{genre}</span>}
+          {tone && <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">{tone}</span>}
+        </div>
       </header>
 
       {scriptDoc ? (
@@ -52,7 +52,102 @@ export function ScriptView() {
           )}
         </section>
       )}
+
+      {!scriptDoc && <SeasonsSection graph={graph} />}
     </div>
+  );
+}
+
+const SEASON_STATUS: Record<Season["status"], string> = {
+  planning: "En planificación",
+  writing: "Escribiendo",
+  producing: "Produciendo",
+  ready: "Lista",
+  published: "Publicada",
+};
+
+/**
+ * Temporadas de una serie lineal (arco, gancho final y episodios) o, en un film interactivo, la nota
+ * de que es una sola obra y sus actos si los tiene. Los textos se editan aquí o con el Director.
+ */
+function SeasonsSection({ graph }: { graph: SeriesGraph }) {
+  const mutate = useStudio((s) => s.mutate);
+  const selectNode = useStudio((s) => s.selectNode);
+  const setNodeModal = useStudio((s) => s.setNodeModal);
+  const linear = graph.series.format === "linear";
+  const seasons = sortSeasons((graph.seasons ?? []).filter((s) => s.kind === (linear ? "season" : "act")));
+
+  if (!linear && seasons.length === 0) {
+    return (
+      <section className="rounded-xl border border-border bg-card/40 p-4 text-sm text-muted-foreground">
+        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider">Estructura</div>
+        Film interactivo: una sola obra con sus decisiones y sus finales, sin temporadas. El mapa completo está en el grafo.
+      </section>
+    );
+  }
+  if (seasons.length === 0) return null;
+
+  const up = (id: string, data: Partial<Season>) => mutate("season", "update", { id, data });
+  const open = (id: string) => {
+    selectNode(id);
+    setNodeModal(true);
+  };
+
+  return (
+    <section className="space-y-3">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        {linear ? `Temporadas (${seasons.length})` : `Actos (${seasons.length})`}
+      </div>
+      {seasons.map((s) => {
+        const eps = seasonEpisodes(s.id, graph.nodes, graph.choices);
+        return (
+          <article key={s.id} className="rounded-xl border border-border bg-card/40 p-4">
+            <header className="flex items-baseline gap-3">
+              <span className="shrink-0 font-mono text-xs font-semibold text-primary">
+                {linear ? `T${s.number}` : `Acto ${s.number}`}
+              </span>
+              <div className="min-w-0 flex-1">
+                <EditableText value={s.title ?? ""} onSave={(v) => up(s.id, { title: v })} placeholder={seasonLabel(s)} className="font-semibold" />
+              </div>
+              <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[10px] text-muted-foreground">
+                {SEASON_STATUS[s.status] ?? s.status} · {eps.length}{s.episode_count ? `/${s.episode_count}` : ""} ep.
+              </span>
+            </header>
+            <div className="mt-3 grid gap-3">
+              <div>
+                <FieldLabel>Logline</FieldLabel>
+                <EditableText value={s.logline ?? ""} onSave={(v) => up(s.id, { logline: v })} placeholder="De qué va en una frase" />
+              </div>
+              {linear && (
+                <>
+                  <div>
+                    <FieldLabel>Arco de la temporada</FieldLabel>
+                    <EditableArea value={s.arc ?? ""} onSave={(v) => up(s.id, { arc: v })} rows={3} className="text-sm" placeholder="De dónde parte el protagonista, qué escala y cómo acaba" />
+                  </div>
+                  <div>
+                    <FieldLabel>Gancho final</FieldLabel>
+                    <EditableArea value={s.finale_hook ?? ""} onSave={(v) => up(s.id, { finale_hook: v })} rows={2} className="text-sm" placeholder="Con qué deja enganchado al espectador para la siguiente temporada" />
+                  </div>
+                </>
+              )}
+            </div>
+            {eps.length > 0 && (
+              <ol className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
+                {eps.map((n) => (
+                  <li key={n.id}>
+                    <button onClick={() => open(n.id)} className="flex w-full items-baseline gap-2 rounded px-1 py-0.5 text-left hover:bg-muted/20">
+                      <span className="w-14 shrink-0 font-mono text-[11px] text-primary">{episodeLabel(n, graph.seasons ?? [])}</span>
+                      <span className="truncate">{n.title || n.ending_label || "(sin título)"}</span>
+                      {n.is_ending && <span className="ml-auto shrink-0 text-[10px] uppercase tracking-wider text-muted-foreground">final</span>}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </article>
+        );
+      })}
+    </section>
   );
 }
 

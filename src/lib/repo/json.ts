@@ -3,10 +3,11 @@ import path from "path";
 import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
-  Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
+  Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
   DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 import { isActiveJobStatus } from "@/lib/types";
+import { planLinearSeasonMigration, sortSeasons } from "@/lib/seasons";
 import { currentActor } from "@/lib/auth/actor-context";
 
 /**
@@ -20,6 +21,7 @@ interface DB {
   locations: SeriesLocation[];
   props: Prop[];
   variables: Variable[];
+  seasons: Season[];
   nodes: StoryNode[];
   choices: Choice[];
   shots: Shot[];
@@ -37,7 +39,7 @@ const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 
 const EMPTY: DB = {
-  series: [], characters: [], locations: [], props: [], variables: [],
+  series: [], characters: [], locations: [], props: [], variables: [], seasons: [],
   nodes: [], choices: [], shots: [], lines: [], character_refs: [], jobs: [],
   job_batches: [],
   sessions: [], messages: [], provider_auth: [], audit: [],
@@ -54,6 +56,27 @@ function migrateLegacyShotFrames(db: DB): void {
     if (legacy.frame_image_url !== undefined) {
       if (!legacy.start_frame_url && legacy.frame_image_url) legacy.start_frame_url = legacy.frame_image_url;
       delete legacy.frame_image_url;
+    }
+  }
+}
+
+/**
+ * Series lineales anteriores a las temporadas (migración 0016): todo lo que tienen pasa a ser la
+ * «Temporada 1», con los episodios numerados en orden de lectura. En memoria; se persiste con la
+ * siguiente escritura (igual que el resto de migraciones de este fichero).
+ */
+function migrateLinearSeasons(db: DB): void {
+  for (const series of db.series) {
+    const plan = planLinearSeasonMigration(series, db.seasons, db.nodes, db.choices);
+    if (!plan) continue;
+    const ts = series.created_at ?? new Date().toISOString();
+    db.seasons.push({ ...plan.season, created_at: ts, updated_at: ts });
+    for (const e of plan.episodes) {
+      const n = db.nodes.find((x) => x.id === e.node_id);
+      if (n && !n.season_id) {
+        n.season_id = plan.season.id;
+        n.episode_number = e.episode_number;
+      }
     }
   }
 }
@@ -99,7 +122,23 @@ const S: JsonRepoState = (G.__dedaloJsonRepo ??= {
 // a mitad de escritura. Se fuerza un volcado final al salir del proceso (`beforeExit`).
 const WRITE_DEBOUNCE_MS = 150;
 
+/**
+ * Colecciones añadidas después de que una caché ya estuviera cargada (recarga en caliente del módulo
+ * con el proceso vivo): se crean vacías y se aplican sus migraciones en memoria.
+ */
+function ensureCollections(db: DB): DB {
+  if (!Array.isArray(db.seasons)) {
+    db.seasons = [];
+    migrateLinearSeasons(db);
+  }
+  return db;
+}
+
 async function load(): Promise<DB> {
+  return ensureCollections(await loadRaw());
+}
+
+async function loadRaw(): Promise<DB> {
   try {
     const stat = await fs.stat(DB_FILE);
     // Invalida la caché si el fichero cambió por fuera (seeds, otro proceso, edición manual).
@@ -133,6 +172,7 @@ async function reloadFromDisk(mtimeMs: number): Promise<DB> {
   const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
   migrateLegacyJobStatus(parsed);
   migrateLegacyShotFrames(parsed);
+  migrateLinearSeasons(parsed);
   S.cache = parsed;
   S.cacheMtimeMs = mtimeMs;
   return parsed;
@@ -498,6 +538,67 @@ export class JsonRepo implements Repo {
     await persist(db);
   }
 
+  async listSeasons(seriesId: string) {
+    const db = await load();
+    return sortSeasons(db.seasons.filter((s) => s.series_id === seriesId));
+  }
+  async getSeason(sid: string) {
+    const db = await load();
+    return db.seasons.find((s) => s.id === sid) ?? null;
+  }
+  async createSeason(input: Partial<Season> & { series_id: string; number: number }) {
+    const db = await load();
+    const kind = input.kind ?? "season";
+    if (db.seasons.some((s) => s.series_id === input.series_id && s.kind === kind && s.number === input.number)) {
+      throw new Error(`ya existe ${kind === "season" ? "la temporada" : "el acto"} ${input.number} en la serie ${input.series_id}`);
+    }
+    const row: Season = {
+      id: input.id ?? id(),
+      series_id: input.series_id,
+      kind,
+      number: input.number,
+      title: input.title ?? null,
+      logline: input.logline ?? null,
+      arc: input.arc ?? null,
+      finale_hook: input.finale_hook ?? null,
+      episode_count: input.episode_count ?? null,
+      status: input.status ?? "planning",
+      cover_url: input.cover_url ?? null,
+      created_at: now(),
+      updated_at: now(),
+    };
+    sealAuditFields(row, true);
+    db.seasons.push(row);
+    await writeAudit(db, "create", "season", row.id, row.series_id, { kind: row.kind, number: row.number, title: row.title });
+    await persist(db);
+    return row;
+  }
+  async updateSeason(sid: string, patch: Partial<Season>) {
+    const db = await load();
+    const row = db.seasons.find((s) => s.id === sid);
+    if (!row) throw new Error(`temporada ${sid} no existe`);
+    const { id: _id, series_id: _sid, created_at: _c, ...rest } = patch;
+    void _id; void _sid; void _c;
+    Object.assign(row, rest, { updated_at: now() });
+    sealAuditFields(row, false);
+    await writeAudit(db, "update", "season", sid, row.series_id, { keys: Object.keys(rest) });
+    await persist(db);
+    return row;
+  }
+  async deleteSeason(sid: string) {
+    const db = await load();
+    const row = db.seasons.find((s) => s.id === sid);
+    if (row) await writeAudit(db, "delete", "season", sid, row.series_id);
+    db.seasons = db.seasons.filter((s) => s.id !== sid);
+    for (const n of db.nodes) {
+      if (n.season_id === sid) {
+        n.season_id = null;
+        n.episode_number = null;
+      }
+    }
+    await persist(db);
+  }
+
   async listNodes(seriesId: string) {
     const db = await load();
     return db.nodes.filter((n) => n.series_id === seriesId);
@@ -515,6 +616,8 @@ export class JsonRepo implements Repo {
     const row: StoryNode = {
       id: input.id ?? id(),
       series_id: input.series_id,
+      season_id: input.season_id ?? null,
+      episode_number: input.episode_number ?? null,
       code: input.code,
       title: input.title ?? null,
       summary: input.summary ?? null,
@@ -909,6 +1012,7 @@ export class JsonRepo implements Repo {
       locations: await this.listLocations(seriesId),
       props: await this.listProps(seriesId),
       variables: await this.listVariables(seriesId),
+      seasons: await this.listSeasons(seriesId),
       nodes: await this.listNodes(seriesId),
       choices: await this.listChoices(seriesId),
       shots: await this.listShots(seriesId),

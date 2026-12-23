@@ -20,6 +20,7 @@ import { buildJobsReportBlock } from "./jobs-report";
 import type { DirectorEvent, DirectorStatus } from "./events";
 import { focusViewForTool, type FocusView } from "./studio-focus";
 import type { Series } from "@/lib/types";
+import { seasonsFactsBlock } from "@/lib/seasons";
 
 interface RunArgs {
   /** Id del run (del hub): se emite en el evento `session` para que el cliente pueda cancelarlo. */
@@ -186,7 +187,7 @@ function seriesFactsBlockExtended(series: Series | null): string {
   if (series.synopsis) lines.push(`- Sinopsis: ${series.synopsis}`);
   if (series.genre) lines.push(`- Género: ${series.genre}`);
   if (series.tone) lines.push(`- Tono: ${series.tone}`);
-  lines.push(`- Formato: ${series.format === "linear" ? "lineal" : "interactivo (con decisiones)"}`);
+  lines.push(`- Formato: ${series.format === "linear" ? "serie lineal (por temporadas)" : "film interactivo (con decisiones y varios finales; sin temporadas)"}`);
   if (series.language) lines.push(`- Idioma: ${series.language}`);
   if (series.age_rating) lines.push(`- Clasificación por edad: ${series.age_rating}`);
   if (series.era) lines.push(`- Época/ambientación: ${series.era}`);
@@ -204,7 +205,7 @@ function seriesFactsBlockExtended(series: Series | null): string {
         `${vs.era_world ? `; era_world=${vs.era_world}` : ""}${vs.avoid ? `; avoid=${vs.avoid}` : ""}`,
     );
   }
-  if (series.episode_count) lines.push(`- Episodios planificados: ${series.episode_count}`);
+  if (series.episode_count) lines.push(`- Episodios planificados${series.format === "linear" ? " (Temporada 1; ver «Temporadas»)" : ""}: ${series.episode_count}`);
   if (series.episode_duration_seconds) lines.push(`- Duración objetivo por episodio: ${series.episode_duration_seconds}s`);
   if (series.production_settings) {
     const ps = series.production_settings;
@@ -246,7 +247,10 @@ async function buildSystem(repo: Repo, seriesId: string | null): Promise<{ syste
   // que el resto del system prompt, para no re-marcar `reported_at` en cada una de las MAX_ITERS
   // llamadas al LLM de este mismo turno.
   const jobsReport = seriesId ? await buildJobsReportBlock(repo, seriesId) : "";
-  const systemPrompt = `${DIRECTOR_CORE}\n\n${skillMd}${seriesFactsBlockExtended(series)}${jobsReport}`;
+  const seasonsBlock = series
+    ? seasonsFactsBlock(series, await repo.listSeasons(series.id), await repo.listNodes(series.id), await repo.listChoices(series.id))
+    : "";
+  const systemPrompt = `${DIRECTOR_CORE}\n\n${skillMd}${seriesFactsBlockExtended(series)}${seasonsBlock}${jobsReport}`;
   return { systemPrompt, tools: filterTools(manifest.tools) };
 }
 

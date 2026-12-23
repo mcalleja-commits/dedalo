@@ -2,7 +2,7 @@ import mysql from "mysql2/promise";
 import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
-  Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
+  Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
   DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 import { ACTIVE_JOB_STATUSES } from "@/lib/types";
@@ -71,11 +71,19 @@ async function writeAudit(
   });
 }
 
+function mapSeason(r: Record<string, unknown>): Season {
+  return {
+    ...r,
+    number: Number(r.number),
+    episode_count: r.episode_count == null ? null : Number(r.episode_count),
+  } as Season;
+}
 function mapNode(r: Record<string, unknown>): StoryNode {
   return {
     ...r,
     is_start: bool(r.is_start),
     is_ending: bool(r.is_ending),
+    episode_number: r.episode_number == null ? null : Number(r.episode_number),
     script_doc: typeof r.script_doc === "string" ? JSON.parse(r.script_doc) : (r.script_doc ?? null),
     montage: typeof r.montage === "string" ? JSON.parse(r.montage) : (r.montage ?? null),
   } as StoryNode;
@@ -332,6 +340,42 @@ export class MysqlRepo implements Repo {
     if (v) await writeAudit("delete", "variable", vid, v.series_id);
   }
 
+  async listSeasons(seriesId: string) {
+    return (await q("SELECT * FROM dedalo_seasons WHERE series_id=:s ORDER BY kind, number", { s: seriesId })).map(mapSeason);
+  }
+  async getSeason(sid: string) {
+    const r = (await q("SELECT * FROM dedalo_seasons WHERE id=:id", { id: sid }))[0];
+    return r ? mapSeason(r) : null;
+  }
+  async createSeason(i: Partial<Season> & { series_id: string; number: number }) {
+    const row = {
+      id: i.id ?? id(), series_id: i.series_id, kind: i.kind ?? "season", number: i.number,
+      title: i.title ?? null, logline: i.logline ?? null, arc: i.arc ?? null, finale_hook: i.finale_hook ?? null,
+      episode_count: i.episode_count ?? null, status: i.status ?? "planning", cover_url: i.cover_url ?? null,
+      ...auditFields(true),
+    };
+    await q(`INSERT INTO dedalo_seasons (id,series_id,kind,number,title,logline,arc,finale_hook,episode_count,status,cover_url,created_by,updated_by)
+             VALUES (:id,:series_id,:kind,:number,:title,:logline,:arc,:finale_hook,:episode_count,:status,:cover_url,:created_by,:updated_by)`, row);
+    await writeAudit("create", "season", row.id, row.series_id, { kind: row.kind, number: row.number, title: row.title });
+    return (await this.getSeason(row.id))!;
+  }
+  async updateSeason(sid: string, patch: Partial<Season>) {
+    const s = await this.getSeason(sid);
+    if (!s) throw new Error(`temporada ${sid} no existe`);
+    const { id: _id, series_id: _sid, created_at: _c, updated_at: _u, ...rest } = patch;
+    void _id; void _sid; void _c; void _u;
+    await updateRow("dedalo_seasons", sid, { ...rest, ...auditFields(false) });
+    await writeAudit("update", "season", sid, s.series_id, { keys: Object.keys(rest) });
+    return (await this.getSeason(sid))!;
+  }
+  async deleteSeason(sid: string) {
+    const s = await this.getSeason(sid);
+    // Los episodios no se borran: quedan sin agrupar.
+    await q("UPDATE dedalo_nodes SET season_id=NULL, episode_number=NULL WHERE season_id=:s", { s: sid });
+    await q("DELETE FROM dedalo_seasons WHERE id=:id", { id: sid });
+    if (s) await writeAudit("delete", "season", sid, s.series_id);
+  }
+
   async listNodes(seriesId: string) {
     return (await q("SELECT * FROM dedalo_nodes WHERE series_id=:s", { s: seriesId })).map(mapNode);
   }
@@ -345,7 +389,8 @@ export class MysqlRepo implements Repo {
   }
   async createNode(i: Partial<StoryNode> & { series_id: string; code: string }) {
     const row = {
-      id: i.id ?? id(), series_id: i.series_id, code: i.code, title: i.title ?? null, summary: i.summary ?? null,
+      id: i.id ?? id(), series_id: i.series_id, season_id: i.season_id ?? null, episode_number: i.episode_number ?? null,
+      code: i.code, title: i.title ?? null, summary: i.summary ?? null,
       script: i.script ?? null, location_id: i.location_id ?? null, is_start: i.is_start ? 1 : 0,
       is_ending: i.is_ending ? 1 : 0, ending_label: i.ending_label ?? null,
       decision_prompt: i.decision_prompt ?? null, decision_cue: i.decision_cue ?? "end",
@@ -353,8 +398,8 @@ export class MysqlRepo implements Repo {
       pos_x: i.pos_x ?? 0, pos_y: i.pos_y ?? 0,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_nodes (id,series_id,code,title,summary,script,location_id,is_start,is_ending,ending_label,decision_prompt,decision_cue,cliffhanger,pos_x,pos_y,created_by,updated_by)
-             VALUES (:id,:series_id,:code,:title,:summary,:script,:location_id,:is_start,:is_ending,:ending_label,:decision_prompt,:decision_cue,:cliffhanger,:pos_x,:pos_y,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_nodes (id,series_id,season_id,episode_number,code,title,summary,script,location_id,is_start,is_ending,ending_label,decision_prompt,decision_cue,cliffhanger,pos_x,pos_y,created_by,updated_by)
+             VALUES (:id,:series_id,:season_id,:episode_number,:code,:title,:summary,:script,:location_id,:is_start,:is_ending,:ending_label,:decision_prompt,:decision_cue,:cliffhanger,:pos_x,:pos_y,:created_by,:updated_by)`, row);
     await writeAudit("create", "node", row.id, row.series_id, { code: row.code, title: row.title });
     return (await this.getNode(row.id))!;
   }
@@ -640,6 +685,7 @@ export class MysqlRepo implements Repo {
       locations: await this.listLocations(seriesId),
       props: await this.listProps(seriesId),
       variables: await this.listVariables(seriesId),
+      seasons: await this.listSeasons(seriesId),
       nodes: await this.listNodes(seriesId),
       choices: await this.listChoices(seriesId),
       shots: await this.listShots(seriesId),

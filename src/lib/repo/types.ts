@@ -1,5 +1,5 @@
 import type {
-  Series, Character, SeriesLocation, Prop, Variable, StoryNode, Choice, Shot,
+  Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
   DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 
@@ -34,6 +34,14 @@ export interface Repo {
   createVariable(input: Partial<Variable> & { series_id: string; name: string }): Promise<Variable>;
   updateVariable(id: string, patch: Partial<Variable>): Promise<Variable>;
   deleteVariable(id: string): Promise<void>;
+
+  // Seasons (temporadas de una serie lineal / actos de un film interactivo)
+  listSeasons(seriesId: string): Promise<Season[]>;
+  getSeason(id: string): Promise<Season | null>;
+  createSeason(input: Partial<Season> & { series_id: string; number: number }): Promise<Season>;
+  updateSeason(id: string, patch: Partial<Season>): Promise<Season>;
+  /** Borra la temporada; sus episodios NO se borran: quedan sin agrupar (season_id = null). */
+  deleteSeason(id: string): Promise<void>;
 
   // Nodes
   listNodes(seriesId: string): Promise<StoryNode[]>;
