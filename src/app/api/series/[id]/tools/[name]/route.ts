@@ -32,6 +32,12 @@ const ALLOWED_TOOLS = new Set([
   "generate_location_image", "generate_location_sheet",
   "create_prop", "update_prop", "delete_prop",
   "generate_prop_image", "generate_prop_sheet",
+  // Estudio (21-12-2026): montaje, kit musical, guion estructurado y revisión de tomas. Las de pago
+  // (generate_montage_audio, generate_music_demo) piden el coste en el diálogo de confirmación.
+  "build_montage", "update_montage", "render_montage", "generate_montage_audio", "assemble_episode",
+  "approve_music_kit", "update_music_kit", "generate_music_demo",
+  "review_episode_script", "approve_episode_script",
+  "review_take",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {

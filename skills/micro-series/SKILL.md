@@ -116,7 +116,7 @@ trae, respeta lo escrito y completa solo lo que falta.
 | # | Paso | Qué consigues | Lee | Listo cuando |
 |---|---|---|---|---|
 | 1 | **Idea y guion** | Premisa, secreto, pistas, verdad, título, logline, sinopsis, género, tono, **formato e idioma confirmados por el usuario** | `references/01-idea-y-guion.md` | Guion base guardado y aprobado, con formato e idioma confirmados (`set_series_format_and_language`) |
-| 2 | **Estilo visual** | Ficha de estilo (paleta, luz, textura, referencias, identidad) | `references/02-estilo-visual.md` | Estilo guardado en la serie y aprobado |
+| 2 | **Estilo visual y sonoro** | Ficha de estilo (paleta, luz, textura, referencias, identidad) y **kit musical** (identidad sonora, tema, leitmotivs, cues por función dramática: `propose_music_kit` → `approve_music_kit`) | `references/02-estilo-visual.md`, `references/17-musica.md` | Estilo guardado y aprobado; kit musical aprobado |
 | 3 | **Personajes** | Ficha completa + retrato + hoja de referencia + muestra de voz real de cada personaje. Si el guion tiene voz en off, también el **narrador** (sin retrato ni hoja) con su voz, que el usuario confirma eligiendo la muestra | `references/03-personajes.md` | El usuario confirma que no hay más personajes |
 | 4 | **Localizaciones** | Ficha + imagen + hoja de cada lugar donde ocurre algo | `references/04-localizaciones.md` | El usuario confirma que no hay más lugares |
 | 5 | **Objetos clave** | Ficha + hoja de los objetos que importan a la trama (opcional) | `references/05-objetos.md` | El usuario confirma, o decide que no hay objetos |
@@ -148,11 +148,20 @@ te lo haya delegado).
 
 ---
 
-## Fase B — Storyboard, validación y producción
+## Fase B — Guion, storyboard, rodaje y montaje
 
-Cuando el asistente está completo, se construye el **storyboard de toda la serie** y el usuario lo
-valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` antes de empezar.
+Dedalo trabaja como un estudio de cine: **guion → editor → planos → rodaje → revisión → montaje**.
+Nunca se planifican clips sin un guion aprobado ni se entrega un episodio que sea solo clips pegados.
+Lee `references/12-validacion-storyboard.md` antes de empezar.
 
+0. **Sala de guion** (por episodio) → `references/06-episodios.md` y `references/06b-sala-de-guion.md`.
+   `write_episode_script` escribe el guion estructurado: escenas con objetivo, conflicto y cambio,
+   beats, diálogo (en cuadro o voz en off), qué sabe el espectador antes y después, misterios
+   intencionados, rótulo, ambiente, música por escena (función dramática, intensidad, silencio) y estados
+   de continuidad. Después, `review_episode_script`: el **editor a ciegas** lee SOLO el guion y cuenta lo
+   que entendería un espectador (`references/06c-editor-de-guion.md`). Corrige con `update_script_scene`
+   hasta que apruebe y enséñale al usuario el guion y el informe; `approve_episode_script` solo con su
+   OK (o `force:true` si decide seguir con hallazgos). `plan_shots` no planifica sin guion aprobado.
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → `references/09-planificacion-clips.md`
    y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
@@ -163,7 +172,11 @@ valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` a
    compilador. Música, rótulos, títulos y subtítulos se hacen en postproducción, nunca en el clip. Modelo, duración máxima por clip, resolución y ratio salen
    **siempre** de los ajustes de producción (`get_production_settings`): `plan_shots` los estampa en
    cada clip al crearlo, que pasa a ser su único dueño (si algún clip necesita otro modelo, se cambia
-   en ese clip).
+   en ese clip). Cada clip lleva `scene_id`, `beat_ids` y `continuity_states` (estado de personajes y
+   objetos al empezar) del guion; todos los beats deben quedar cubiertos. Planifica por **cobertura**
+   (plano de situación, plano/contraplano, insertos, reacciones, duraciones mixtas: ver
+   `10-direccion-camara.md`). La **voz en off no va en el clip**: va en el montaje como pista aparte
+   (`narration_mode`, por defecto `"montage"`); el clip lleva solo el diálogo en cuadro y los efectos.
 2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa. `plan_shots`
    ya devuelve el **QA de la escena** del episodio tras su **repaso interno** (revisa y corrige cada clip
    antes de devolvértelo): el objetivo es **cero bloqueos y cero avisos** sin que el usuario los vea. Si
@@ -187,6 +200,20 @@ valida **antes** de generar nada. Lee `references/12-validacion-storyboard.md` a
    Después de encolar, sigue `references/13-seguimiento-trabajos.md`: informa del lote, no esperes a
    que un episodio entero termine.
 
+9. **Revisión de rodaje** → `references/18-revision-de-rodaje.md`. Con cada clip generado,
+   `review_take` (fotogramas + defectos de movimiento + visión frente al guion): `ok`, `retake` o
+   `accept_with_notes`. Máximo 3 tomas por plano; a la tercera fallida, tabla de diagnóstico y decide el
+   usuario. Nunca regeneres sin su OK.
+10. **Montaje y sonido** → `references/16-montaje-y-sonido.md`. `build_montage` crea la línea de tiempo
+    (recortes, rótulos, subtítulos, narración, ambiente por escena y tramos de música del kit);
+    `render_montage` con `mode:"animatic"` para ver ritmo y sonido antes de rodar o sin todos los clips, y
+    `mode:"final"` para el episodio (gratis: ffmpeg local). El audio que falta (narración TTS con la voz
+    del narrador, ambientes, música) se genera con `generate_montage_audio` 💰, siempre con el coste
+    confirmado por el usuario. Para **montar o terminar un episodio** usa `assemble_episode` 💰: comprueba
+    clips y kit musical aprobado, monta, encarga el audio pendiente (un solo coste a confirmar) y deja el
+    render final encadenado al audio. Las tools sueltas quedan para retoques. El kit musical (pestaña
+    «Música») debe estar aprobado ANTES: el usuario escucha sus demos y lo aprueba.
+
 **Nunca generes vídeo por tu cuenta.** Ni después de planificar, ni al terminar un episodio para
 seguir con el siguiente. El usuario siempre puede pedírtelo más tarde o generar a mano desde el grafo:
 los botones de generar/regenerar de cada clip y de cada episodio llaman a las MISMAS tools, con el
@@ -209,7 +236,9 @@ mismo coste y los mismos avisos.
 | `references/03-personajes.md` | Ficha de personaje, prompt bloqueado, retrato, hoja de referencia |
 | `references/04-localizaciones.md` | Granularidad de lugares, imagen y hoja de localización |
 | `references/05-objetos.md` | Cuándo un objeto merece ficha, imagen y hoja de objeto |
-| `references/06-episodios.md` | Nº y duración de episodios, idioma, grafo, decisiones, finales, guionización |
+| `references/06-episodios.md` | Nº y duración de episodios, idioma, grafo, decisiones, finales; cómo se escribe un episodio que se entiende |
+| `references/06b-sala-de-guion.md` | El guion estructurado (`write_episode_script`): cada campo, música y ambiente por escena, ejemplo |
+| `references/06c-editor-de-guion.md` | El editor de guion a ciegas: qué revisa, qué es y qué no es un hallazgo |
 | `references/07-produccion.md` | Modelo, calidad, ratio, banda sonora, pipeline y costes |
 | `references/08-portada.md` | Key art: qué material analizar, cómo proponerla, generarla y aprobarla |
 | `references/08-portada-prompt-maestro.md` | Encargo creativo obligatorio para la portada: método, conceptos, consistencia visual y formato de respuesta |
@@ -223,6 +252,9 @@ mismo coste y los mismos avisos.
 | `references/14-dialogo-y-voz.md` | Líneas de diálogo/voz en off, lip-sync, el narrador como personaje, voz de la ficha y `audio_mode` |
 | `references/tools.md` | Catálogo de tools de la skill |
 | `references/15-qa-escena.md` | QA de la escena antes de generar: comprobaciones fijas, revisión de coherencia, gravedad y qué hacer con cada hallazgo |
+| `references/16-montaje-y-sonido.md` | Montaje del episodio: línea de tiempo, rótulos, subtítulos, reparto del audio, mezcla, animática |
+| `references/17-musica.md` | Kit musical: tema, leitmotivs, cues por función dramática con su instrumentación, silencio, costes |
+| `references/18-revision-de-rodaje.md` | Revisión del clip generado: qué se mira, máximo 3 tomas, tabla de diagnóstico |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |
 

@@ -7,10 +7,23 @@
 import type { Repo } from "@/lib/repo";
 import type { Job } from "@/lib/types";
 import type { ProviderGetters } from "./types";
-import { leaseUntil, nowIso, hasTimedOut, WORK_LEASE_MS } from "./lease";
+import { leaseUntil, nowIso, hasTimedOut, WORK_LEASE_MS, jobKindLabel } from "./lease";
 import { resolveEffectiveProduction } from "@/lib/production";
+import { firstFrameFallbackPatch } from "./first-frame-fallback";
 
 const MAX_CONSECUTIVE_POLL_ERRORS = 8;
+
+/**
+ * Fallos del proveedor que se reintentan solos: `pexit=1` de Wiro (el proceso del modelo murió sin dar
+ * motivo). No se cobra (coste 0 en Vulcano) y suele ser pasajero: el 23-12-2026 la MISMA petición a Muse
+ * falló a las 00:17 y 00:24 y salió a las 00:20 y 00:28. Con 1 intento + 2 reintentos separados por
+ * RETRY_DELAY_MS; si sigue fallando, se marca fallido (puede ser el contenido: cambiar de modelo).
+ */
+export const MAX_PROVIDER_ATTEMPTS = 3;
+export const RETRY_DELAY_MS = 45_000;
+export function isRetryableProviderError(error: string | null | undefined): boolean {
+  return /pexit\s*=\s*1\b/i.test(error ?? "");
+}
 
 /** Contador de errores de sondeo consecutivos por job, en memoria (no persistido: basta con que
  * sobreviva mientras el proceso vive; un reinicio simplemente reinicia la cuenta, es inocuo). */
@@ -41,17 +54,20 @@ async function providerFor(providers: ProviderGetters, job: Job, modelId?: strin
   const preferred = job.provider ?? undefined;
   if (job.kind === "video") return providers.getVideoProvider(preferred, modelId);
   if (job.kind === "image") return providers.getImageProvider(preferred);
-  return providers.getAudioProvider(preferred);
+  if (job.kind === "audio" || job.kind === "music" || job.kind === "sfx" || job.kind === "narration") {
+    return providers.getAudioProvider(preferred);
+  }
+  throw new Error(`poll: job kind "${job.kind}" no lo procesa un proveedor`);
 }
 
 /** Resultado de procesar un job `running` en este tick. */
-export type PollOutcome = "running" | "ready_to_persist" | "failed";
+export type PollOutcome = "running" | "ready_to_persist" | "failed" | "requeued";
 
 export async function pollJob(repo: Repo, providers: ProviderGetters, job: Job): Promise<PollOutcome> {
   if (hasTimedOut(job)) {
     await repo.updateJob(job.id, {
       status: "failed",
-      error: `Tiempo de espera agotado (${job.kind === "video" ? "vídeo" : "imagen"}) sin respuesta del proveedor.`,
+      error: `Tiempo de espera agotado (${jobKindLabel(job.kind)}) sin respuesta del proveedor.`,
       error_code: "timeout",
       finished_at: nowIso(),
       locked_by: null,
@@ -86,9 +102,33 @@ export async function pollJob(repo: Repo, providers: ProviderGetters, job: Job):
       return "running";
     }
     if (result.status === "failed") {
+      // Primero, la forma segura del fotograma inicial (si se mandó en su campo propio): el pexit=1 de Muse
+      // venía justo de combinar `image` con referencias.
+      const fallback = firstFrameFallbackPatch(job, job.request_debug as Record<string, unknown> | null, result.error ?? "error del proveedor");
+      if (fallback) {
+        await repo.updateJob(job.id, fallback);
+        console.warn(`[jobs] ${job.label ?? job.id}: ${result.error} → reintento con el fotograma inicial entre las referencias (no se cobra)`);
+        return "requeued";
+      }
+      if (isRetryableProviderError(result.error) && job.attempts < MAX_PROVIDER_ATTEMPTS) {
+        // Vuelve a la cola; `locked_until` hace de «no antes de» (el motor no arranca un queued con lease vivo).
+        await repo.updateJob(job.id, {
+          status: "queued",
+          ext_job_id: null,
+          error: `Reintento automático ${job.attempts}/${MAX_PROVIDER_ATTEMPTS - 1} tras: ${result.error}`,
+          error_code: "retrying",
+          locked_by: null,
+          locked_until: leaseUntil(RETRY_DELAY_MS),
+        });
+        console.warn(`[jobs] ${job.label ?? job.id}: ${result.error} → reintento ${job.attempts}/${MAX_PROVIDER_ATTEMPTS - 1} en ${RETRY_DELAY_MS / 1000}s (no se cobra)`);
+        return "requeued";
+      }
+      const exhausted = isRetryableProviderError(result.error)
+        ? ` (tras ${job.attempts} intentos; no se ha cobrado. Si se repite, puede ser el contenido del plano: prueba otro modelo, p. ej. HappyWan R2V)`
+        : "";
       await repo.updateJob(job.id, {
         status: "failed",
-        error: result.error ?? "Error desconocido del proveedor.",
+        error: `${result.error ?? "Error desconocido del proveedor."}${exhausted}`,
         error_code: "provider_error",
         finished_at: nowIso(),
         locked_by: null,

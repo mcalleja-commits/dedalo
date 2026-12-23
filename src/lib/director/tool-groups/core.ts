@@ -164,7 +164,7 @@ export const CORE_TOOLS: ToolDef[] = [
       const s = await ctx.repo.updateSeries(sid, {
         ...(i.format !== undefined ? { format: i.format } : {}),
         ...(i.language !== undefined ? { language: i.language } : {}),
-        wizard: { steps: series?.wizard?.steps ?? {}, confirmed },
+        wizard: { ...(series?.wizard ?? {}), steps: series?.wizard?.steps ?? {}, confirmed },
       });
       ctx.emit({ type: "patch", seriesId: sid });
       const parts: string[] = [];
@@ -273,7 +273,7 @@ export const CORE_TOOLS: ToolDef[] = [
         }
       }
       const steps = { ...(series?.wizard?.steps ?? {}), [i.step]: i.status };
-      await ctx.repo.updateSeries(sid, { wizard: { steps, confirmed: series?.wizard?.confirmed } });
+      await ctx.repo.updateSeries(sid, { wizard: { ...(series?.wizard ?? {}), steps, confirmed: series?.wizard?.confirmed } });
       ctx.emit({ type: "patch", seriesId: sid });
       return `Paso "${i.step}" → ${i.status}.`;
     },

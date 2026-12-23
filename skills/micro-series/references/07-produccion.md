@@ -49,21 +49,17 @@ Si ya hay clips generados con otro ratio, avisa: cambiarlo obliga a regenerarlos
 
 ### 4. Banda sonora
 
-Pregunta si quiere **música instrumental de fondo en cada escena**:
+Pregunta si quiere **banda sonora** y de qué estilo (p. ej. *"cuerdas tensas y graves, estilo
+thriller"*; si no lo describe, se deduce del tono de la serie).
 
-- **Sí**: cada clip lleva música instrumental de fondo acorde al tono de la escena, **mezclada por
-  debajo de los diálogos, sin taparlos**. El usuario puede describir el estilo de música (p. ej.
-  *"cuerdas tensas y graves, estilo thriller"*). Si no lo describe, se deduce del tono de la serie.
-- **No**: los clips solo llevan diálogo y sonido ambiente.
+**La banda sonora nunca va dentro de los clips.** Un clip solo lleva **diálogo y efectos de sonido**
+(ambiente, golpes, pasos), nada más: el backend añade siempre «No background music.» a cada prompt de
+clip y no hay forma de pedir música en un clip. La música se compone en el **montaje del episodio**
+(kit musical y Eleven Music, ver `17-musica.md`), con ducking bajo la voz. Si un clip trajera música
+propia, se sumaría a la del montaje y no se podría bajar, porque va mezclada con el diálogo.
 
-Cuéntale que:
-
-- Puede **personalizarla o quitarla en un clip concreto** (p. ej. silencio en una revelación).
-- El ajuste se aplica a los clips que se generen a partir de ahora. **Los clips ya generados solo
-  reciben la música al regenerarse.**
-
-El backend añade la instrucción de música (o la de "sin música") a cada prompt de clip: no la
-escribas tú en cada clip, salvo para personalizar uno concreto.
+La música que suena **dentro** de la escena (un bardo, una radio) va en el `sound` del plano, como un
+efecto más.
 
 ## El modo de cada clip
 

@@ -31,7 +31,9 @@ interface RunArgs {
   signal?: AbortSignal;
 }
 
-const MAX_ITERS = 8;
+/** Tope de llamadas al modelo por turno (freno ante bucles). Un turno normal de la sala de guion
+ * (leer guía → escribir → revisar → retocar → revisar → aprobar → opciones) ya pasa de 8. */
+const MAX_ITERS = 16;
 
 type Msg = HistoryMsg;
 
@@ -297,7 +299,11 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
     const { systemPrompt, tools: activeTools } = await buildSystem(repo, ctx.state.seriesId);
 
     let lastFocus: FocusView | null = null;
+    // true mientras la última vuelta terminó con tools ejecutadas: si el bucle se acaba así, el modelo
+    // no ha podido contar el resultado y el turno se cerraría en silencio.
+    let pendingToolResults = false;
     for (let iter = 0; iter < MAX_ITERS; iter++) {
+      pendingToolResults = false;
       if (signal?.aborted) {
         aborted = true;
         break;
@@ -413,8 +419,22 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
         const toolMsg = { role: "user" as const, content: toolResults };
         messages.push(toolMsg);
         await repo.appendMessage(session.id, "user", toolResults);
+        pendingToolResults = true;
       }
       if (aborted) break;
+    }
+
+    // Tope de vueltas alcanzado justo después de ejecutar tools: avisa (y lo guarda en el historial)
+    // en vez de dejar al usuario mirando un chat parado.
+    if (pendingToolResults && !aborted) {
+      const text =
+        "He encadenado muchos pasos seguidos y me paro aquí para no alargar el turno. " +
+        "Lo hecho está guardado; dime «continúa» y sigo donde lo dejé.";
+      console.warn(`[director] tope de ${MAX_ITERS} vueltas alcanzado con tools pendientes de contar`);
+      emit({ type: "text", text });
+      const msg = [{ type: "text", text }];
+      messages.push({ role: "assistant", content: msg });
+      await repo.appendMessage(session.id, "assistant", msg);
     }
 
     if (totalCost > 0) {

@@ -100,4 +100,9 @@ no ve tu razonamiento) y después pregunta con `present_options`: «Me gusta, se
 
 Si el usuario pide «propón tú el estilo», no te saltes el catálogo en silencio: di cuál recomiendas de
 `get_visual_styles` y por qué (una frase), y muestra su ficha adaptada al tono.
-Al confirmar, marca el paso y pasa a personajes.
+
+Al confirmar, marca el paso. **Antes de pasar a personajes**, propón el kit musical de la serie con
+`propose_music_kit` (identidad, tema, leitmotifs y paleta de cues). No hace falta preguntar; menciónalo en
+una frase («estoy preparando la identidad musical de la serie»), preséntalo con la `identity` y un resumen de
+los cues por género, y ofrece aprobarlo con `present_options`: «Aprobar» · «Ajustar». Una vez aprobado,
+confirma y pasa a personajes.

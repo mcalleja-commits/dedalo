@@ -58,7 +58,7 @@ export interface ChatLine {
   retryText?: string;
 }
 
-export type StudioView = "graph" | "script" | "characters" | "locations" | "props" | "player";
+export type StudioView = "graph" | "script" | "characters" | "locations" | "props" | "player" | "music";
 
 
 export type EditEntity = "series" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
@@ -80,6 +80,8 @@ interface StudioState {
   lightbox: { src: string; caption?: string; items?: { src: string; caption?: string }[]; index?: number } | null;
   nodeModalOpen: boolean;
   jobs: Job[]; // cola de producción del proyecto activo (se refresca con el polling de /jobs/changes)
+  /** Sube cuando una tool de la UI encola jobs: el polling de jobs sondea en el acto (`useJobsPolling`). */
+  jobsNudge: number;
   batches: JobBatch[]; // lotes de producción del proyecto activo (mismo polling)
   confirmState: { title?: string; message: string; confirmLabel?: string; resolve: (v: boolean) => void } | null;
   // Diálogo de confirmación de una tool con coste/avisos/varias opciones (ver `runTool`/`ToolOutcome`).
@@ -165,6 +167,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   lightbox: null,
   nodeModalOpen: false,
   jobs: [],
+  jobsNudge: 0,
   batches: [],
   confirmState: null,
   toolConfirmState: null,
@@ -198,6 +201,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!seriesId) return { status: "error", message: "No hay proyecto activo." };
     const outcome = await runToolWithConfirm(seriesId, name, input, get().askToolOptions);
     await get().reloadGraph();
+    if ((outcome.data as { job_ids?: unknown[] } | undefined)?.job_ids?.length) set({ jobsNudge: get().jobsNudge + 1 });
     return outcome;
   },
   // Limpia TODO el estado del proyecto activo. Clave para no arrastrar datos (graph, chat,

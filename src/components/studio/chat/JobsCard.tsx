@@ -59,6 +59,11 @@ export function JobsCard({ part }: { part: JobsPart }) {
   // Muestras de voz terminadas: reproductor siempre visible en la tarjeta, sin depender de que el
   // Director escriba el enlace `[Voz de …](url)` en su texto (a veces salta directo a las opciones).
   const audioDone = jobs.filter((j) => j.kind === "audio" && j.status === "done" && !!j.result_url && /^https?:\/\//i.test(j.result_url));
+  // Portada terminada: igual que las voces, la vista previa sale en la tarjeta aunque el Director
+  // salte directo a «¿qué te parece?» sin escribir `![…](url)`.
+  const coverDone = jobs.filter(
+    (j) => j.kind === "image" && j.target?.entity === "cover" && j.status === "done" && !!j.result_url && /^https?:\/\//i.test(j.result_url),
+  );
 
   const summary = batch
     ? `${batch.label}: ${batch.done_jobs} de ${batch.total_jobs}${batch.failed_jobs ? ` · ${batch.failed_jobs} fallido(s)` : ""}`
@@ -84,11 +89,21 @@ export function JobsCard({ part }: { part: JobsPart }) {
         <div className="space-y-1.5 pb-2">
           {audioDone.map((j) => (
             <div key={j.id} className="flex flex-wrap items-center gap-2">
-              <audio controls preload="none" src={j.result_url!} className="h-9 max-w-full" />
+              <audio controls preload="metadata" src={j.result_url!} className="h-9 max-w-full" />
               <a href={j.result_url!} target="_blank" rel="noreferrer" className="text-[11px] text-primary underline underline-offset-2 hover:opacity-80">
                 {j.label ?? "Audio"} · abrir
               </a>
             </div>
+          ))}
+        </div>
+      )}
+      {coverDone.length > 0 && (
+        <div className="flex flex-wrap gap-2 pb-2">
+          {coverDone.map((j) => (
+            <a key={j.id} href={j.result_url!} target="_blank" rel="noreferrer" title="Abrir la portada en grande" className="block">
+              {/* eslint-disable-next-line @next/next/no-img-element -- imagen remota del CDN */}
+              <img src={j.result_url!} alt={j.label ?? "Portada"} loading="lazy" className="max-h-80 w-auto rounded-md border border-border/60 object-contain" />
+            </a>
           ))}
         </div>
       )}

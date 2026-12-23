@@ -7,6 +7,11 @@
  * (`/api/series/[id]/tools/[name]`): ambos caminos ejecutan la MISMA tool y deben aplicar el mismo
  * reset de aprobación tras una mutación.
  *
+ * NO incluye `review_take` (solo guarda la revisión de una toma ya rodada), ni el kit musical ni el
+ * montaje (`approve_music_kit`, `update_music_kit`, `build_montage`, `update_montage`): no cambian los
+ * planos aprobados. Estaban en la lista y cada revisión de toma desaprobaba el storyboard a mitad de
+ * rodaje, bloqueando las repeticiones (21-12-2026).
+ *
  * NO incluye tools de solo lectura/consulta (get_*, list_*, check_*, estimate_production_cost), ni
  * `generate_shot`/`generate_episode` (comprueban la aprobación, no la tocan), ni `approve_storyboard`
  * (la fija, y no tiene sentido que se autoanule), ni `compose_scene_from_shots` (solo LEE los guiones
@@ -33,6 +38,7 @@ export const MUTATING_TOOLS = new Set([
   "create_location", "update_location", "delete_location",
   "create_prop", "update_prop", "delete_prop",
   "set_visual_style", "set_episode_plan", "set_production_settings",
+  "write_episode_script", "update_script_scene",
 ]);
 
 /** Campos de `update_episode` que forman parte del storyboard aprobado (ver nota de `MUTATING_TOOLS`). */

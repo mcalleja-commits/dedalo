@@ -43,10 +43,15 @@ export interface JobPayload {
   catalog_cost?: number | null; // precio de catálogo del router (USD) cuando no hay $/s fiable
   voiceId?: string | null; // TTS: voice_id de catálogo (ElevenLabs/xAI...), va en payload.id a Vulcano
   engine?: string | null; // TTS: motor del proveedor (p. ej. "eleven_v3" de ElevenLabs)
+  language_code?: string | null; // TTS: idioma de la locución (p. ej. "es-ES"); sin él Grok lee con acento inglés
   // Clips encadenados ("continue"): el job de vídeo se crea SIN fotograma propio; el tick espera a
   // que este plano tenga `last_frame_url` y entonces inyecta ese fotograma como inicial. Ver
   // docs/skill-micro-series-implementacion.md §5 "Clips encadenados".
   depends_on_shot_id?: string | null;
+  // Fotograma inicial (ver `placeFirstFrame` en jobs/submit.ts): forma con la que se envió (no viaja a
+  // Vulcano) y, tras un fallo con el fotograma en su campo propio, la forma segura del reintento.
+  first_frame_mode?: string | null;
+  first_frame_override?: "in_refs" | null;
   // Jobs de imagen de elementos (personaje/localización/objeto): destino donde el tick guarda la URL
   // resultante al terminar. Ver docs/skill-micro-series-implementacion.md §5 "Jobs de imagen de
   // elementos". Los payloads más simples (character_id, location_id, cover_series_id) siguen

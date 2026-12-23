@@ -34,29 +34,29 @@ llamar a `generate_cover` (el título entra en la imagen: no se puede cambiar de
 ## Cómo lo presentas al usuario
 
 Antes de generar nada, sigue el proceso creativo interno del prompt maestro (al menos 5 conceptos,
-evaluados, el mejor seleccionado) y enséñale el resultado **en español** y en este orden:
+evaluados, el mejor seleccionado) y llama a **`propose_cover`** (gratis) con el concepto elegido, por
+partes y **en español**:
 
-1. **TÍTULO**
-2. **CONCEPTO CREATIVO** (nombre + descripción breve de la idea visual)
-3. **JUSTIFICACIÓN CREATIVA** (por qué representa la esencia de la serie, en 1-2 frases)
-4. **REFERENCIAS UTILIZADAS** (qué personajes/localizaciones/objetos, y qué hoja de cada uno)
-5. El **coste** de generarla.
+- `scene`: qué se ve (acción, pose, momento, encuadre);
+- `characters`: qué personajes salen, con qué vestuario y cómo;
+- `place_light`: lugar, hora, luz y paleta;
+- `title_design`: dónde va el título y con qué tipografía;
+- `why`: por qué funciona para la serie (el gancho), sin revelar el giro;
 
-El PROMPT FINAL (inglés, exhaustivo) y el NEGATIVE PROMPT son para la tool, no para el chat: no los
-vuelques ahí salvo que el usuario los pida explícitamente — dile que puede inspeccionarlos en el
-payload del trabajo (debug) si le interesa.
+más el PROMPT FINAL, el NEGATIVE PROMPT y las referencias (`character_refs`, `location_ids`,
+`prop_ids`). La tool guarda la propuesta y te devuelve el resumen: **cópialo tal cual** en tu respuesta.
+El prompt en inglés no va al chat salvo que el usuario lo pida.
 
-Cierra con `present_options`: «Genera esta portada (~$X)» · «Otra propuesta» · «Quiero cambiar algo».
+Cierra con `present_options`: «Generar así (~$X)» · «Cambiar algo» · «Otra idea». **No generes en el
+mismo turno**: espera a la respuesta. Si el usuario quiere cambiar una parte (otro personaje, otra luz,
+otro momento, otro título), rehaz solo esa parte, vuelve a llamar a `propose_cover` y enséñale el resumen
+nuevo. «Otra idea» es otro concepto entero.
 
 ## Generación
 
-`generate_cover` solo se ejecuta cuando el usuario confirma ese importe en su ÚLTIMO mensaje (la tool
-lo comprueba y bloquea si no es así, igual que `generate_shot`/`generate_episode`). Pásale:
-
-- `title_text`, `concept_name`, `prompt` (el PROMPT FINAL) y `negative_prompt`.
-- `character_refs` (con `wardrobe_variant_name` si el concepto pide un vestuario concreto),
-  `location_ids`, `prop_ids`: solo los elementos que de verdad sirven al concepto — no hace falta
-  meterlos todos.
+`generate_cover` genera **la última propuesta guardada**, tal cual la vio el usuario: no le pases
+título, concepto ni prompt (los toma de la propuesta). Se bloquea si no hay propuesta, si se propuso en
+el mismo turno o si el último mensaje del usuario no confirma el importe.
 
 Si algún elemento elegido no tiene todavía hoja o imagen con URL pública, la tool lo avisa y lo omite
 en vez de inventar una cara o un lugar: cuéntaselo al usuario y ofrece generar antes esa hoja, o seguir

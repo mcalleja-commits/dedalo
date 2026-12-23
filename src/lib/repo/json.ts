@@ -78,6 +78,12 @@ interface JsonRepoState {
   flushChain: Promise<void>;
   tmpSeq: number;
   exitHookInstalled: boolean;
+  /** Escrituras PROPIAS en curso (writeFile → rename → stat). Mientras > 0, el mtime del fichero no
+   * coincide aún con `cacheMtimeMs` y un load() creería que lo cambió otro proceso: recargaba del disco
+   * en mitad de una operación y su cambio se perdía (jobs «encolados» que no existían, 22-12-2026). */
+  writing?: number;
+  /** Recarga del disco en curso, compartida por todos los load() que coincidan. */
+  loading?: Promise<DB> | null;
 }
 const G = globalThis as typeof globalThis & { __dedaloJsonRepo?: JsonRepoState };
 const S: JsonRepoState = (G.__dedaloJsonRepo ??= {
@@ -98,32 +104,56 @@ async function load(): Promise<DB> {
     const stat = await fs.stat(DB_FILE);
     // Invalida la caché si el fichero cambió por fuera (seeds, otro proceso, edición manual).
     // Sin esto, el server arranca con un snapshot y nunca ve series creadas externamente → 404 fantasma.
-    if (S.cache && stat.mtimeMs === S.cacheMtimeMs) return S.cache;
+    // Solo un fichero MÁS NUEVO que nuestra última escritura viene de fuera. Un stat que vuelve con el
+    // mtime anterior (lanzado antes de nuestro rename) no debe provocar una recarga.
+    if (S.cache && stat.mtimeMs <= S.cacheMtimeMs) return S.cache;
     // Con cambios en memoria aún sin volcar, la memoria manda: recargar del disco los perdería.
     if (S.cache && S.dirty) return S.cache;
-    const raw = await fs.readFile(DB_FILE, "utf8");
-    const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
-    migrateLegacyJobStatus(parsed);
-    migrateLegacyShotFrames(parsed);
-    S.cache = parsed;
-    S.cacheMtimeMs = stat.mtimeMs;
+    // Escritura propia a medias: el mtime nuevo es nuestro, no de otro proceso.
+    if (S.cache && (S.writing ?? 0) > 0) return S.cache;
+    // Una sola recarga a la vez: varias lecturas en paralelo creaban cachés distintas y la última en
+    // llegar pisaba los cambios hechos sobre la primera (jobs «encolados» que desaparecían).
+    if (!S.loading) {
+      S.loading = reloadFromDisk(stat.mtimeMs).finally(() => {
+        S.loading = null;
+      });
+    }
+    return await S.loading;
   } catch {
     if (!S.cache) S.cache = structuredClone(EMPTY);
   }
   return S.cache!;
 }
 
+async function reloadFromDisk(mtimeMs: number): Promise<DB> {
+  const before = S.cache;
+  const raw = await fs.readFile(DB_FILE, "utf8");
+  // Si mientras se leía alguien cambió la caché o empezó a escribir, la lectura ya es vieja.
+  if (S.cache !== before || S.dirty || (S.writing ?? 0) > 0) return S.cache ?? structuredClone(EMPTY);
+  const parsed: DB = { ...EMPTY, ...JSON.parse(raw) };
+  migrateLegacyJobStatus(parsed);
+  migrateLegacyShotFrames(parsed);
+  S.cache = parsed;
+  S.cacheMtimeMs = mtimeMs;
+  return parsed;
+}
+
 /** Vuelca `S.cache` a disco: compacto, atómico (temp + rename). Serializado con `S.flushChain`. */
 async function writeToDisk(db: DB): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tmp = `${DB_FILE}.${process.pid}.${S.tmpSeq++}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(db), "utf8");
-  await fs.rename(tmp, DB_FILE);
-  // Sella el mtime de nuestra propia escritura para no recargar innecesariamente en el próximo load().
+  S.writing = (S.writing ?? 0) + 1;
   try {
-    S.cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs;
-  } catch {
-    /* noop */
+    await fs.writeFile(tmp, JSON.stringify(db), "utf8");
+    await fs.rename(tmp, DB_FILE);
+    // Sella el mtime de nuestra propia escritura para no recargar innecesariamente en el próximo load().
+    try {
+      S.cacheMtimeMs = (await fs.stat(DB_FILE)).mtimeMs;
+    } catch {
+      /* noop */
+    }
+  } finally {
+    S.writing = Math.max(0, (S.writing ?? 1) - 1);
   }
 }
 
@@ -621,6 +651,10 @@ export class JsonRepo implements Repo {
       prop_ids: input.prop_ids ?? null,
       music_override: input.music_override ?? null,
       audio_mode: input.audio_mode ?? "model",
+      scene_id: input.scene_id ?? null,
+      beat_ids: input.beat_ids ?? null,
+      continuity_states: input.continuity_states ?? null,
+      take_reviews: input.take_reviews ?? null,
       status: input.status ?? "planned",
       cost_usd: input.cost_usd ?? 0,
       created_at: now(),

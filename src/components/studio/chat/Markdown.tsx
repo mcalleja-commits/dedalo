@@ -47,7 +47,7 @@ const components: Components = {
     if (isAudioUrl(href)) {
       return (
         <span className="my-2 block max-w-full">
-          <audio controls preload="none" src={href} className="h-9 max-w-full align-middle" />
+          <audio controls preload="metadata" src={href} className="h-9 max-w-full align-middle" />
           <a href={href} target="_blank" rel="noreferrer" className="ml-2 text-[11px] text-primary underline underline-offset-2 hover:opacity-80">
             {children} · abrir
           </a>

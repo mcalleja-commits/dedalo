@@ -19,16 +19,19 @@ import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
 import { resolveEffectiveProduction } from "@/lib/production";
 import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-reference";
-import { findR2VEntryByNativeModel, type R2VModelEntry } from "@/lib/r2v/registry";
+import { canSendFirstFrameInRefs, effectiveFirstFrameMode, findR2VEntryByNativeModel, resolveEntryForTransport, type FirstFrameMode, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
-import { continuityBlockMessage, ensureContinuityCheck, startStateFor } from "@/lib/continuity-check";
+import { firstFrameFallbackPatch } from "./first-frame-fallback";
+import { continuityBlockMessage, ensureContinuityCheck, previousForStateAfterCut, startStateFor } from "@/lib/continuity-check";
 
 /** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
 async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
   const preferred = job.provider ?? undefined;
   if (job.kind === "video") return providers.getVideoProvider(preferred, modelId);
   if (job.kind === "image") return providers.getImageProvider(preferred);
-  if (job.kind === "audio") return providers.getAudioProvider(preferred);
+  if (job.kind === "audio" || job.kind === "music" || job.kind === "sfx" || job.kind === "narration") {
+    return providers.getAudioProvider(preferred);
+  }
   throw new Error(`submit: job kind "${job.kind}" no lo procesa un proveedor (¿merge?)`);
 }
 
@@ -256,6 +259,8 @@ function adaptVulcanoWiroPayload(payload: JobPayload, entry: R2VModelEntry, prev
   if (Object.keys(extra).length > 0) out.extra_params = extra;
   else delete out.extra_params;
 
+  // El fotograma inicial de un "continue" lo coloca `placeFirstFrame` (según la forma del registro).
+
   // `generate_audio` OBLIGATORIO para Wiro (el modelo lo exige, no el gateway).
   if (out.generate_audio == null) out.generate_audio = true;
 
@@ -326,6 +331,57 @@ function packWiroFirstLastWithRefs(payload: JobPayload, entry: R2VModelEntry): J
   return out;
 }
 
+const VULCANO_TRANSPORTS = new Set(["vulcano_wiro", "vulcano_grok", "vulcano_openrouter", "vulcano_imagerouter"]);
+
+/**
+ * Coloca el fotograma inicial de un "continue" (`frame_image_url` = el último del clip anterior) según
+ * la forma del registro (`effectiveFirstFrameMode`):
+ * - `in_refs`: detrás de las referencias (en `reference_images` o en la lista de `extra_params` del
+ *   modelo), sin mover sus etiquetas, y el prompt dice qué etiqueta es. Sin `image`, va por TextToVideo.
+ * - `wiro_input_image`: `extra_params.inputImage` (Kling/MAGI-2), por TextToVideo para que viajen las
+ *   referencias; si el modelo numera los fotogramas tras las referencias, el prompt dice cuál es.
+ * - `image`/`image_tagged`: se queda en `image` (o ya lo resolvió el compilador).
+ * Si no cabe en el máximo de imágenes del modelo, se queda en `image`. Devuelve la forma aplicada, que
+ * se guarda en `payload.first_frame_mode` (no viaja a Vulcano) para el reintento con la forma segura.
+ */
+export function placeFirstFrame(payload: JobPayload, entry: R2VModelEntry, transport: string, override?: FirstFrameMode | null): JobPayload {
+  const frame = typeof payload.frame_image_url === "string" ? payload.frame_image_url : null;
+  if (!frame || !VULCANO_TRANSPORTS.has(transport)) return payload;
+  const mode = effectiveFirstFrameMode(entry, override);
+  const rule = entry.image;
+  const out: JobPayload = { ...payload, first_frame_mode: mode };
+  if (!rule || (mode !== "in_refs" && mode !== "wiro_input_image")) return { ...out, first_frame_mode: mode === "in_refs" ? "image" : mode };
+  const extra: Record<string, unknown> = { ...((payload.extra_params as Record<string, unknown> | undefined) ?? {}) };
+  const viaExtra = rule.via === "extra_params";
+  const refs = viaExtra
+    ? (Array.isArray(extra[rule.field]) ? (extra[rule.field] as string[]) : [])
+    : (Array.isArray(payload.reference_images) ? (payload.reference_images as string[]) : []);
+  if (refs.length + 1 > (rule.max ?? Infinity)) return { ...out, first_frame_mode: "image" };
+  const tag = rule.template.replace("{n}", String(refs.length + rule.start));
+  const sentence = `${tag} is the first frame of the video: the clip opens exactly on that image (same framing, people, pose and light) and continues from it. `;
+
+  if (mode === "wiro_input_image") {
+    const audios = entry.audio?.via === "extra_params" ? extra[entry.audio.field] : payload.reference_audios;
+    const hasRefs = refs.length > 0 || (Array.isArray(audios) && audios.length > 0);
+    if (!hasRefs) return out; // sin referencias, el ImageToVideo de siempre ya lo manda en `inputImage`.
+    extra.inputImage = [frame];
+    out.extra_params = extra;
+    delete out.frame_image_url;
+    if (entry.framesTaggedAfterRefs) out.prompt = sentence + String(payload.prompt ?? "");
+  } else {
+    if (viaExtra) {
+      extra[rule.field] = [...refs, frame];
+      out.extra_params = extra;
+    } else {
+      out.reference_images = [...refs, frame];
+    }
+    out.prompt = sentence + String(payload.prompt ?? "");
+    delete out.frame_image_url;
+  }
+  if (out.generation_mode === "i2v") out.generation_mode = "r2v";
+  return out;
+}
+
 /**
  * Payload del job listo para el proveedor a partir del compilado: mezcla con el payload encolado,
  * fotograma compuesto, adaptador del transporte (Wiro/Grok/OpenRouter/ImageRouter) y, en Start & end
@@ -353,6 +409,14 @@ export function assembleR2VJobPayload(opts: {
   if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
+  // Solo el fotograma de un "continue" (el compuesto va sin referencias: ImageToVideo de siempre).
+  if (!firstLast && previousFrame && finalPayload.frame_image_url === previousFrame) {
+    // Misma entrada que usó el compilador (la hermana del transporte activo, si tiene reglas de imagen).
+    const resolved = resolveEntryForTransport(r2vEntry);
+    const modeEntry = resolved.image ? resolved : r2vEntry;
+    const override = (payload as { first_frame_override?: FirstFrameMode | null }).first_frame_override ?? null;
+    finalPayload = placeFirstFrame(finalPayload, modeEntry, compiled.transport, override);
+  }
   if (frames) {
     // Start & end frame = `image` (inicio) + `last_frame` (final) de ImageToVideo + las voces de
     // referencia (las ha colocado el adaptador de cada transporte). Sin imágenes de referencia: el
@@ -428,9 +492,12 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   const previousFrame = previousShotLastFrame(shot, graph);
   // "continue" con el último fotograma real del anterior: se comprueba que el guion de este clip no lo
   // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
+  // Tras un CORTE en el mismo sitio, el fotograma real del anterior no va al payload, pero se comprueba el
+  // ESTADO (decorado, objetos, vestuario, heridas) que este clip da por hecho (`previousForStateAfterCut`).
+  const stateFrame = previousFrame ?? previousForStateAfterCut(shot, graph)?.prev.last_frame_url ?? null;
   let continuity = null as Awaited<ReturnType<typeof ensureContinuityCheck>>;
-  if (!firstLast && previousFrame) {
-    continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: previousFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });
+  if (!firstLast && stateFrame) {
+    continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: stateFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });
     if (continuity) {
       shot.continuity_check = continuity;
       if (continuity.conflicts.length > 0 && !continuity.ignored) {
@@ -485,6 +552,15 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
     ...(startState ? { start_state: startState } : {}),
     ...(continuity ? { continuity } : {}),
     ...(frames ? { mode: "first_last", start_frame: frames.start, end_frame: frames.end } : { mode: "r2v" }),
+    ...(typeof finalPayload.first_frame_mode === "string"
+      ? {
+          first_frame_mode: finalPayload.first_frame_mode,
+          // Si falla en el proveedor, se reintenta una vez con el fotograma detrás de las referencias.
+          first_frame_fallback:
+            (finalPayload.first_frame_mode === "image" || finalPayload.first_frame_mode === "wiro_input_image") &&
+            canSendFirstFrameInRefs(resolveEntryForTransport(r2vEntry).image ? resolveEntryForTransport(r2vEntry) : r2vEntry),
+        }
+      : {}),
   };
 
   return { payload: finalPayload, debug, modelId: effective.model };
@@ -497,6 +573,12 @@ async function doSubmit(
   resolved: ResolvedSubmitPayload,
 ): Promise<SubmitResult> {
   const provider = await providerFor(providers, job, resolved.modelId);
+  // Audio (TTS / música / efectos): el proveedor elige ruta y modelo por `payload.provider`/`payload.model`,
+  // que viven en el Job, no en su payload. Sin pasarlos caía siempre al TTS de ElevenLabs: la «música»
+  // salía como una voz leyendo el prompt y la narración con voz de Grok fallaba (21-12-2026).
+  if (job.kind === "audio" || job.kind === "music" || job.kind === "sfx" || job.kind === "narration") {
+    return provider.submit({ ...resolved.payload, provider: resolved.payload.provider ?? job.provider ?? undefined, model: resolved.payload.model ?? job.model ?? undefined });
+  }
   return provider.submit(resolved.payload);
 }
 
@@ -539,6 +621,12 @@ export async function submitJob(repo: Repo, providers: ProviderGetters, job: Job
       request_debug: { ...resolved.debug, ...(result.request ? { vulcano_request: result.request } : {}), provider_request_id: result.extId },
     });
   } catch (error) {
+    const fallback = firstFrameFallbackPatch(job, resolved?.debug ?? null, String((error as Error)?.message ?? error));
+    if (fallback) {
+      console.warn(`[jobs] ${job.label ?? job.id}: envío rechazado con el fotograma en su campo propio → reintento con el fotograma entre las referencias`);
+      await repo.updateJob(job.id, { ...fallback, request_debug: resolved?.debug ?? null });
+      return;
+    }
     await failSubmit(repo, job, error, resolved?.debug ?? null);
   }
 }

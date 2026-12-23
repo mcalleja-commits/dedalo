@@ -9,8 +9,28 @@ import { useStudio, type OptionsPart } from "@/lib/store";
  *  - con imágenes: grid de tarjetas con imagen y texto debajo.
  *  - sin imágenes: lista.
  */
-export function OptionsCard({ part, disabled }: { part: OptionsPart; disabled: boolean }) {
+export function OptionsCard({ part, disabled: notLastTurn }: { part: OptionsPart; disabled: boolean }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const characters = useStudio((s) => s.graph?.characters);
+
+  // Muestras de voz: el Director suele enseñar las de VARIOS personajes en un mismo turno y, al
+  // elegir la primera, ese turno deja de ser el último. Por eso estas tarjetas siguen activas aunque
+  // no sean del último turno, mientras sus muestras sigan siendo las vigentes del personaje (si se
+  // pidieron «otras 3», el número ya apuntaría a otra muestra y la tarjeta queda desactivada).
+  const audioUrls = part.options.flatMap((o) => (o.audio_url ? [o.audio_url] : []));
+  const isAudio = audioUrls.length > 0;
+  const current = new Set((characters ?? []).flatMap((c) => c.voice?.design?.previews?.map((p) => p.url) ?? []));
+  const audioStillValid = isAudio && audioUrls.every((u) => current.has(u));
+  const stale = isAudio && notLastTurn && !audioStillValid;
+  const disabled = isAudio ? stale : notLastTurn;
+  // Muestra ya elegida (chosen_index es 1|2|3), para marcarla al volver a la tarjeta.
+  const chosenUrls = new Set(
+    (characters ?? []).flatMap((c) => {
+      const d = c.voice?.design;
+      const url = d?.chosen_index ? d.previews[d.chosen_index - 1]?.url : undefined;
+      return url ? [url] : [];
+    }),
+  );
 
   const pick = (label: string) => {
     if (disabled) return;
@@ -84,7 +104,7 @@ export function OptionsCard({ part, disabled }: { part: OptionsPart; disabled: b
                 key={o.label}
                 className={cn(
                   "flex flex-col gap-1.5 rounded-lg border border-border bg-background/50 px-3 py-2",
-                  picked === o.label && "border-primary",
+                  (picked === o.label || chosenUrls.has(o.audio_url)) && "border-primary",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -94,12 +114,12 @@ export function OptionsCard({ part, disabled }: { part: OptionsPart; disabled: b
                     disabled={disabled}
                     className="shrink-0 rounded-md border border-primary/40 px-2.5 py-1 text-[12px] font-medium text-primary transition-colors hover:bg-primary/10 disabled:cursor-default disabled:opacity-60"
                   >
-                    Elegir
+                    {chosenUrls.has(o.audio_url) ? "Elegida ✓" : "Elegir"}
                   </button>
                 </div>
                 {/* Línea propia a todo el ancho: en un panel estrecho, junto al texto y el botón, el
                     navegador encoge los controles y desaparece el play. */}
-                <audio controls preload="none" src={o.audio_url} className="h-9 w-full" />
+                <audio controls preload="metadata" src={o.audio_url} className="h-9 w-full" />
               </div>
             ) : (
               <button
@@ -118,7 +138,11 @@ export function OptionsCard({ part, disabled }: { part: OptionsPart; disabled: b
             ),
           )}
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">Las muestras son temporales: la que elijas se guarda de forma permanente.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {stale
+            ? "Estas muestras ya no son las vigentes (se generaron otras): elige entre las más recientes."
+            : "Las muestras son temporales: la que elijas se guarda de forma permanente."}
+        </p>
       </div>
     );
   }

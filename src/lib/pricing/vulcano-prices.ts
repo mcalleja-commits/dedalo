@@ -56,5 +56,6 @@ export const R2V_PRICE_PER_SECOND: Record<string, number | null> = {
   seedance_25_imagerouter: null, // Catálogo de Vulcano: output 1.2 USD, unidad sin confirmar; medido 4s/480p ≈ 0.43 USD.
   seedance_25_wiro_direct: 0.23, // Coste real observado vía Vulcano (usage.total_cost), no un precio publicado por Wiro.
   seedance_25_vulcano_wiro: 0.23, // Actualizado 15-12-2026: mismo modelo, mismo coste (vulcano_get_guide).
+  muse_video_2_vulcano_wiro: 0.08, // Medido 22-12-2026: 4 s a 720p = 0,32 USD (usage.total_cost).
   seedance_25_vulcano_openrouter: 0.23, // Como Wiro a 720p; medido 15-12-2026: 4 s a 480p = 0,415 USD.
 };

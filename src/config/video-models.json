@@ -1,5 +1,5 @@
 {
-  "_comment": "Lista blanca de modelos de VÍDEO por proveedor (fuente 'json' de DEDALO_VIDEO_MODEL_SOURCE). El primer modelo de cada proveedor es su modelo por defecto. ratios: solo los que Dedalo envía bien a Vulcano (1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2; 'adaptive' y 21:9 no). references: lo que admite el MODELO según su documentación oficial; r2v_entry: entrada del registro R2V con la que Dedalo YA compila esas referencias (null = de momento solo texto + primer fotograma). verified: probado de verdad en Dedalo con un clip de pago. first_last_frame: true = el modelo admite primer y último fotograma (Start & end frame: image + last_frame en ImageToVideo) y esa opción aparece en el modo del clip; false = solo Omni Reference. Fuentes: OpenRouter supported_frame_images, llms.txt de Wiro (inputImageLast) y la guía de Vulcano (Grok 1.5, probado por Vulcano). Revisado el 15-12-2026; los 18 modelos probados de pago en Dedalo el 16-12-2026 (verified: Omni Reference; first_last_frame: el último fotograma se respeta de verdad; 2.ª tanda el mismo día con las referencias, que van siempre también en Start & end frame).",
+  "_comment": "Lista blanca de modelos de VÍDEO por proveedor (fuente 'json' de DEDALO_VIDEO_MODEL_SOURCE). El primer modelo de cada proveedor es su modelo por defecto. ratios: solo los que Dedalo envía bien a Vulcano (1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2; 'adaptive' y 21:9 no). references: lo que admite el MODELO según su documentación oficial; r2v_entry: entrada del registro R2V con la que Dedalo YA compila esas referencias (null = de momento solo texto + primer fotograma). verified: probado de verdad en Dedalo con un clip de pago. first_last_frame: true = el modelo admite primer y último fotograma (Start & end frame: image + last_frame en ImageToVideo) y esa opción aparece en el modo del clip; false = solo Omni Reference. Fuentes: OpenRouter supported_frame_images, llms.txt de Wiro (inputImageLast) y la guía de Vulcano (Grok 1.5, probado por Vulcano). Revisado el 15-12-2026; los 18 modelos probados de pago en Dedalo el 16-12-2026 (verified: Omni Reference; first_last_frame: el último fotograma se respeta de verdad; 2.ª tanda el mismo día con las referencias, que van siempre también en Start & end frame). Meta Muse Video 2 añadido y probado el 22-12-2026.",
   "updated_at": "2026-12-16",
   "providers": [
     {
@@ -113,9 +113,9 @@
           },
           "r2v_entry": "happywan_r2v_vulcano_wiro",
           "cost_per_second": null,
-          "cost_per_second_by_resolution": { "480p": 0.042 },
+          "cost_per_second_by_resolution": { "480p": 0.042, "720p": 0.083 },
           "verified": true,
-          "notes": "Audio de salida solo con audioEnabled (Dedalo lo manda en extra_params). Probado 16-12-2026: 4 s a 480p = 0,17 USD con 4 imágenes y 3 voces. No admite Start & end frame (el final no se respeta). Start & end frame con referencias (16-12-2026; inicio y final como Image 5/Image 6): respetó inicio y final en la única prueba; sigue sin ofrecerse porque no tiene campo de fotogramas.",
+          "notes": "Audio de salida solo con audioEnabled (Dedalo lo manda en extra_params). 22-12-2026: plano 19 del E1 de «Los Siete Reinos» a 720p, 5 s = 0,415 USD (Muse fallaba con ese plano). Probado 16-12-2026: 4 s a 480p = 0,17 USD con 4 imágenes y 3 voces. No admite Start & end frame (el final no se respeta). Start & end frame con referencias (16-12-2026; inicio y final como Image 5/Image 6): respetó inicio y final en la única prueba; sigue sin ofrecerse porque no tiene campo de fotogramas.",
           "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/alibaba/happywan-r2v/llms.txt", "https://openrouter.ai/api/v1/videos/models (alibaba/happywan)"]
         },
         {
@@ -218,6 +218,26 @@
           "verified": true,
           "notes": "Referencias y audios en inputImageReference/inputAudio (extra_params); sin parámetro de resolución (sale a 1080p). Probado 16-12-2026: Omni Reference 4 s = 0,32 USD. Start & end frame: la llamada funciona pero el último fotograma NO se respeta (aunque la doc lo admite), así que no se ofrece. Start & end frame CON referencias (16-12-2026; inputImage/inputImageLast junto a inputImageReference/inputAudio en extra_params, por TextToVideo): respetó inicio y final, 0,32 USD, aunque la doc dice que el primer fotograma no combina con referencias. Una sola prueba: se ofrece de nuevo.",
           "sources": ["Prueba Dedalo 16-12-2026 (clip 2 del Ep. 1 de «Guardianes del Santuario», Omni Reference y Start & end frame)", "https://wiro.ai/models/sandai/magi-2/llms.txt"]
+        },
+        {
+          "model": "meta/muse-video-2",
+          "display_name": "Meta Muse Video 2",
+          "buzzy_name": "Muse Video 2",
+          "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
+          "resolutions": ["720p"],
+          "durations": { "min": 4, "max": 30 },
+          "native_audio": true,
+          "first_last_frame": false,
+          "references": {
+            "images": { "max": 20, "tag": "@Image{n}" },
+            "audios": { "max": 5, "tag": "@Audio{n}", "format": "url" }
+          },
+          "r2v_entry": "muse_video_2_vulcano_wiro",
+          "cost_per_second": 0.08,
+          "cost_per_second_by_resolution": { "720p": 0.08 },
+          "verified": true,
+          "notes": "Probado 22-12-2026 (Kael, E1 de «Los Siete Reinos del Ocaso»): 4 s a 720p 9:16 con 1 ficha (@Image1) y 1 voz (@Audio1) = 0,32 USD. Parecido con la ficha muy alto, diálogo en español correcto («El acero no miente.»), golpes de martillo sincronizados con la imagen y sin música. Por Vulcano: reference_images → inputImage, reference_audios → inputAudio (extra_params solo admite valores simples, no listas). Resolución en minúscula; 1080p es «1080p-wiro» y no se ofrece. Sin fotograma final (Omni Reference solo). Variante meta/muse-video-2-advanced (vídeo de entrada, editar/extender) sin probar.",
+          "sources": ["https://wiro.ai/models/meta/muse-video-2/llms.txt", "https://dev.meta.ai/models/muse-video", "Prueba Dedalo 22-12-2026 (Kael, 4 s, 1 imagen + 1 voz)"]
         }
       ]
     },

@@ -12,40 +12,149 @@ de ropa, de luz ni de posición, con el diálogo completo y con lip-sync.
 
 Comprueba que tienes (si falta algo, resuélvelo antes):
 
-- El episodio con **resumen, cliffhanger, localización dominante y continuidad**.
+- El episodio con **guion estructurado aprobado** (`script_doc` con `status: "approved"`). Ver
+  `references/06b-sala-de-guion.md`. El guion tiene escenas con objetivo, conflicto, cambio, beats
+  y diálogo. `plan_shots` lo exige aprobado y planifica DESDE las escenas y beats.
 - Los **límites del modelo** de vídeo elegido en el paso 7 (`get_production_settings`): duración
   mínima y máxima por clip. `plan_shots` estampa ese proveedor/modelo/resolución/ratio en CADA clip
-  que crea: desde ahí, el clip es el único dueño de su producción (ver `07-produccion.md`).
+  que crea: desde ahí, el clip es el único dueño de su producción (ver `07-produccion-md`).
 - Los personajes, localizaciones y objetos del episodio **con su hoja de referencia**.
+
+## 0. Planificar desde el guion estructurado (nuevo flujo)
+
+Ahora el guion del episodio (`script_doc`) ya está escrito y aprobado ANTES de planificar. El guion
+tiene escenas con beats; tu trabajo es **convertir esos beats en planos**.
+
+**Cada plano lleva:**
+- `scene_id`: id de la escena del guion (S1, S2…).
+- `beat_ids`: ids de los beats del guion que cubre este plano (S1.B1, S1.B2…). Un plano puede cubrir
+  varios beats seguidos de la misma escena.
+
+**El diálogo sale de los beats:**
+- Beat con `dialogue` donde `on_screen: true` → línea de diálogo en el clip (con labios).
+- Beat con `dialogue` donde `on_screen: false` → narración en el montaje (voz en off, TTS aparte).
+
+**Cobertura de beats:** todos los beats del guion deben quedar cubiertos por algún plano. `plan_shots`
+lo comprueba y avisa de los beats sin cubrir.
+
+**Estados de continuidad:** el primer plano de cada escena hereda `states_start` de la escena como
+`continuity_states` del plano (el compilador lo usa para saber qué hoja adjuntar).
+
+**El estado se mantiene entre cortes de la misma escena.** Un `cut` cambia la cámara, no al personaje:
+si en un plano lleva las gafas sobre los ojos, la máscara colgando o el casco puesto, los planos
+siguientes de la escena lo describen igual hasta que un tramo lo cambie a la vista («se sube las gafas a la
+frente con la mano izquierda»). No lo cambies para que el plano quede mejor («con los ojos al descubierto»).
+Si lo necesitas, haz que ocurra en la acción. Describe la posición sin ambigüedad: «gafas bajadas **sobre
+los ojos**», «gafas subidas **en la frente**» o «gafas **colgando al cuello**», nunca solo «gafas bajadas»
+ni «gafas puestas» (las gafas subidas sobre el casco también están «puestas»).
+Ejemplos reales del E1 de «Fuera de su tiempo»: el clip 2 puso las gafas «bajadas y colgando al cuello» tras
+un clip 1 con las gafas sobre los ojos, y Jack aparecía con ellas quitadas sin tocarlas. El clip 17 decía
+«con las gafas de vuelo puestas» y el modelo las dejó subidas en el casco, como en la ficha; el 18
+empezaba con ellas sobre los ojos y se las subía.
+
+**La ficha tira del accesorio.** Si la hoja de referencia muestra el accesorio en una posición (gafas
+subidas en el casco), el modelo de vídeo tiende a copiarla. Cuando el plano lo necesite en otra posición,
+dilo explícito en la descripción **y** en «así termina» («gafas bajadas sobre los ojos, los cristales
+tapándolos»).
+
+**Accesorios en TODOS los planos del personaje.** En cada plano en que salga un personaje con un accesorio
+que se pone y se quita (gafas, máscara, casco, capucha, sombrero), escribe su posición en la descripción
+**y** en `continuity_states` (también en los cortes, no solo en el primer plano de la escena). Un plano sin
+esa frase deja decidir a la ficha. Si la mayoría de los planos lo necesitan en una posición distinta de la
+ficha, propón al usuario una variante de vestuario con esa posición («Equipo de vuelo · gafas sobre los
+ojos»; una hoja nueva, de pago) y elígela en `wardrobe_looks`: la imagen manda más que el texto.
+
+**Clips largos: aprovecha la duración del modelo, pero con una sola cámara.** Un clip puede durar lo que
+admita el modelo (Muse hasta 30 s) si es una toma continua. En los largos, el modelo tiende a meter un
+corte oculto cuando la cámara no está clara o el guion pide encuadres distintos: en el clip 1 (9 s) del E1
+de «Fuera de su tiempo» Muse cambió de encuadre a los 4 s y le subió las gafas a Jack. Fija una sola
+posición o un solo movimiento de cámara para todo el clip, no pidas en un tramo algo que obligue a otro
+encuadre y repite el estado de los accesorios en los tramos largos.
+
+**Lo que cambia durante el clip, dilo con su segundo en la descripción.** Si el modelo corta a mitad de
+la toma, rehace la escena leyendo la descripción, no lo que ya ha pasado en el vídeo. Por eso una
+descripción que pinta el estado inicial como fijo («una roca gris enorme») devuelve la roca entera
+después del corte. Escribe el cambio: «una roca gris enorme, que @rai parte en dos en el segundo 2 y que
+queda partida, con sus dos mitades en su sitio, hasta el final». Vale para todo lo que se rompe, se abre,
+se enciende, se mancha o cambia de sitio. Ejemplo real: clip 1 (14 s, Muse) del E1 de «Puño de Tormenta».
+Muse cortó a los 8,8 s y la roca volvió a estar entera, con Rai en otra pose.
+
+**Cada clip empieza como termina el anterior, también el decorado.** Antes de escribir un clip, lee el
+«así termina» (`last_frame_context`) del clip anterior si pasa en el mismo lugar y sin salto de tiempo. Da
+igual que haya un corte de cámara o un cambio de escena. Lo que había al terminar sigue ahí: los
+destrozos (cráteres, grietas, muros rotos), los objetos y dónde están, el fuego, el humo, lo que cada uno
+lleva en la mano, el vestuario y las heridas. Y al revés: **nada nuevo aparece sin que se vea pasar.** Si
+un clip da por hecho algo que el anterior no muestra al terminar, ese cambio tiene que ocurrir en pantalla
+en el clip anterior (en su timeline, con su segundo) y quedar en su «así termina», o crearse en este mismo
+clip. Ejemplo real: E2 de «Puño de Tormenta». El clip 13 tenía el relámpago y el golpe, pero su «así
+termina» dejaba el suelo del ring entero, solo con piedras caídas y humo. El clip 14 abría con un cráter en
+forma de rayo y Rai de pie en el fondo. Nadie vio formarse el cráter. Lo correcto: en el 13, el relámpago
+revienta el suelo bajo Rai en un cráter en forma de rayo, y el «así termina» lo muestra con Rai dentro.
+
+Al terminar de planificar un episodio, repasa cada pareja de clips seguidos en el mismo lugar: el «así
+termina» del primero frente a la descripción del segundo. El QA de la escena lo comprueba. Al generar, se
+compara además con el último fotograma REAL del clip anterior: si el segundo da por hecho algo que ese
+fotograma no tiene, el envío se para antes de gastar.
+
+**Lo que alguien señala o mira tiene que estar en el cuadro desde el principio.** Si un tramo pide
+señalar algo que aún no se ha visto («señala el estadio flotante»), el modelo recompone el plano entero
+para que quepa, y eso es un corte. En la descripción, ponlo visible desde el primer fotograma, con su
+sitio en el cuadro: «el estadio flotante, pequeño pero bien visible desde el primer fotograma, arriba a la
+izquierda».
+
+**Al terminar cada clip, el motor busca cortes escondidos** (gratis, con FFmpeg). Es un salto de imagen
+aislado en un fotograma con la toma quieta antes y después. Si lo encuentra, la ficha del plano avisa
+«Posible corte escondido a los X s» y el aviso del lote lo menciona. Díselo al usuario con el segundo y
+propón recortar el clip en el montaje (si lo bueno está antes del corte) o rehacerlo con la descripción
+corregida.
+
+**Manos y brazos unidos a su dueño.** No pongas en primer término la mano de alguien cuyo cuerpo queda
+fuera de cuadro o detrás («en primer término a la izquierda, la mano de @jack en el acelerador» con Jack de
+tres cuartos en el centro): el modelo la dibuja suelta y parece de otra persona. Encuadra de forma que el
+brazo se vea salir del cuerpo, o deja la mano fuera. En un lugar de una sola persona (cabina de una plaza)
+dilo en la descripción: «solo @jack en la cabina, nadie más». Ejemplo real: clip 9 del mismo episodio.
+
+**No acabes un clip encadenado en blanco o negro total.** Un fotograma todo blanco (destello) o todo negro
+no lleva ninguna información de postura ni de encuadre: el clip siguiente se lo inventa y repite el gesto
+(clip 19: Jack volvía a taparse los ojos). Termina en el destello con la silueta y la postura visibles y
+haz que el siguiente empiece en esa postura, o resuélvelo con un corte y el fundido en el montaje.
+
+**Rótulo:** el primer plano de cada escena hereda `on_screen_text` de la escena (si lo tiene).
 
 ## 1. De los beats a los clips
 
-Escribe primero el episodio como una secuencia de beats (gancho → contexto → conflicto → escalada →
-revelación → cliffhanger) y después decide los clips. Un clip se corta **solo** cuando hay un motivo:
+Los beats ya están escritos en el guion. Tu trabajo es decidir cuántos beats van en cada clip.
 
-| Motivo para cortar a otro clip | Por qué |
+**Un clip = un plano.** Mientras la cámara no cambie de posición ni de tipo de plano, sigue el mismo clip,
+aunque pasen varios beats y hablen varios personajes: el clip dura lo que dura ese plano, hasta el máximo
+del modelo (Muse 30 s, Seedance 2.5 30 s, Grok 15 s: mira `list_video_models`). Cuando el relato pide
+**otro plano**, corta: ese clip acaba ahí y el siguiente empieza con el plano nuevo. No partas un mismo
+plano en varios clips cortos ni alargues uno con relleno.
+
+Cada corte es una ocasión de romper la continuidad (vestuario, accesorios, posturas, objetos en la mano,
+luz) y no ahorra nada: el coste va por segundo. Por eso solo se corta con un motivo:
+
+| Motivo para cortar a otro clip (= otro plano) | Por qué |
 |---|---|
-| Habla alguien que **no está en el encuadre**, o la réplica pide **su primer plano** | Plano/contraplano (ver punto 3) |
-| Cambia el **movimiento de cámara** | Un movimiento por clip (ver `10-direccion-camara.md`) |
+| Un **primer plano o un inserto con peso dramático** (la reacción que cambia la escena, el objeto clave) | El relato pide ver eso de cerca |
+| Cambia la **posición o el movimiento de cámara** | Un movimiento por clip (ver `10-direccion-camara.md`) |
 | Cambia el **contexto** (lugar, hora, salto temporal) | Empieza una escena nueva |
 | La acción **supera la duración máxima** del modelo | Hay que partirla en clips encadenados |
 
-Si no hay ningún motivo, **no cortes**: aprovecha la duración máxima del modelo. Una pelea, una
-persecución o un monólogo de un solo personaje funcionan mejor como **un clip largo** (hasta el máximo
-que admita el modelo) que como varios clips cortos. Si la acción no cabe, pártela en clips encadenados.
+**Conversación entre personajes que están juntos:** por defecto, **un plano de dos** (o de grupo) con un
+solo movimiento de cámara (acercamiento lento, paneo, plano fijo) en el que hablan todos, aunque sean
+varias réplicas. El plano/contraplano (un clip por réplica) es la **excepción**: úsalo solo cuando una
+réplica concreta necesite su primer plano. Que hable alguien fuera de cuadro no obliga a cortar: mejor
+encuadrar a los dos. Con varias voces en el mismo clip, cada frase va atada a su cara y su voz, con sus
+segundos (el compilador lo hace): escribe en cada tramo quién habla y quién escucha.
 
-**La duración la decide lo que cuenta el clip**, no una cifra fija. Mira siempre el mínimo y el máximo
-del modelo (`list_video_models`: Grok llega a 15 s, Seedance 2.5 a 30 s):
-
-| Lo que cuenta el clip | Duración |
+| Lo que cuenta el plano | Duración |
 |---|---|
-| Acción continua, monólogo, conversación en un mismo plano, paseo, persecución, pelea | **Larga**, hasta el máximo del modelo si la acción lo llena |
-| Reacción, inserto, plano detalle, contraplano, golpe de ritmo o de tensión | **Corta**, 3-6 s (sin bajar del mínimo del modelo) |
+| Conversación de dos o de grupo, monólogo, acción continua, pelea, persecución, paseo | **Larga**: todo lo que dure el plano, 10-30 s |
+| Primer plano de reacción, inserto, plano detalle, golpe de ritmo | **Corta**, 3-6 s (sin bajar del mínimo del modelo) |
 
-Un clip largo tiene menos uniones y necesita menos fotogramas compuestos, pero no sale más barato: el
-coste va por segundo. Y cuanto más largo, más fácil que la cara o la ropa deriven dentro del propio
-clip: no lo alargues con relleno, y sostén la identidad en el texto (punto 4). Dentro de un clip largo
-sigue valiendo **un movimiento de cámara** (`10-direccion-camara.md`), y el texto debe caber (abajo).
+En los clips largos sostén la identidad y el estado en el texto (punto 4 y accesorios, arriba), una sola
+cámara clara para todo el clip y repite en los tramos largos quién está dónde.
 
 **Duración del episodio.** Suma las duraciones de los clips: debe acercarse a la duración acordada en el
 paso 6 (±15 %).
@@ -145,8 +254,8 @@ modelo sin referencias, se compone antes un fotograma desde esas hojas.)
 
 Úsalo para:
 
-- **Plano / contraplano** de una conversación (cada réplica la dice un personaje distinto, en su
-  propio primer plano).
+- El **primer plano de una réplica o una reacción con peso dramático** (no cada réplica: la conversación
+  va por defecto en un plano de dos, ver «Un clip = un plano»).
 - **Insertos y reacciones.**
 - **Reanclar la identidad** tras una cadena larga (ver abajo).
 
@@ -172,8 +281,8 @@ Lo mínimo para escribir la descripción del clip (desarrollado en el punto 6):
 - **Varios hablantes en un clip, si salen todos en el encuadre.** Con `audio_mode: "references"`,
   hasta 2-3 personajes pueden conversar por turnos en el mismo plano (probado con Grok, Wiro y
   OpenRouter). Detalle y límites en `14-dialogo-y-voz.md`, punto 1.
-- Si quieres el **primer plano de cada réplica**, o quien habla no está en cuadro, rueda la
-  conversación en **plano/contraplano** (relación B): un clip por réplica.
+- **Por defecto, la conversación va en un plano de dos** con todos en cuadro. Corta a un primer plano
+  (relación B) solo en la réplica o la reacción con peso dramático.
 - El habla **no se escribe en `description`**: va solo en `lines` (`{kind, character, text}`), en el
   idioma de `series.language` (nunca asumas español). El compilador construye el bloque de diálogo/voz
   en off a partir de `lines`, no del texto de la descripción.
@@ -228,9 +337,12 @@ campo `wardrobe` del clip es lo que hace que se adjunte la hoja correcta:
 | **Se transforma durante el clip** | `[{ character: "Max", looks: ["default", "Armadura"] }]` (antes, después) | Las dos |
 
 - Usa los **nombres exactos** de los vestuarios de la ficha; `default` es el por defecto.
-- **Escríbelo también en el texto, con las palabras de la ficha**: *"@Max, con la armadura de placas
-  de acero pavonado y la visera abierta, la cicatriz sobre la ceja izquierda visible…"*. Hoja y texto
-  se refuerzan. En una transformación, escribe el antes y el después.
+- **La ropa la pone la hoja, no el texto.** No enumeres prendas en `description` ni en `timeline`: el
+  vestuario elegido en `wardrobe` ya adjunta su hoja, y una lista en el texto compite con ella. Si la
+  lista sale a medias («el vestido azul y el chal gris»), el modelo la toma como el vestuario entero y
+  quita lo que falta aunque esté en la hoja (E1, 21-12-2026: Eira salió sin delantal). Nombra una prenda
+  solo cuando la acción la usa («se ajusta el chal», «se quita el yelmo») o cuando cambia (transformación:
+  escribe el antes y el después).
 - **El vestuario se mantiene** de un clip al siguiente hasta que la historia lo cambie: si en el clip 3
   se pone la armadura, los clips 4, 5… la llevan también (indícalo en cada uno).
 - **Tras un clip de transformación, el siguiente es un corte** (`cut`): el clip nuevo arranca
@@ -330,7 +442,8 @@ el tramo pesa más.
 Una o dos frases con el ambiente y los efectos propios del clip: *"viento entre columnas, gaviotas
 lejanas, el tintineo de una taza al dejarla en la mesa"*. **Nunca música**: la música, los rótulos, los
 títulos y los subtítulos van en el **montaje del episodio** (postproducción). El compilador añade siempre
-«sin música de fondo».
+«sin música de fondo» y **no se puede pedir música en un clip** (`music_override` ya no tiene efecto):
+un clip lleva diálogo y efectos de sonido, nada más.
 
 ### El rótulo (`on_screen_text`): nunca dentro del clip
 
@@ -387,8 +500,9 @@ Para que no hable quien no debe ni se crucen las voces:
   encadenado al siguiente.
 - **Como mucho 2 hablantes** en una conversación importante; 3 solo en planos de conjunto. Nunca dos
   personajes muy parecidos (mismo sexo, pelo y ropa) hablando en el mismo clip.
-- Si importa quién dice cada frase, **plano y contraplano** (relación B): un clip por réplica, con la cara
-  del que habla en primer plano.
+- Para que se sepa quién dice cada frase en un plano de dos: cada uno en su lado del cuadro, de perfil o
+  de tres cuartos con la boca visible, y en cada tramo quién habla y quién escucha. Un primer plano
+  (relación B) solo para la réplica clave.
 - Con varios hablantes, **voz por referencia** (`audio_mode: "references"`).
 
 `description` es la escena — **nunca** el habla: el diálogo y la narración van solo en `lines` (ver «Qué
@@ -547,7 +661,11 @@ cámara lo copia; el sonido en `sound` con su segundo; las frases en `lines`.
 6. **Solo lleva `@alias` quien está en cuadro en persona.** Cada `@` adjunta su ficha y cuenta en el
    recuento: un rostro que «toma los rasgos de @madre» en el polvo mete a la madre como tercera persona.
    Ahí escribe el nombre sin `@`. Los figurantes (ejércitos, los otros reyes) van en la descripción con
-   su número, sin `@`. Una bandada o un grupo de criaturas tampoco es un personaje: si tiene ficha,
+   su número, sin `@`. Igual con un **personaje puntual** (sale en un solo plano: el guardia, el
+   camarero): sin ficha y sin `@`, descrito con su aspecto, su ropa y su sitio en el cuadro; si habla,
+   pon su nombre en la frase (`character: "Guardia"`) y hablará con la voz del modelo. Si sale en **dos
+   planos o más**, necesita ficha: `plan_shots` lo avisa y hay que crearla antes de generar (ver
+   `03-personajes.md`, «Quién necesita ficha y quién no»). Una bandada o un grupo de criaturas tampoco es un personaje: si tiene ficha,
    descríbelo con palabras («una bandada de unas veinte aves negras como cuervos, de plumas de cristal
    ahumado»), porque con `@` cuenta como una sola persona que no se repite.
 6b. **Cada desplazamiento dice hacia dónde respecto al cuadro.** «Da dos pasos hacia cámara», «entra por

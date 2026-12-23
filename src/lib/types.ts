@@ -64,9 +64,80 @@ export interface Series {
    * producción después de la aprobación la resetea a null (ver `runner.ts`, `MUTATING_TOOLS`).
    */
   storyboard_approved_at?: string | null;
+  /**
+   * Kit musical de la serie (departamento de música, ver `docs/estudio-cinematografico.md`): tema
+   * principal, leitmotivs y paleta de cues por función dramática. Lo propone el Director en la fase de
+   * estilo y lo aprueba el usuario; el montador elige el cue de cada escena según `ScriptScene.music`.
+   */
+  music_spec?: MusicKit | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+// ───────────────────────── Estudio: música ─────────────────────────
+
+/**
+ * Función dramática de un cue. Lista abierta: estas son las habituales, pero una serie puede añadir las
+ * suyas (p. ej. "rock" en una serie de acción moderna). Cada función lleva SU instrumentación.
+ */
+export type MusicFunction =
+  | "calma" | "canto" | "batalla" | "tension" | "revelacion" | "emocion"
+  | "accion" | "misterio" | "humor" | "romance" | "rock" | "gancho" | (string & {});
+
+/** Audio ya generado y guardado (S3) de un cue, tema, ambiente o narración. */
+export interface AudioAsset {
+  url: string;
+  duration_seconds: number;
+  /** Modelo usado (p. ej. "music_v2_5", "sound_effects", "eleven_v3"). */
+  model?: string | null;
+  /** Prompt EXACTO enviado. */
+  prompt?: string | null;
+  cost_usd?: number | null;
+  job_id?: string | null;
+  created_at: string;
+}
+
+/** Leitmotiv: un motivo musical asociado a un personaje, pueblo, lugar o idea. */
+export interface Leitmotif {
+  id: string;
+  label: string;
+  owner: { kind: "character" | "location" | "people" | "idea"; id?: string | null; name?: string | null };
+  /** Cómo suena (melodía, intervalo, carácter), en inglés para el modelo. */
+  description: string;
+  instruments: string;
+}
+
+/** Un cue de la paleta: música para una función dramática, con su instrumentación propia. */
+export interface MusicCue {
+  id: string;
+  function: MusicFunction;
+  label: string;
+  /**
+   * Prompt EN INGLÉS para el modelo de música: estilo, instrumentos, tempo, carácter. NUNCA nombres de
+   * obras, bandas sonoras ni compositores reales.
+   */
+  prompt: string;
+  instruments: string;
+  tempo_bpm?: number | null;
+  /** 1 (muy suave) a 5 (máxima tensión/épica). */
+  intensity: 1 | 2 | 3 | 4 | 5;
+  leitmotif_ids?: string[] | null;
+  /** Cue de prueba generado (opcional): para escuchar la paleta antes de montar. */
+  demo?: AudioAsset | null;
+}
+
+/** Kit musical de la serie (`Series.music_spec`). */
+export interface MusicKit {
+  /** Identidad sonora de la serie en una frase (género, época, orquestación base). */
+  identity: string;
+  main_theme: { description: string; instruments: string; demo?: AudioAsset | null };
+  leitmotifs: Leitmotif[];
+  cues: MusicCue[];
+  /** Música diegética (la que suena DENTRO de la escena: un bardo, una radio): notas de uso. */
+  source_music_notes?: string | null;
+  approved_at?: string | null;
   updated_at: string;
 }
 
@@ -112,6 +183,11 @@ export interface ProductionSettings {
   /** Se sincroniza también con Series.aspect_ratio. */
   aspect_ratio: string;
   soundtrack: { enabled: boolean; description?: string | null };
+  /**
+   * Dónde va la voz en off (narración): "montage" (por defecto) = pista TTS aparte en el montaje, el
+   * clip no la lleva; "clip" = dentro del clip como hasta ahora (series antiguas).
+   */
+  narration_mode?: "montage" | "clip" | null;
 }
 
 /** Pasos del asistente de creación de una micro-serie. */
@@ -130,6 +206,35 @@ export interface WizardState {
    * si su paso "idea" ya estaba `completed` no se bloquean: solo se guarda la transición a completed.
    */
   confirmed?: { format?: boolean; language?: boolean };
+  /**
+   * Propuesta de portada que el Director le ENSEÑÓ al usuario (`propose_cover`, gratis): de qué se
+   * compone, por partes, y el prompt exacto. `generate_cover` solo genera a partir de ella y solo después
+   * de que el usuario haya contestado (23-12-2026: el Director pedía generar sin contar la idea).
+   */
+  cover_proposal?: CoverProposal | null;
+}
+
+export interface CoverProposal {
+  title_text: string;
+  concept_name: string;
+  /** Lo que ve el usuario, en español y por partes (cada una se puede cambiar por separado). */
+  summary: {
+    scene: string;
+    characters: string;
+    place_light: string;
+    title_design: string;
+    why: string;
+  };
+  prompt: string;
+  negative_prompt?: string | null;
+  character_refs: { character_id: string; wardrobe_variant_name?: string }[];
+  location_ids: string[];
+  prop_ids: string[];
+  cost_usd: number;
+  proposed_at: string;
+  /** Último mensaje del usuario cuando se propuso: para generar, el usuario tiene que haber hablado después. */
+  proposed_after_user_text?: string | null;
+  used_at?: string | null;
 }
 
 /**
@@ -312,11 +417,278 @@ export interface StoryNode {
   frame_image_url?: string | null;
   /** Clip de vídeo de la escena (ImageToVideo). */
   clip_video_url?: string | null;
+  /**
+   * Guion ESTRUCTURADO del episodio (sala de guion): escenas con objetivo, conflicto, cambio, beats,
+   * diálogo y lo que sabe el espectador. Es la fuente de verdad narrativa: `plan_shots` planifica desde
+   * aquí y exige `status: "approved"`. `script` (texto) queda como versión legible derivada.
+   */
+  script_doc?: EpisodeScript | null;
+  /** Línea de tiempo de montaje y sonido del episodio (montador). */
+  montage?: EpisodeMontage | null;
   pos_x: number;
   pos_y: number;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+// ───────────────────────── Estudio: guion ─────────────────────────
+
+/** Una frase hablada dentro de un beat del guion. */
+export interface ScriptDialogue {
+  /** Alias del personaje (`Character.alias`) o "narrador". */
+  speaker: string;
+  character_id?: string | null;
+  text: string;
+  /** Cómo se dice (susurra, grita, con rabia contenida…). */
+  delivery?: string | null;
+  /**
+   * true = se ve a quien habla (va en el clip, con labios). false = voz en off / narración: va en el
+   * montaje como pista aparte (TTS), no en el clip.
+   */
+  on_screen: boolean;
+}
+
+/** Un beat: la unidad mínima de acción del guion (≈ 2-6 s de pantalla). */
+export interface ScriptBeat {
+  id: string;
+  /** Qué pasa, en presente y visible (lo que la cámara puede ver). */
+  action: string;
+  dialogue?: ScriptDialogue[] | null;
+  /** Segundos estimados. */
+  seconds: number;
+  /** Qué debe entender el espectador con este beat (por qué está aquí). */
+  purpose?: string | null;
+}
+
+/** Estado de un personaje u objeto al empezar o acabar una escena (continuidad). */
+export interface ContinuityState {
+  /** @alias del personaje, objeto o lugar. */
+  ref: string;
+  kind: "character" | "prop" | "location";
+  /** Estado visible: "corona en la cabeza", "espada envainada", "capa rota", "petrificado hasta la cintura". */
+  state: string;
+  /** Vestuario (`Character.wardrobe_variants[].name` o "default"), solo personajes. */
+  look?: string | null;
+}
+
+/** Música de una escena, según la sala de guion (el montador elige el cue del kit). */
+export interface SceneMusic {
+  /** Cue del kit (`MusicCue.id`); null = el montador lo elige por `function`. */
+  cue_id?: string | null;
+  function: MusicFunction;
+  /** Matiz de esta escena ("tensión que crece hasta el golpe final"). */
+  mood: string;
+  intensity: 1 | 2 | 3 | 4 | 5;
+  /** Silencio antes de una revelación o de la frase gancho. */
+  silence_before?: boolean | null;
+  /** Leitmotivs que deben sonar (`Leitmotif.id`). */
+  leitmotif_ids?: string[] | null;
+}
+
+/** Una escena del guion del episodio. */
+export interface ScriptScene {
+  /** "S1", "S2"… estable dentro del episodio. */
+  id: string;
+  order_index: number;
+  /** Encabezado: "EXT. VALLE DE LAS CENIZAS — AMANECER". */
+  heading: string;
+  location_id?: string | null;
+  time_of_day?: string | null;
+  character_ids: string[];
+  /** Qué quiere el personaje en esta escena. */
+  objective: string;
+  /** Qué se lo impide. */
+  conflict: string;
+  /** Qué ha cambiado al acabar (si nada cambia, la escena sobra). */
+  change: string;
+  /** Lo que sabe el espectador al empezar la escena. */
+  audience_before: string;
+  /** Lo que sabe al acabar. */
+  audience_after: string;
+  /** Preguntas que se dejan abiertas A PROPÓSITO (no confusiones). */
+  mysteries?: string[] | null;
+  beats: ScriptBeat[];
+  /** Presupuesto de tiempo de la escena (s). */
+  duration_seconds: number;
+  /** Rótulo de lugar/época, si lo hay (se incrusta en el montaje). */
+  on_screen_text?: string | null;
+  /** Ambiente continuo de la escena (montaje): "viento en un valle de ceniza, cuervos lejanos". */
+  ambience?: string | null;
+  music?: SceneMusic | null;
+  states_start?: ContinuityState[] | null;
+  states_end?: ContinuityState[] | null;
+}
+
+/** Hallazgo del editor de guion. */
+export interface ScriptFinding {
+  severity: "blocker" | "warning";
+  scene_id?: string | null;
+  beat_id?: string | null;
+  /** "comprension" | "motivacion" | "causalidad" | "ritmo" | "personaje" | "gancho" | "continuidad"… */
+  kind: string;
+  message: string;
+  fix?: string | null;
+}
+
+/**
+ * Informe del editor de guion "a ciegas": lee SOLO el guion (sin la biblia de la serie) como lo vería un
+ * espectador y cuenta qué ha entendido. Si lo que entiende no coincide con `audience_after`, hay hallazgo.
+ */
+export interface ScriptEditorReport {
+  /** Firma del guion revisado: si cambia, hay que revisar otra vez. */
+  hash: string;
+  verdict: "approve" | "revise";
+  /** Lo que ha entendido el editor, contado como un espectador. */
+  viewer_summary: string;
+  /** Preguntas que se hace el espectador y no se responden (ni se quieren dejar abiertas). */
+  confusions: string[];
+  findings: ScriptFinding[];
+  model?: string | null;
+  cost_usd?: number | null;
+  checked_at: string;
+}
+
+/** Guion estructurado del episodio (`StoryNode.script_doc`). */
+export interface EpisodeScript {
+  version: number;
+  /** De qué va el episodio en una frase. */
+  logline: string;
+  /** Qué engancha en los primeros 3 s. */
+  hook: string;
+  /** Qué quiere el protagonista en este episodio. */
+  protagonist_goal: string;
+  scenes: ScriptScene[];
+  /** Gancho final (cliffhanger o decisión). */
+  ending_hook: string;
+  target_duration_seconds: number;
+  status: "draft" | "in_review" | "approved";
+  editor_report?: ScriptEditorReport | null;
+  approved_at?: string | null;
+  updated_at: string;
+}
+
+// ───────────────────────── Estudio: montaje ─────────────────────────
+
+/** Tramo de un clip en el montaje: qué parte del clip entra y a qué velocidad. */
+export interface MontageClip {
+  shot_id: string;
+  /** Segundos DENTRO del clip (recorte). */
+  in: number;
+  out: number;
+  /** 0.75-1.25; fuera de eso se congela el último fotograma para rellenar. */
+  speed?: number | null;
+  /** Ganancia del audio propio del clip (diálogo en cuadro + efectos). */
+  gain_db?: number | null;
+  /** `clip_video_url` del plano cuando se montó: si el clip se regenera, el recorte deja de valer. */
+  src_url?: string | null;
+}
+
+/** Elemento con posición en la línea de tiempo DEL EPISODIO (segundos tras recortes). */
+interface MontageItemBase {
+  id: string;
+  from: number;
+  to: number;
+}
+
+/** Ancla de un tramo del montaje a un plano: `offset` en segundos (ver `montage/anchors.ts`). */
+export interface MontageAnchor {
+  shot_id: string;
+  offset: number;
+}
+
+/**
+ * Rótulos, música y ambientes: plano donde empiezan (desfase desde su inicio) y, música y ambientes, donde
+ * acaban (desfase desde su final). El render recalcula `from`/`to` con ellos al cambiar recortes o velocidades.
+ */
+interface AnchoredItem {
+  start_anchor?: MontageAnchor | null;
+  end_anchor?: MontageAnchor | null;
+}
+
+export interface MontageTitle extends MontageItemBase, AnchoredItem {
+  text: string;
+  kind: "place_time" | "title" | "chapter" | "end";
+  position?: "top" | "center" | "bottom" | null;
+}
+
+export interface MontageSubtitle extends MontageItemBase {
+  line_id?: string | null;
+  /**
+   * Plano cuya voz dice la frase. El render ajusta el subtítulo a la voz de ESE clip; sin él se deduce por
+   * el tiempo guardado, que queda viejo al cambiar recortes o velocidades (22-12-2026: el subtítulo de
+   * Malakar saltó al clip de Aeron al ralentizar el plano anterior).
+   */
+  shot_id?: string | null;
+  speaker?: string | null;
+  text: string;
+}
+
+export interface MontageNarration extends MontageItemBase {
+  line_id?: string | null;
+  text: string;
+  /** Voz (Character.alias, normalmente "narrador"). */
+  speaker: string;
+  asset?: AudioAsset | null;
+  gain_db?: number | null;
+}
+
+export interface MontageAmbience extends MontageItemBase, AnchoredItem {
+  scene_id?: string | null;
+  /** "bed" (por defecto): ambiente de escena en bucle. "shot_sfx": efectos de UN plano cuyo clip llegó
+   *  sin pista de audio, sincronizados con el plano y sin bucle (QA E1, 22-12-2026). */
+  kind?: "bed" | "shot_sfx" | null;
+  shot_id?: string | null;
+  /** Notas de sonido originales (guion/plano) de las que sale `prompt` (diseño de sonido en inglés). */
+  source_text?: string | null;
+  /** shot_sfx de un impacto: segundos DENTRO del clip donde se coloca el golpe (detectados en el vídeo). */
+  hits?: number[] | null;
+  /** Prompt EN INGLÉS del ambiente (efectos de sonido, en bucle). */
+  prompt: string;
+  asset?: AudioAsset | null;
+  gain_db?: number | null;
+}
+
+export interface MontageMusic extends MontageItemBase, AnchoredItem {
+  cue_id?: string | null;
+  scene_ids?: string[] | null;
+  /** Prompt EXACTO del tramo (el del cue + matiz de la escena + duración). */
+  prompt: string;
+  asset?: AudioAsset | null;
+  gain_db?: number | null;
+  fade_in?: number | null;
+  fade_out?: number | null;
+}
+
+/** Línea de tiempo de montaje y sonido del episodio (`StoryNode.montage`). */
+export interface EpisodeMontage {
+  version: number;
+  clips: MontageClip[];
+  titles: MontageTitle[];
+  subtitles: MontageSubtitle[];
+  narration: MontageNarration[];
+  ambience: MontageAmbience[];
+  music: MontageMusic[];
+  mix?: {
+    /** Baja la música/ambiente bajo la voz (sidechain). Por defecto true. */
+    ducking?: boolean | null;
+    /** Sonoridad final integrada. Por defecto −14 LUFS. */
+    loudness_lufs?: number | null;
+    /** Subtítulos quemados en la imagen. Por defecto true. */
+    burn_subtitles?: boolean | null;
+  } | null;
+  /** Último render. */
+  output?: {
+    url: string;
+    duration_seconds: number;
+    mode: "final" | "animatic";
+    built_at: string;
+    /** Avisos del render (clip sin audio, frase cortada…). */
+    warnings?: string[] | null;
+    /** Solapes de voz que el render no pudo resolver (QA de sonido). */
+    voice_conflicts?: string[] | null;
+  } | null;
   updated_at: string;
 }
 
@@ -459,6 +831,22 @@ export interface Shot {
    * "none" = sin música; cualquier otro texto = música personalizada para este plano.
    */
   music_override?: string | null;
+  /** Escena del guion (`ScriptScene.id`) que cubre este plano. */
+  scene_id?: string | null;
+  /** Beats del guion (`ScriptBeat.id`) que cubre este plano. */
+  beat_ids?: string[] | null;
+  /**
+   * Estado de personajes/objetos al EMPEZAR este plano (continuidad: corona puesta o no, espada
+   * envainada, capa rota…). Lo fija el planificador a partir de `ScriptScene.states_*`.
+   */
+  continuity_states?: ContinuityState[] | null;
+  /** Revisiones del clip GENERADO (revisión de rodaje), una por toma, la última al final. */
+  take_reviews?: TakeReview[] | null;
+  /**
+   * Comprobación GRATUITA de cortes escondidos del clip generado (FFmpeg, `lib/hidden-cuts.ts`): segundos
+   * con un salto aislado de imagen, donde el modelo pudo cortar y recomponer la escena. `[]` = continua.
+   */
+  clip_cut_check?: { clip_url: string; cuts_at: number[]; checked_at: string } | null;
   status: ShotStatus;
   cost_usd: number;
   created_by?: string | null;
@@ -478,6 +866,8 @@ export interface ShotBeat {
 export interface ContinuityCheck {
   /** Fotograma comprobado (el `last_frame_url` del plano anterior en ese momento). */
   frame_url: string;
+  /** "cut": comprobación de ESTADO tras un corte en el mismo sitio (decorado, objetos, vestuario), sin pose. */
+  mode?: "continue" | "cut";
   /** Lo que se ve en ese fotograma, en inglés (va tal cual al prompt como estado inicial). */
   observed_state: string;
   /** Contradicciones entre el fotograma y el guion de este plano (en español, para el Director). */
@@ -513,6 +903,32 @@ export interface SceneReview {
   ignored?: boolean;
   model?: string | null;
   cost_usd?: number;
+  checked_at: string;
+}
+
+/** Hallazgo de la revisión de una toma (clip ya generado). */
+export interface TakeFinding {
+  severity: "blocker" | "warning";
+  /** "identity" | "duplicate_object" | "extra_people" | "motion_defect" | "lipsync" | "script_mismatch" | "continuity" | "text_artifact"… */
+  kind: string;
+  message: string;
+  /** Segundo del clip donde se ve. */
+  at_seconds?: number | null;
+}
+
+/** Revisión de rodaje de una toma (`Shot.take_reviews`). */
+export interface TakeReview {
+  clip_url: string;
+  /** 1, 2, 3… (máximo 3 tomas por plano; después, tabla de diagnóstico y decisión del usuario). */
+  attempt: number;
+  verdict: "ok" | "retake" | "accept_with_notes";
+  findings: TakeFinding[];
+  /** Causa probable y qué cambiar en la siguiente toma (prompt, referencias, duración…). */
+  diagnosis?: string | null;
+  /** Fotogramas analizados (URLs o rutas locales temporales). */
+  frames?: { at_seconds: number; url?: string | null }[] | null;
+  model?: string | null;
+  cost_usd?: number | null;
   checked_at: string;
 }
 
@@ -585,7 +1001,8 @@ export interface CharacterRef {
   created_at: string;
 }
 
-export type JobKind = "image" | "video" | "audio" | "merge";
+/** "music" = Eleven Music; "sfx" = efectos/ambiente; "narration" = voz en off TTS del montaje. */
+export type JobKind = "image" | "video" | "audio" | "merge" | "music" | "sfx" | "narration";
 
 /**
  * Ciclo de vida de un job (motor en `src/lib/jobs/engine.ts`):
@@ -614,9 +1031,16 @@ export function isActiveJobStatus(status: JobStatus): boolean {
 
 /** Dónde debe guardar el motor la URL resultante al completar el job. */
 export interface JobTarget {
-  entity: "character" | "location" | "prop" | "shot_frame" | "shot_clip" | "node_clip" | "cover" | "episode_merge";
+  entity:
+    | "character" | "location" | "prop" | "shot_frame" | "shot_clip" | "node_clip" | "cover" | "episode_merge"
+    /** Audio de un elemento del montaje: `id` = node_id, `slot` = id del elemento (narración/ambiente/música). */
+    | "montage_audio"
+    /** Demo de un cue o del tema del kit musical: `slot` = MusicCue.id o "main_theme" (series_id del job). */
+    | "music_kit";
   /** Id de la entidad (character/location/prop/shot/node); null para "cover" (usa series_id del job). */
   id?: string | null;
+  /** Sub-elemento dentro de la entidad (ver "montage_audio" y "music_kit"). */
+  slot?: string | null;
   field?: "portrait_url" | "sheet_url" | "image_url" | "voice_sample_url" | null;
   /** Hoja de un vestuario alternativo del personaje (`field: "sheet_url"`). */
   wardrobe_variant?: string | null;

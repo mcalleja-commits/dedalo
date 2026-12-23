@@ -19,7 +19,7 @@ import { runOneShot } from "@/lib/director/llm";
 import { compileShot } from "@/lib/r2v/compiler";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { buildShotActionText, resolveEffectiveProduction } from "@/lib/production";
-import { parseJsonObject, previousShotInNode, startStateFor } from "@/lib/continuity-check";
+import { parseJsonObject, previousForStateAfterCut, previousShotInNode, startStateFor } from "@/lib/continuity-check";
 import { readSkillReference, skillIdForSeries } from "@/lib/skills/loader";
 
 export interface ShotQA {
@@ -41,6 +41,22 @@ const linesOf = (graph: SeriesGraph, shot: Shot) =>
 function prevOf(graph: SeriesGraph, shot: Shot): Shot | null {
   if ((shot.transition ?? "continue") !== "continue") return null;
   return previousShotInNode(shot, graph.shots);
+}
+
+/**
+ * Clip anterior contra el que se revisa la continuidad del ESTADO: el de "continue" y también el de un
+ * corte dentro de la MISMA escena (mismo `scene_id`). Un corte de cámara cambia el encuadre, no el estado:
+ * en el E1 de «Fuera de su tiempo» (23-12-2026) Jack llevaba las gafas bajadas sobre los ojos en el clip 1
+ * y en el 2, con un corte, aparecían colgando del cuello sin que nadie las tocara; el revisor no lo vio
+ * porque con "cut" no recibía el clip anterior.
+ */
+export function prevForReview(graph: SeriesGraph, shot: Shot): { shot: Shot; cut: boolean; newScene?: boolean } | null {
+  const prev = previousShotInNode(shot, graph.shots);
+  if (!prev) return null;
+  if ((shot.transition ?? "continue") === "continue") return { shot: prev, cut: false };
+  // Corte en la misma escena, u otra escena en el MISMO lugar (el estado del lugar sigue).
+  const after = previousForStateAfterCut(shot, graph);
+  return after ? { shot: after.prev, cut: true, newScene: after.newScene } : null;
 }
 
 /** Compila el clip como lo haría el envío (sin red): prompt + blockers/warnings del compilador. */
@@ -81,7 +97,9 @@ export function reviewHash(prompt: string, lines: DialogueLine[], prev: Pick<Sho
 }
 
 const FALLBACK_RULES =
-  "Revisa el prompt de un clip de vídeo antes de generarlo. Busca contradicciones entre secciones sobre lo que se ve, " +
+  "Revisa el prompt de un clip de vídeo antes de generarlo. IMPORTANTE: con narration_mode 'montage' o null (por defecto), " +
+  "la narración NO va en el clip (va en el montaje del episodio): el prompt no tendrá VOICE-OVER ni voces de narrador, " +
+  "es lo esperado y NO es un error. Busca contradicciones entre secciones sobre lo que se ve, " +
   "hora del día y luz contradictorias, un END STATE al que no se llega, roturas de continuidad con el clip anterior, " +
   "personajes que actúan sin estar en la escena, rasgos de identidad que cambian, habla imposible, música o texto en " +
   "pantalla, y ambigüedades. blocker = el clip saldrá mal; warning = riesgo. Si no hay nada, lista vacía.";
@@ -114,7 +132,8 @@ export async function reviewScene(opts: { graph: SeriesGraph; shot: Shot; lines:
   if ((process.env.DEDALO_SCENE_QA ?? "").toLowerCase() === "off") return null;
   if (!["bedrock", "anthropic"].includes((process.env.DEDALO_LLM || "demo").toLowerCase())) return null;
   const { graph, shot, lines, prompt } = opts;
-  const prev = prevOf(graph, shot);
+  const prevR = prevForReview(graph, shot);
+  const prev = prevR?.shot ?? null;
   let rules = FALLBACK_RULES;
   try {
     rules = await readSkillReference(skillIdForSeries(graph.series), "references/15-qa-escena.md");
@@ -122,11 +141,26 @@ export async function reviewScene(opts: { graph: SeriesGraph; shot: Shot; lines:
     // Sin la referencia del skill se revisa con las reglas mínimas.
   }
   const name = (id: string | null | undefined) => graph.characters.find((c) => c.id === id)?.name;
+  const narrationMode = graph.series.production_settings?.narration_mode;
+  const narrationInMontage = narrationMode === "montage" || !narrationMode;
   const context = [
     `Clip de ${shot.duration_seconds} s, transición "${shot.transition ?? "continue"}".`,
-    prev
-      ? `Clip anterior · así termina: ${prev.last_frame_context?.trim() || "(no escrito)"}`
-      : "Es el primer clip de la escena o empieza con un corte: no hereda estado.",
+    narrationInMontage
+      ? `Narración: narration_mode="${narrationMode ?? "montage"}" (por defecto) → la narración NO va en el clip, va en el montaje del episodio. El prompt del clip no tendrá VOICE-OVER ni voces de narrador: es lo esperado y NO es un error.`
+      : `Narración: narration_mode="clip" → la narración va dentro del clip como VOICE-OVER.`,
+    prevR && !prevR.cut
+      ? `Clip anterior · así termina: ${prev?.last_frame_context?.trim() || "(no escrito)"}`
+      : prevR
+        ? `${prevR.newScene ? "Clip anterior en el MISMO lugar (cierra la escena anterior; este clip abre otra escena)" : "Clip anterior de la MISMA escena (este clip empieza con un corte de cámara)"} · así termina: ${prev?.last_frame_context?.trim() || "(no escrito)"}\n` +
+          `El corte cambia el encuadre y la posición de la cámara, NO el estado: vestuario y cómo se lleva (gafas puestas, subidas o ` +
+          `colgando, casco, máscara, capucha), heridas, suciedad, sudor, objetos en la mano y qué objetos hay, y el ESTADO DEL LUGAR ` +
+          `(cráteres, grietas, destrozos, cosas rotas, caídas o movidas, fuego, humo, charcos). Si el prompt de este clip los describe ` +
+          `distintos sin que la acción de ESTE clip lo cambie a la vista, es un BLOCKER de continuidad. Sobre todo lo NUEVO: si este clip ` +
+          `da por hecho algo que el anterior no muestra al terminar (un cráter, un muro roto, una herida), nadie lo ha visto pasar. ` +
+          `El arreglo va en el clip ANTERIOR: que su timeline lo cree a la vista y su END STATE lo muestre; o, si no, que este clip lo ` +
+          `cree en su timeline.` +
+          (prevR.newScene ? ` Solo no aplica si el guion deja claro que ha pasado tiempo (otra hora del día, «días después»).` : "")
+        : "Es el primer clip de la escena (o el primero tras un cambio de escena y de lugar): no hereda estado.",
     lines.length
       ? `Frases del clip, en orden:\n${lines.map((l) => `- ${name(l.character_id) ?? l.speaker ?? "Narrador"}${l.kind === "narration" ? " (voz en off)" : ""}: «${l.text}»`).join("\n")}`
       : "El clip no tiene frases.",
@@ -178,7 +212,7 @@ export async function qaShot(opts: {
   const { graph, shot } = opts;
   const lines = linesOf(graph, shot);
   const compiled = compileForQA(graph, shot, lines);
-  const hash = reviewHash(compiled.prompt, lines, prevOf(graph, shot));
+  const hash = reviewHash(compiled.prompt, lines, prevForReview(graph, shot)?.shot ?? null);
   const saved = shot.scene_review ?? null;
   let review: SceneReview | null = saved && saved.hash === hash && !opts.force ? saved : null;
   let status: ShotQA["review_status"] = review ? (review.ignored ? "ignored" : "ok") : saved ? "stale" : "skipped";

@@ -60,7 +60,8 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] Los clips de una misma escena describen el lugar y la luz con **las mismas palabras**.
 - [ ] Los rasgos clave de cada personaje se repiten con las palabras de su prompt bloqueado.
 - [ ] Cada clip en el que un personaje lleva un vestuario alternativo lo indica en `wardrobe` (dos
-      vestuarios si se transforma) y lo escribe en el texto con las palabras de la ficha.
+      vestuarios si se transforma). El texto no enumera la ropa: solo nombra la prenda que la acción usa
+      o la que cambia.
 - [ ] El clip que sigue a una transformación es un corte (`cut`).
 - [ ] El primer episodio abre con clips de establecimiento y voz en off; el rótulo va en
       `on_screen_text`, nunca en la descripción.

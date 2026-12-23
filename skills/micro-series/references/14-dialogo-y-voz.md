@@ -29,8 +29,8 @@ réplicas tiene que caber en la duración del clip (punto 3), con ~0,5 s de paus
 Usa **un solo hablante** por clip cuando:
 
 - La escena solo muestra a un personaje (un monólogo, un primer plano).
-- Quieres el **primer plano de cada réplica**: entonces es plano/contraplano, un clip por réplica (ver
-  `09-planificacion-clips.md`, relación B).
+- Una réplica concreta pide **su primer plano** por peso dramático (ver `09-planificacion-clips.md`,
+  «Un clip = un plano»). El resto de la conversación va en un plano de dos, con varios hablantes.
 - El clip va en `audio_mode: "model"`: sin voces de referencia, el modelo genera las voces a partir
   del texto y es fácil que las mezcle o que no sincronice la boca correcta.
 
@@ -49,8 +49,8 @@ personaje que dice también la réplica del otro. Para evitarlos:
   modelo admita más voces.
 - **Nunca dos hablantes muy parecidos** (mismo sexo, pelo y ropa) en el mismo clip: el modelo los
   confunde.
-- Si importa quién dice cada frase, **plano y contraplano**: un clip por réplica, con la cara del que
-  habla.
+- En cada tramo, **quién habla y quién escucha** («@shen habla; @rai escucha con los puños apretados»),
+  con las bocas visibles (perfil o tres cuartos). Un primer plano aparte solo para la réplica clave.
 - Con varios hablantes, **siempre `audio_mode: "references"`**.
 - **Réplicas cortas**: cada una cabe holgada en su turno (punto 3). Una réplica larga que no cabe se
   come el turno del siguiente.

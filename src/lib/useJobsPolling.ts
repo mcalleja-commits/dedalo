@@ -22,6 +22,10 @@ export function useJobsPolling() {
   const seriesId = useStudio((s) => s.seriesId);
   const reloadGraph = useStudio((s) => s.reloadGraph);
   const applyJobsDelta = useStudio((s) => s.applyJobsDelta);
+  // Cada tool que encola jobs desde la UI sube este contador: se sondea YA (ritmo rápido) en vez de
+  // esperar al siguiente sondeo de reposo.
+  const jobsNudge = useStudio((s) => s.jobsNudge);
+  const pollNowRef = useRef<(() => void) | null>(null);
 
   const sinceRef = useRef<string | null>(null);
   const prevStatusRef = useRef<Map<string, string>>(new Map());
@@ -46,9 +50,13 @@ export function useJobsPolling() {
         if (cancelled) return;
 
         let justFinished = false;
+        const firstPoll = sinceRef.current === null;
         for (const j of jobs) {
           const prev = prevStatusRef.current.get(j.id);
           if (prev && prev !== j.status && !isActiveJobStatus(j.status)) justFinished = true;
+          // Job nuevo que ya llega terminado: empezó y acabó entre dos sondeos (una demo de música tarda
+          // ~9 s y en reposo se sondea cada 20 s). Sin esto su resultado no aparecía hasta recargar.
+          if (!prev && !firstPoll && !isActiveJobStatus(j.status)) justFinished = true;
           prevStatusRef.current.set(j.id, j.status);
         }
 
@@ -66,10 +74,19 @@ export function useJobsPolling() {
       }
     };
 
+    pollNowRef.current = () => {
+      if (timer) clearTimeout(timer);
+      void poll();
+    };
     void poll();
     return () => {
       cancelled = true;
+      pollNowRef.current = null;
       if (timer) clearTimeout(timer);
     };
   }, [seriesId, reloadGraph, applyJobsDelta]);
+
+  useEffect(() => {
+    if (jobsNudge) pollNowRef.current?.();
+  }, [jobsNudge]);
 }

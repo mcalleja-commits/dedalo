@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { AlertTriangle, Sparkles } from "lucide-react";
+import { Markdown } from "./chat/Markdown";
 
 /**
  * Diálogo de confirmación de una tool con coste/avisos/varias opciones (ver `ToolOutcome` en
@@ -26,13 +27,16 @@ export function ToolConfirmDialog() {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => resolve(null)}>
-      <div className="w-full max-w-sm rounded-xl border border-border bg-background p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start gap-3">
           <div className="mt-0.5 rounded-full bg-primary/15 p-2 text-primary">
             <Sparkles className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-foreground/90">{state.message}</p>
+            {/* El mensaje de la tool viene en markdown (títulos en negrita, listas, tablas de coste). */}
+            <div className="text-sm text-foreground/90 [&_p]:mb-2 [&_table]:my-2 [&_td]:whitespace-nowrap [&_ul]:mb-2">
+              <Markdown text={state.message} />
+            </div>
             {typeof state.cost_usd === "number" && (
               <p className="mt-1 text-sm font-semibold text-primary">Coste estimado: ${state.cost_usd.toFixed(3)}</p>
             )}

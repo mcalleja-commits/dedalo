@@ -11,6 +11,10 @@ export const series: Series = {
   language: "es-ES",
   aspect_ratio: "9:16",
   status: "producing",
+  // Los tests de voz/narración en el clip se escribieron para el modo antiguo: la serie de prueba lo fija
+  // explícito. El comportamiento por defecto (narration_mode sin definir = "montage", la narración fuera del
+  // clip) se prueba en narration-montage.test.ts sobrescribiendo production_settings.
+  production_settings: { narration_mode: "clip" } as Series["production_settings"],
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };

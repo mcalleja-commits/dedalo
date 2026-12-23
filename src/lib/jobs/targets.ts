@@ -21,6 +21,8 @@ export function folderForJob(job: Job): AssetFolder {
   if (entity === "prop") return "props";
   if (entity === "cover") return "cover";
   if (entity === "shot_frame" || entity === "shot_clip" || entity === "node_clip" || entity === "episode_merge") return "clips";
+  // Jobs de audio del montaje y del kit musical.
+  if (entity === "montage_audio" || entity === "music_kit") return "clips";
   // Legacy (payload.character_id/location_id/cover_series_id) o planos sin target explícito.
   const p = (job.payload ?? {}) as Record<string, unknown>;
   if (p.character_id) return "character";
@@ -114,5 +116,116 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
     case "episode_merge":
       if (job.node_id) await repo.updateNode(job.node_id, { clip_video_url: url });
       return;
+    case "montage_audio": {
+      // Job de narración/ambiente/música del montaje: escribe el AudioAsset en el item correspondiente.
+      if (!id || !target.slot) return;
+      // Serializado por episodio: varios audios terminan a la vez y cada uno lee-modifica-escribe el
+      // montaje entero; sin el candado el último pisaba a los demás (21-12-2026: 5 de 9 audios perdidos).
+      const duration = await getDuration(url).catch(() => null);
+      await withNodeLock(`node:${id}`, () => applyMontageAudio(repo, job, id, target.slot!, url, duration));
+      return;
+    }
+    case "music_kit": {
+      // Job de demo del kit musical: escribe el AudioAsset en main_theme.demo o cues[].demo.
+      if (!id || !target.slot) return;
+      const series = await repo.getSeries(id);
+      if (!series || !series.music_spec) return;
+      const kit = series.music_spec;
+      const now = new Date().toISOString();
+      const duration = await getDuration(url).catch(() => null);
+      const asset: import("@/lib/types").AudioAsset = {
+        url,
+        duration_seconds: duration ?? 0,
+        model: job.model ?? undefined,
+        prompt: typeof (job.payload as Record<string, unknown>)?.prompt === "string" ? String((job.payload as Record<string, unknown>).prompt) : undefined,
+        cost_usd: job.cost_real_usd ?? job.cost_usd ?? undefined,
+        job_id: job.id,
+        created_at: now,
+      };
+      if (target.slot === "main_theme") {
+        await repo.updateSeries(id, { music_spec: { ...kit, main_theme: { ...kit.main_theme, demo: asset } } });
+        return;
+      }
+      const cue = kit.cues.find((c) => c.id === target.slot);
+      if (cue) {
+        const updated = kit.cues.map((c) => (c.id === target.slot ? { ...c, demo: asset } : c));
+        await repo.updateSeries(id, { music_spec: { ...kit, cues: updated } });
+        return;
+      }
+      return;
+    }
   }
+}
+
+/** Extrae la duración de un audio (MP3) con ffprobe. No lanza: si falla, devuelve null. */
+async function getDuration(url: string): Promise<number | null> {
+  try {
+    const { execFile } = await import("child_process");
+    const { promisify } = await import("util");
+    const execFileAsync = promisify(execFile);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    const { writeFile, rm } = await import("fs/promises");
+    const path = await import("path");
+    const os = await import("os");
+    // Nombre único: con Date.now() dos audios terminados en el mismo milisegundo se pisaban el fichero
+    // y uno quedaba con duración 0 (narraciones del E1, 22-12-2026).
+    const { randomUUID } = await import("crypto");
+    const tmp = path.join(os.tmpdir(), `dedalo-audio-${randomUUID()}`);
+    await writeFile(tmp, buf);
+    try {
+      const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", tmp]);
+      const d = parseFloat(stdout.trim());
+      return Number.isFinite(d) ? d : null;
+    } finally {
+      await rm(tmp, { force: true }).catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Candado en memoria por id: encadena las tareas sobre el mismo episodio (un solo proceso de motor). */
+const nodeLocks = new Map<string, Promise<unknown>>();
+async function withNodeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = nodeLocks.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  nodeLocks.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (nodeLocks.get(key) === run) nodeLocks.delete(key);
+  }
+}
+
+async function applyMontageAudio(repo: Repo, job: Job, id: string, slot: string, url: string, duration: number | null): Promise<void> {
+  const node = await repo.getNode(id);
+  if (!node || !node.montage) return;
+  const montage = node.montage;
+  const payload = (job.payload ?? {}) as Record<string, unknown>;
+  const asset: import("@/lib/types").AudioAsset = {
+    url,
+    duration_seconds: duration ?? 0,
+    model: job.model ?? undefined,
+    prompt: typeof payload.prompt === "string" ? payload.prompt : undefined,
+    cost_usd: job.cost_real_usd ?? job.cost_usd ?? undefined,
+    job_id: job.id,
+    created_at: new Date().toISOString(),
+  };
+  // Busca el item en narration/ambience/music por su id (slot) y le asigna el asset.
+  if (montage.narration.some((n) => n.id === slot)) {
+    await repo.updateNode(id, { montage: { ...montage, narration: montage.narration.map((n) => (n.id === slot ? { ...n, asset } : n)) } });
+    return;
+  }
+  if (montage.ambience.some((a) => a.id === slot)) {
+    await repo.updateNode(id, { montage: { ...montage, ambience: montage.ambience.map((a) => (a.id === slot ? { ...a, asset } : a)) } });
+    return;
+  }
+  if (montage.music.some((m) => m.id === slot)) {
+    await repo.updateNode(id, { montage: { ...montage, music: montage.music.map((m) => (m.id === slot ? { ...m, asset } : m)) } });
+    return;
+  }
+  // El tramo ya no existe (montaje reconstruido con otros ids): que no se pierda en silencio.
+  console.warn(`[jobs] ${job.id}: el tramo ${slot} ya no está en el montaje de ${id}; audio guardado en ${url} sin asignar.`);
 }

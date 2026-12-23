@@ -33,7 +33,7 @@ Esta tabla es el resumen para decidir. El **texto exacto** de 46 movimientos (ba
 | Escena | Primera opción | Alternativa |
 |---|---|---|
 | Establecer un lugar | Aérea o grúa | Paneo lento |
-| Diálogo (plano / contraplano) | Cámara fija | Acercamiento muy lento en la frase clave |
+| Diálogo (plano de dos) | Acercamiento muy lento hacia la frase clave | Plano fijo; contraplano corto solo en la réplica clave |
 | Revelación o giro | Acercamiento lento | Cambio de foco |
 | Amenaza o antagonista | Plano en contrapicado con cámara fija o *tilt up* | Acercamiento lento |
 | Persecución, huida o pelea | Cámara en mano | Seguimiento |
@@ -84,6 +84,78 @@ dorada de atardecer. Sonido: viento y gaviotas lejanas."*), solo cambia `camera_
 La descripción no cambia: es la escena. Los textos completos de cada movimiento están en
 `10b-catalogo-movimientos.md`.
 
+## Cobertura: planificar para contar, no para rellenar
+
+Un episodio no es una sola cámara fija que graba la acción: cada **beat** del guion puede llevar varios
+planos. La cobertura es el reparto de la acción en tomas que se montan juntas para que el espectador
+entienda, sienta y recuerde. Es la diferencia entre «filmar» y «contar».
+
+### Plano de situación
+
+Al entrar en un lugar nuevo, **el primer plano lo sitúa**: plano general de la localización vacía o con
+los personajes ya en ella (aéreo, grúa o paneo lento). Sin situación, el espectador no sabe dónde están.
+
+### Diálogos: plano de dos por defecto, contraplano solo cuando importa
+
+Una conversación entre personajes que están juntos se rueda por defecto en **un plano de dos** (o de
+grupo), con un solo movimiento de cámara que acompañe la tensión: un acercamiento lento hacia la frase
+clave, un paneo suave entre los dos o un plano fijo. Caben varias réplicas y el clip dura lo que dure ese
+plano (hasta el máximo del modelo; ver `09-planificacion-clips.md`, «Un clip = un plano»). Escribe dónde
+está cada uno (izquierda / derecha) y quién habla en cada tramo.
+
+Corta a un **primer plano** (o a un over-the-shoulder) solo cuando una réplica o una reacción tiene peso
+dramático propio: la frase que cambia la escena, la cara que se descompone. Ese plano es corto (3-6 s) y
+luego se vuelve al plano de dos si la conversación sigue. Cada corte es un riesgo de continuidad, así que
+el plano/contraplano réplica a réplica es la excepción, no la regla.
+
+### Inserto del objeto
+
+Cuando un personaje nombra, coge o lee un objeto clave, un **inserto** (PP de la mano con el objeto, o
+PP del objeto solo con rack focus) lo ancla para que el espectador lo recuerde. Sin inserto, el
+espectador no ve qué es y el objeto no "existe" en la trama.
+
+### Plano de reacción
+
+Tras una revelación o un giro, un **plano de reacción** (PMC o PP de la cara de quien lo escucha)
+muestra el impacto. No hace falta que hable: su expresión dice todo. Sin reacción, el espectador no
+siente que el giro importa.
+
+### Eje de 180°
+
+La cámara debe quedarse de un solo lado de la línea imaginaria que une a los dos personajes (el eje).
+Cruzar el eje sin motivo (un tercer plano desde el otro lado) desorienta: quien miraba a la derecha
+ahora mira a la izquierda. Cuándo se puede cruzar: con un plano neutral de por medio (cenital, perfil de
+ambos), o siguiendo a un personaje que se mueve de un lado al otro, o tras un corte de tiempo/lugar.
+
+Coherencia práctica: en el plano/contraplano, A mira **hacia la derecha** del cuadro y B mira **hacia la
+izquierda**, siempre. Si A cambia de lado, el espectador piensa que A y B se movieron o que son otras
+personas.
+
+### Duraciones mixtas y ritmo
+
+No todo a 5 s. Los insertos y las reacciones suelen ser más cortos (2-4 s): lo justo para que se vea.
+Los planos de acción, diálogo o tensión pueden alargar a 6-10 s. La variedad de duraciones da ritmo; la
+monotonía (todos a 5 s) aplana el episodio.
+
+### Cortar dentro de la acción
+
+Nunca cortes en reposo: corta **mientras algo se mueve**. El espectador sigue el gesto (la mano que
+empieza a coger el vaso en el plano 1 termina de cogerlo en el plano 2) y el corte desaparece. Si
+cortas en reposo (el personaje quieto, luego otro quieto), el corte se siente como un salto sin causa.
+
+### Cómo se traduce a plan_shots
+
+Un **beat del guion** («Max entra, se sienta, abre el sobre y lee la carta en silencio. Su expresión
+cambia») puede desglosarse en:
+
+1. Plano general: Max entra por la puerta del bar y se acerca a la mesa (situación, 5 s).
+2. Plano medio: Max se sienta, coge el sobre de la mesa y lo abre (3 s).
+3. Inserto: PP de la carta en sus manos mientras la lee, con rack focus del sobre al texto (3 s).
+4. Plano medio corto: la cara de Max, su expresión pasa de curiosidad a alarma (4 s).
+
+Los cuatro se encadenan (`continue`). **Un beat, cuatro planos:** situación, acción, inserto del objeto
+clave, reacción. Sin inserto, la carta no existe; sin la reacción, el contenido no importa.
+
 ## Errores típicos
 
 - Ningún movimiento indicado: la cámara deambula al azar.
@@ -91,3 +163,5 @@ La descripción no cambia: es la escena. Los textos completos de cada movimiento
 - Dos o tres movimientos en el mismo clip.
 - Movimientos rápidos sin necesidad: imagen deformada.
 - El mismo movimiento en todos los clips del episodio: el episodio se vuelve plano.
+- Un beat complejo (diálogo de tres turnos + un objeto + una revelación) resuelto en un solo plano de
+  12 s: el espectador no sabe a dónde mirar y la trama no se fija. Separa en planos cortos.

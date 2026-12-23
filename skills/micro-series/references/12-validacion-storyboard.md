@@ -11,28 +11,52 @@ y `generate_shot` solo se llaman cuando el usuario, **después de ver el coste**
 producir. El sistema además lo bloquea: sin storyboard validado (`approve_storyboard`) y sin coste
 confirmado, esas tools se niegan.
 
-## El orden, sin saltarse pasos
+## El orden, sin saltarse pasos (nuevo flujo desde el 21-12-2026)
 
-1. **Planificar todos los episodios** con `plan_shots` (ver `09-planificacion-clips.md` y
-   `10-direccion-camara.md`). Usa siempre los ajustes de producción de la serie
-   (`get_production_settings`): modelo, duración máxima por clip, resolución y ratio. `plan_shots` los
-   estampa en cada clip al crearlo (desde ahí, el clip es su dueño); si algún clip necesita otro
-   modelo, se fija en ese clip. Nunca supongas el modelo ni sus límites.
-2. **Presentar el storyboard y pedir revisión** (obligatorio). → *Presentar el storyboard*.
-3. **Bucle de cambios** con checklist, hasta que el usuario diga que no quiere más cambios.
-   → *El bucle de cambios*.
-4. **Validación explícita del storyboard completo.** Si valida, `approve_storyboard`. Si pide cambios,
-   vuelve al paso 3. → *La validación*.
-5. **Componer el resumen y el guion de cada episodio** con `compose_scene_from_shots` y guardarlos
-   (`write_scene` y el resumen con `update_episode`).
-6. **Pasar la checklist** (`get_series_checklist` + `checklists/antes-de-generar-episodio.md`) y contar
-   al usuario qué está listo. Si algo falla y hay que corregir contenido, eso es un cambio: díselo,
-   corrígelo y la validación se pierde (vuelve al paso 4). Si faltan **hojas de vestuarios**
-   (`vestuario_sin_hoja`), generarlas no cambia el storyboard ni pierde la validación: propónlas con su
-   coste y pide aprobación antes de producir.
-7. **Estimar el coste total** de la producción (`estimate_production_cost`, sin filtro = serie entera)
-   y presentarlo.
-8. **Preguntar qué producir** y, solo con una respuesta explícita, generar. → *Producir*.
+### 1. Escribir y aprobar los guiones estructurados (nuevo paso, antes de planificar)
+
+Para cada episodio, **antes** de llamar a `plan_shots`:
+
+1. **`write_episode_script`** — Escribe el guion estructurado beat por beat: escenas con objetivo, conflicto, cambio, diálogo (on_screen/off), música, ambiente y continuidad. Lee `references/06b-sala-de-guion.md` antes de llamarla.
+2. **`review_episode_script`** — El editor a ciegas lee SOLO el guion (sin la biblia) y devuelve un informe de comprensión: qué entiende un espectador, qué confusiones tiene, hallazgos. Ver `references/06c-editor-de-guion.md`.
+3. Corrige los hallazgos con `update_script_scene` o vuelve a `write_episode_script`.
+4. **`approve_episode_script`** — Aprueba el guion (solo si el editor recomienda aprobar o el usuario lo confirma explícitamente con `force:true`).
+
+**Regla importante:** `plan_shots` **exige un guion estructurado aprobado** (`script_doc` con `status: "approved"`). Si lo llamas sin guion aprobado, se niega y te dice que uses primero `write_episode_script`, `review_episode_script` y `approve_episode_script`.
+
+### 2. Planificar todos los episodios con `plan_shots`
+
+Con el guion aprobado, llama a `plan_shots` para cada episodio (ver `09-planificacion-clips.md` y `10-direccion-camara.md`). `plan_shots` planifica DESDE las escenas y beats del guion: cada plano lleva `scene_id` y `beat_ids`. El diálogo sale de los beats del guion (`on_screen:true` → clip; `on_screen:false` → montaje).
+
+Usa siempre los ajustes de producción de la serie (`get_production_settings`): modelo, duración máxima por clip, resolución y ratio. `plan_shots` los estampa en cada clip al crearlo (desde ahí, el clip es su dueño); si algún clip necesita otro modelo, se fija en ese clip. Nunca supongas el modelo ni sus límites.
+
+### 3. Presentar el storyboard y pedir revisión (obligatorio)
+
+Ver *Presentar el storyboard* abajo.
+
+### 4. Bucle de cambios con checklist
+
+Hasta que el usuario diga que no quiere más cambios. Ver *El bucle de cambios* abajo.
+
+### 5. Validación explícita del storyboard completo
+
+Si valida, `approve_storyboard`. Si pide cambios, vuelve al paso 4. Ver *La validación* abajo.
+
+### 6. Componer el resumen de cada episodio (opcional)
+
+Con `compose_scene_from_shots` y guarda el resumen con `update_episode`. El guion estructurado ya está en `script_doc` (aprobado antes de planificar); el resumen del nodo es una sinopsis rápida.
+
+### 7. Pasar la checklist
+
+`get_series_checklist` + `checklists/antes-de-generar-episodio.md` y contar al usuario qué está listo. Si algo falla y hay que corregir contenido, eso es un cambio: díselo, corrígelo y la validación se pierde (vuelve al paso 5). Si faltan **hojas de vestuarios** (`vestuario_sin_hoja`), generarlas no cambia el storyboard ni pierde la validación: propónlas con su coste y pide aprobación antes de producir.
+
+### 8. Estimar el coste total
+
+`estimate_production_cost` (sin filtro = serie entera) y presentarlo.
+
+### 9. Preguntar qué producir
+
+Y, solo con una respuesta explícita, generar. Ver *Producir* abajo.
 
 ## Presentar el storyboard
 

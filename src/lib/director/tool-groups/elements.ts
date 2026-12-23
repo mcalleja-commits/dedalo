@@ -108,8 +108,15 @@ function composeCharacterPrompt(c: Partial<Character>, medium: string, drawn = f
  * Prompt de `references/03-personajes.md` para la hoja de referencia. En una serie dibujada (anime,
  * cartoon, 3D…) se cambian los detalles de piel/poros y la cola de cámara por "mismo estilo de dibujo
  * que la referencia": con la jerga fotográfica, la hoja de un personaje anime sale en foto.
+ *
+ * Con DEDALO_SHEET_NEUTRAL=1 (por defecto): pose neutra, manos vacías y sin accesorios de estado
+ * (coronas, armas, objetos de trama o yelmos que se quitan). Esos objetos van como Prop o como
+ * continuity_states, nunca en la hoja neutra. La capa o el manto SÍ se conservan: son vestuario, no un
+ * accesorio de estado (si un plano la quita, eso va en continuity_states o en un vestuario alternativo).
+ * Con DEDALO_SHEET_NEUTRAL=0 se omite esa restricción.
  */
-function characterSheetPrompt(drawn: boolean): string {
+export function characterSheetPrompt(drawn: boolean, outfit?: { wardrobe: string; trait?: string | null } | null): string {
+  const neutral = process.env.DEDALO_SHEET_NEUTRAL !== "0";
   const details = drawn
     ? "facial structure, face shape, eye shape and color, hair color and hairstyle, line weight and the " +
       "exact same drawing and coloring style as the reference image. "
@@ -119,14 +126,32 @@ function characterSheetPrompt(drawn: boolean): string {
     ? "Same art style as the reference image, character design sheet, turnaround sheet, model sheet, orthographic reference."
     : "Shot on a Hasselblad X2D 100C, photorealistic, ultra-sharp micro-detail, RAW " +
       "photography quality, character design sheet, turnaround sheet, model sheet, orthographic reference.";
+  // Vestuario alternativo: la ropa NO es la del retrato. Va en la cláusula y también al principio (el
+  // modelo tiende a copiar la ropa de la imagen de referencia). Antes se sustituía una frase del prompt
+  // base que ya no existía con la hoja neutra, y las hojas de vestuario salían con la ropa del retrato
+  // (Jack Callahan, 22-12-2026).
+  const wardrobe = outfit?.wardrobe.trim().replace(/\.$/, "") ?? "";
+  const trait = outfit?.trait ? ` and distinctive trait (${outfit.trait.replace(/\.$/, "")})` : "";
+  const outfitClause = wardrobe
+    ? `The SAME person as in the reference image, with the identical face, skin, hair${trait}, but wearing a ` +
+      `different outfit, NOT the clothes of the reference image: ${wardrobe}. Ignore the clothing in the ` +
+      "reference image completely; that new outfit, complete and identical in every view. "
+    : neutral
+      ? "Keep the complete base outfit exactly as in the reference image, including any cape, cloak or hood " +
+        "worn over the clothes, identical in every view. "
+      : "The exact same outfit and wardrobe, consistent in every single view. ";
+  const poseClause = neutral
+    ? "Neutral standing pose, arms relaxed at sides, hands empty and visible, no props, no weapons, no headgear " +
+      "(crowns, helmets), no held objects. " + outfitClause
+    : outfitClause;
   return (
-    "A professional character reference sheet of the same character shown in the reference image, on a " +
-    "plain white background. Two rows: the top row contains four equally sized head close-ups side by " +
+    "A professional character reference sheet of the same character shown in the reference image" +
+    (wardrobe ? `, now wearing: ${wardrobe},` : ",") +
+    " on a plain white background. Two rows: the top row contains four equally sized head close-ups side by " +
     "side — front view, left profile, right profile and back of the head. The bottom row contains three " +
     "equally sized full-body shots side by side: full-body front view, full-body three-quarter view and " +
-    "full-body back view. Reproduce every detail exactly across all panels: " + details +
-    "The exact same outfit and wardrobe, consistent " +
-    "in every single view. Soft, neutral studio lighting, flat and even across all panels, no shadows, no " +
+    "full-body back view. Reproduce every detail exactly across all panels: " + details + poseClause +
+    "Soft, neutral studio lighting, flat and even across all panels, no shadows, no " +
     "color casts and no background elements. Every panel must be perfectly consistent in character, scale " +
     "and lighting. " + tail
   );
@@ -201,6 +226,29 @@ type WardrobeVariant = NonNullable<Character["wardrobe_variants"]>[number];
 
 /** Nombres reservados para el vestuario por defecto (ver `DEFAULT_LOOK` en production.ts). */
 const RESERVED_LOOKS = new Set(["default", "por defecto", ""]);
+
+/** Accesorios de estado que no deben ir en la hoja neutra: objetos de trama, armamento, vestuario que se quita. */
+const STATE_ACCESSORIES = [
+  "corona", "crown", "tiara", "diadema",
+  "espada", "sword", "arco", "bow", "escudo", "shield", "arma", "weapon",
+  "yelmo", "casco", "helmet",
+  "báculo", "bastón", "staff", "cetro", "scepter",
+];
+
+/**
+ * Detecta si la ficha de un personaje menciona algún accesorio de estado (coronas, armas, capas…).
+ * Devuelve null si no encuentra nada o una nota de aviso si detecta alguno.
+ */
+function detectStateAccessories(character: Partial<Character>): string | null {
+  const fields = [
+    character.wardrobe ?? "",
+    character.distinctive_trait ?? "",
+    character.description ?? "",
+  ].join(" ").toLowerCase();
+  const found = STATE_ACCESSORIES.filter((word) => fields.includes(word.toLowerCase()));
+  if (found.length === 0) return null;
+  return `⚠️ La ficha menciona ${found.join(", ")}: si es un accesorio de estado (corona, arma, cetro…), no lo incluyas en la hoja neutra. Va como Prop o como continuity_states en el plano. Con DEDALO_SHEET_NEUTRAL=0 se mantiene el comportamiento anterior.`;
+}
 
 /**
  * Añade o actualiza vestuarios alternativos por nombre, conservando la hoja ya generada. Devuelve la
@@ -404,8 +452,8 @@ async function runGenerateCharacterSheet(
   }
 
   const series = await ctx.repo.getSeries(sid);
-  const sheetBase = characterSheetPrompt(isDrawn(series?.visual_style_spec));
-  let prompt = sheetBase;
+  const drawnStyle = isDrawn(series?.visual_style_spec);
+  let prompt = characterSheetPrompt(drawnStyle);
   let variantName: string | null = null;
   let variantsPatch: WardrobeVariant[] | null = null;
   if (i.wardrobe_variant_name) {
@@ -426,16 +474,15 @@ async function runGenerateCharacterSheet(
     }
     if (incoming.length) variantsPatch = merged.variants;
     variantName = variant.name;
-    const trait = c.distinctive_trait ? ` and distinctive trait (${c.distinctive_trait.replace(/\.$/, "")})` : "";
-    prompt = sheetBase.replace(
-      "The exact same outfit and wardrobe, consistent in every single view.",
-      `The SAME person as in the reference image, with the identical face, skin, hair${trait}, but wearing a ` +
-        `different outfit, NOT the clothes of the reference image: ${variant.wardrobe.replace(/\.$/, "")}. ` +
-        "That same outfit, consistent in every single view.",
-    );
+    prompt = characterSheetPrompt(drawnStyle, { wardrobe: variant.wardrobe, trait: c.distinctive_trait });
   }
 
-  const gate = elementImageGate(ctx, i, variantName ? `Generar hoja «${variantName}»` : "Generar hoja");
+  // Detecta accesorios de estado en la ficha y avisa si los encuentra (solo con DEDALO_SHEET_NEUTRAL=1).
+  const warnings: string[] = [];
+  const accessoryNote = process.env.DEDALO_SHEET_NEUTRAL !== "0" ? detectStateAccessories(c) : null;
+  if (accessoryNote) warnings.push(accessoryNote);
+
+  const gate = elementImageGate(ctx, i, variantName ? `Generar hoja «${variantName}»` : "Generar hoja", warnings);
   if (gate) return gate;
 
   if (variantsPatch) await ctx.repo.updateCharacter(c.id, { wardrobe_variants: variantsPatch });
@@ -445,9 +492,10 @@ async function runGenerateCharacterSheet(
     label: variantName ? `Hoja de ${c.name} (${variantName})` : `Hoja de ${c.name}`,
   });
   ctx.emit({ type: "patch", seriesId: sid });
-  const message = variantName
+  const baseMessage = variantName
     ? `Hoja del vestuario "${variantName}" de ${c.name} encolada (job ${job.id}, coste ~$${ELEMENT_IMAGE_COST.toFixed(3)}). Se guarda aparte: la hoja por defecto no cambia.`
     : `Hoja de referencia de ${c.name} encolada (job ${job.id}, coste ~$${ELEMENT_IMAGE_COST.toFixed(3)}). Al guardarse, se copia también a base_image_url.`;
+  const message = accessoryNote ? `${baseMessage}\n${accessoryNote}` : baseMessage;
   return { status: "ok", message, cost_usd: ELEMENT_IMAGE_COST, data: { job_ids: [job.id] } };
 }
 

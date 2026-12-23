@@ -54,15 +54,36 @@ interface VulcanoResult {
   errors?: unknown;
 }
 
+/**
+ * URL del resultado en `content`: una URL directa (vídeo, imagen, TTS, efectos) o la primera de
+ * `content.audios[]` (música de Eleven Music: `[{media}]` —la forma real, 21-12-2026—, `[{url}]` o
+ * `["https://…"]`).
+ */
+export function resultUrlFromContent(content: unknown): string | null {
+  if (typeof content === "string") return content.startsWith("http") ? content : null;
+  if (content && typeof content === "object") {
+    const audios = (content as { audios?: unknown }).audios;
+    if (Array.isArray(audios)) {
+      for (const a of audios) {
+        const o = a && typeof a === "object" ? (a as Record<string, unknown>) : null;
+        const u = typeof a === "string" ? a : o ? (o.media ?? o.url ?? o.audio_url) : null;
+        if (typeof u === "string" && u.startsWith("http")) return u;
+      }
+    }
+  }
+  return null;
+}
+
 /** Interpreta el `result` de `tool/get_async_response` como `PollResult` (done/running/failed). */
 function pollResultFromVulcano(result: VulcanoResult, fallbackCost?: number): PollResult {
   if (result.status === "error") {
     return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
   }
-  if (typeof result.content === "string" && result.content.startsWith("http")) {
+  const contentUrl = resultUrlFromContent(result.content);
+  if (contentUrl) {
     return {
       status: "done",
-      url: result.content,
+      url: contentUrl,
       cost: result.usage?.total_cost ?? fallbackCost,
       executionId: result.execution_id,
     };
@@ -216,7 +237,7 @@ function applyVideoProviderParams(provider: string, body: Record<string, unknown
       if (job.resolution) {
         // Minúscula: Seedance (bytedance/*) y Kling (klingai/*: «720p, 1080p, 4k»). Mayúscula: el resto
         // (MiniMax «480P/768P», HappyWan y Wan «480P/720P/1080P»). Según el llms.txt de cada modelo en Wiro.
-        body.resolution = /^(bytedance|klingai)\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
+        body.resolution = /^(bytedance|klingai|meta)\//i.test(job.router_model ?? "") ? job.resolution.toLowerCase() : job.resolution.toUpperCase();
       }
       if (job.generate_audio) body.generate_audio = true;
       // Start & end frame: en Wiro el fotograma final se llama `inputImageLast` (Kling 4.0 Reference,
@@ -505,7 +526,27 @@ export function buildTtsBody(job: JobPayload): Record<string, unknown> {
   };
   if (job.voiceId) body.id = job.voiceId;
   if (job.engine) body.engine = job.engine;
+  if (job.language_code) body.language_code = job.language_code;
   return body;
+}
+
+/** Modelo lógico de Dedalo para la narración con voz clonada de una muestra (ver `submit`). */
+export const VOICE_CLONE_TTS_MODEL = "voice_clone_tts";
+/**
+ * Modelo real en Wiro: XTTS-v2 (`wiro/voice-clone`), voz desde una muestra sin crear voces. Elegido el
+ * 22-12-2026 tras comparar con MOSS-TTS v1.5 y Fish S2 Pro: MOSS leía «Aeron» como «Iron» y cambiaba
+ * de voz en cada frase (temperatura alta); XTTS fue el único que dijo bien «Aeron» y «Malakar».
+ */
+export const VOICE_CLONE_TTS_ROUTER_MODEL = "wiro/voice-clone";
+/** Baja = entrega más estable entre frases (por defecto 0.75). */
+const VOICE_CLONE_TTS_TEMP = "0.5";
+
+/** Código de idioma de XTTS-v2 desde el BCP-47 de la serie (es-ES → es); inglés si no lo admite. */
+export function xttsLanguage(code?: string | null): string {
+  const base = (code ?? "").toLowerCase().split(/[-_]/)[0];
+  if (base === "zh") return "zh-cn";
+  const ok = ["en", "es", "fr", "de", "it", "pt", "pl", "tr", "ru", "nl", "cs", "ar", "ja", "hu", "ko", "hi"];
+  return ok.includes(base) ? base : "en";
 }
 
 export class VulcanoAudioProvider implements AudioProvider {
@@ -514,14 +555,30 @@ export class VulcanoAudioProvider implements AudioProvider {
   capabilities(): ProviderCapabilities {
     return {
       provider: "vulcano",
-      display_name: "Vulcano (TTS)",
+      display_name: "Vulcano (Audio)",
       models: [
         {
           model: "elevenlabs",
-          display_name: "ElevenLabs (eleven_v3)",
+          display_name: "ElevenLabs TTS",
           resolutions: [],
           ratios: [],
           durations: { min: 1, max: 300 },
+          generation_modes: ["t2v"],
+        },
+        {
+          model: "music_v2_5",
+          display_name: "ElevenLabs Music",
+          resolutions: [],
+          ratios: [],
+          durations: { min: 3, max: 600 },
+          generation_modes: ["t2v"],
+        },
+        {
+          model: "sound_effects",
+          display_name: "ElevenLabs Sound Effects",
+          resolutions: [],
+          ratios: [],
+          durations: { min: 0.5, max: 30 },
           generation_modes: ["t2v"],
         },
       ],
@@ -529,10 +586,82 @@ export class VulcanoAudioProvider implements AudioProvider {
   }
 
   async submit(job: JobPayload): Promise<SubmitResult> {
-    const body = buildTtsBody(job);
+    const provider = job.provider ?? "elevenlabs";
+    const model = job.model ?? "elevenlabs";
+    let route: string;
+    let body: Record<string, unknown>;
 
-    // TTS es síncrono en Vulcano: URL directa en result.content, con el coste REAL en usage.total_cost.
-    const result = await callVulcano("model/TextToSpeech", body);
+    // Decide la ruta y construye el cuerpo según el modelo.
+    if (model === "music_v2_5") {
+      route = "model/TextToMusic";
+      body = {
+        config: { provider: "elevenlabs", model: "music_v2_5" },
+        // La música es SIEMPRE asíncrona en Vulcano: sin esto no devolvía async_job_struct (21-12-2026).
+        asynchronous_method: true,
+        prompt: job.prompt,
+        ...(typeof job.duration_seconds === "number" ? { duration_seconds: job.duration_seconds } : {}),
+        ...(typeof job.composition_plan === "string" ? { composition_plan: job.composition_plan } : {}),
+        ...(typeof job.reference_id === "string" ? { reference_id: job.reference_id } : {}),
+      };
+    } else if (model === "sound_effects") {
+      route = "model/TextToAudio";
+      body = {
+        config: { provider: "elevenlabs", model: "sound_effects" },
+        prompt: job.prompt,
+        ...(typeof job.duration_seconds === "number" ? { duration_seconds: job.duration_seconds } : {}),
+        ...(typeof job.prompt_influence === "number" ? { prompt_influence: job.prompt_influence } : {}),
+        ...(typeof job.loop === "boolean" ? { loop: job.loop } : {}),
+      };
+    } else if (model === VOICE_CLONE_TTS_MODEL) {
+      // Narración con la voz CONFIRMADA del personaje: XTTS-v2 (Wiro) clona la voz de la muestra en
+      // cada llamada, sin crear ni guardar voces. Va por la ruta TextToVideo A PROPÓSITO: la de
+      // TextToSpeech de Wiro decodifica como base64 la URL del audio y guarda basura (probado el
+      // 22-12-2026); la de vídeo copia bien la URL (un MP3) a su CDN. Asíncrona, como el vídeo.
+      const ref = job.reference_audio_urls?.[0];
+      if (!ref) throw new Error("Narración con voz clonada sin muestra de referencia (reference_audio_urls)");
+      route = "model/TextToVideo";
+      body = {
+        config: { provider: "wiroai", model: "wiroai_dynamic" },
+        asynchronous_method: true,
+        router_model: VOICE_CLONE_TTS_ROUTER_MODEL,
+        model: VOICE_CLONE_TTS_ROUTER_MODEL,
+        prompt: job.prompt,
+        // `reference_audios` (Vulcano lo pasa a `inputAudio` de Wiro). NO `audio`: por HTTP no se traduce,
+        // XTTS se queda sin muestra y Wiro falla con pexit=1 (el MCP sí lo traduce; probado el 22-12-2026).
+        reference_audios: [ref],
+        extra_params: { language: xttsLanguage(job.language_code), temp: VOICE_CLONE_TTS_TEMP },
+      };
+    } else if (model === "grok_tts" || provider === "grok") {
+      // TTS de Grok (xAI): config.provider="grok", config.model="grok_tts"
+      route = "model/TextToSpeech";
+      body = {
+        config: { provider: "grok", model: "grok_tts" },
+        prompt: job.prompt,
+        ...(job.voiceId ? { id: job.voiceId } : {}),
+        ...(job.language_code ? { language_code: job.language_code } : {}),
+      };
+    } else {
+      // TTS de ElevenLabs
+      route = "model/TextToSpeech";
+      body = buildTtsBody(job);
+    }
+
+    const result = await callVulcano(route, body);
+
+    // Música y voz clonada son ASÍNCRONAS; el resto de TTS y los efectos, SÍNCRONOS.
+    if (model === "music_v2_5" || model === VOICE_CLONE_TTS_MODEL) {
+      const asyncId = result.async_job_struct?.id;
+      if (asyncId) return { extId: String(asyncId), cost: result.usage?.total_cost };
+      // Por si Vulcano devolviera el audio directamente: se trata como síncrono.
+      const direct = resultUrlFromContent(result.content);
+      if (direct) {
+        const c = typeof result.usage?.total_cost === "number" ? result.usage.total_cost : undefined;
+        return { extId: `sync:${c ?? ""}:${direct}`, cost: c };
+      }
+      throw new Error(`Vulcano no devolvió async_job_struct.id ni audio para ${model === "music_v2_5" ? "la música" : "la narración"} (claves:${Object.keys(result ?? {}).join(", ")})`);
+    }
+
+    // TTS y efectos: síncronos.
     const url = result.content;
     if (typeof url !== "string" || !url.startsWith("http")) {
       throw new Error("Vulcano no devolvió la URL del audio");
@@ -555,13 +684,9 @@ export class VulcanoAudioProvider implements AudioProvider {
     const result = await callVulcano("tool/get_async_response", {
       result: { async_job_struct: { id: vulcanoAsyncId(extId) } },
     });
-    if (result.status === "error") {
-      return { status: "failed", error: String(result.reason ?? result.detail ?? "Error desconocido (Vulcano)") };
-    }
-    if (typeof result.content === "string" && result.content.startsWith("http")) {
-      return { status: "done", url: result.content, cost: result.usage?.total_cost };
-    }
-    return { status: "running" };
+    // Mismo intérprete que vídeo/imagen: reconoce también `content.audios[{media}]` de Eleven Music
+    // (antes solo una URL en texto y la música se quedaba en «running» para siempre, 21-12-2026).
+    return pollResultFromVulcano(result);
   }
 }
 

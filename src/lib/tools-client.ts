@@ -66,6 +66,8 @@ export async function runToolWithConfirm(
 
     const chosen = options.find((o) => o.id === chosenId);
     if (!chosen) return { status: "error", message: "Opción no reconocida." };
+    // «No» (u otra opción que no cambia nada): repetir la comprobación daría el mismo diálogo otra vez.
+    if (Object.keys(chosen.input_patch ?? {}).length === 0) return { status: "error", code: "cancelled", message: "Cancelado por el usuario." };
     current = { ...current, ...chosen.input_patch };
   }
   return { status: "error", message: "Demasiadas confirmaciones encadenadas; inténtalo de nuevo." };

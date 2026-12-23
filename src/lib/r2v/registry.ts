@@ -34,6 +34,12 @@ export interface R2VRefRule {
   /** Solo audio: duración máxima SUMANDO todas las referencias (s). Seedance 2.5: ~30 s. */
   maxTotalSeconds?: number;
   /**
+   * Solo audio: mandar la MUESTRA COMPLETA de la voz (20-30 s) en vez del recorte de ≤ 8 s. Más voz de
+   * referencia = voz más fiel y estable entre clips. Solo en modelos sin tope de duración conocido
+   * (Muse); en el resto se queda el recorte.
+   */
+  fullSample?: boolean;
+  /**
    * Solo transporte `vulcano_wiro`: `"extra_params"` = `field` es el nombre NATIVO del parámetro en Wiro
    * (p. ej. `inputImageReference` de Kling/MAGI, `inputAll` de Kling) y la lista de URLs viaja en
    * `extra_params[field]`, porque el driver de Vulcano solo traduce `reference_images` → `inputImage` y
@@ -42,6 +48,21 @@ export interface R2VRefRule {
    */
   via?: "extra_params";
 }
+
+/**
+ * Forma de enviar el fotograma inicial de un "continue":
+ * - `"image"`: campo nativo de fotograma inicial de la petición (`image` de Vulcano → ImageToVideo), junto
+ *   a las referencias. Solo donde el proveedor admite las dos cosas a la vez (OpenRouter `frame_images`).
+ * - `"image_tagged"`: el fotograma ocupa la PRIMERA etiqueta (`<IMAGE_0>`) y las referencias empiezan en
+ *   la siguiente (Grok por la API directa de xAI). Lo resuelve el compilador.
+ * - `"in_refs"`: el fotograma va DETRÁS de las referencias (sin mover sus etiquetas) y el prompt dice
+ *   «<etiqueta> is the first frame of the video». Para modelos sin campo de primer fotograma: en Wiro, el
+ *   ImageToVideo de Vulcano solo manda `image` → `inputImage` y deja fuera las referencias, y Muse falla
+ *   con pexit=1 si se combinan (22/23-12-2026).
+ * - `"wiro_input_image"`: Wiro con referencias en un campo propio (`inputImageReference` de Kling/MAGI-2):
+ *   `inputImage` ES el primer fotograma y va en `extra_params`, por TextToVideo (como Start & end frame).
+ */
+export type FirstFrameMode = "image" | "image_tagged" | "in_refs" | "wiro_input_image";
 
 export interface R2VModelEntry {
   id: string;
@@ -52,8 +73,17 @@ export interface R2VModelEntry {
   audio?: R2VRefRule;
   video?: R2VRefRule;
   maxTotalRefs?: number;
-  /** true = una imagen de primer fotograma explícita ocupa el índice 0; las referencias empiezan en 1. */
-  supportsFirstFrame?: boolean;
+  /**
+   * Cómo viaja el FOTOGRAMA INICIAL de un plano "continue" (el último fotograma del clip anterior). Si
+   * falta, lo decide el transporte (ver `defaultFirstFrameMode`). Ver `FirstFrameMode`.
+   */
+  firstFrame?: FirstFrameMode;
+  /**
+   * Prueba de pago en la que un "continue" con esta forma salió bien (fecha y clip). Solo cuenta para
+   * `"image"`: sin verificar, `effectiveFirstFrameMode` manda el fotograma detrás de las referencias,
+   * que es la forma que funciona en cualquier modelo con varias imágenes.
+   */
+  firstFrameVerified?: string;
   /**
    * Documentación (no cambia el payload): el modelo admite primer + último fotograma (Start & end
    * frame: `image` + `last_frame` de ImageToVideo). Las referencias de imagen y voz van SIEMPRE, también
@@ -92,7 +122,7 @@ const GROK_IMAGINE_15_XAI: R2VModelEntry = {
   endpoint: "https://api.x.ai/v1/videos/generations",
   image: { field: "reference_images", template: "<IMAGE_{n}>", start: 0, max: 14, format: "url_object" },
   audio: { field: "reference_audios", template: "<AUDIO_{n}>", start: 0, max: 3, format: "voice_id" },
-  supportsFirstFrame: true, // `image` (primer fotograma) ocupa <IMAGE_0>; las referencias pasan a empezar en <IMAGE_1>.
+  firstFrame: "image_tagged", // `image` (primer fotograma) ocupa <IMAGE_0>; las referencias pasan a empezar en <IMAGE_1>.
   durations: { min: 1, max: 15 }, // La guía R2V documenta hasta 15s con referencias; el esquema REST general permite 1-15.
   resolutions: ["480p", "720p", "1080p"],
   aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"],
@@ -135,7 +165,6 @@ const GROK_IMAGINE_15_VULCANO: R2VModelEntry = {
   endpoint: "vulcano:grok/grok_imagine_video_15",
   image: { field: "reference_images", template: "<IMAGE_{n}>", start: 0, max: 14, format: "url" },
   audio: { field: "reference_audios", template: "<AUDIO_{n}>", start: 0, max: 3, format: "voice_id" },
-  supportsFirstFrame: false, // el fotograma inicial va en `image` (body de Vulcano), separado de reference_images; el adapter lo maneja.
   firstLastFrame: true, // image + last_frame en ImageToVideo (guía de Vulcano, probado por Vulcano)
   durations: { min: 1, max: 15 },
   resolutions: ["480p", "720p", "1080p"],
@@ -313,7 +342,6 @@ const SEEDANCE_25_VULCANO_WIRO: R2VModelEntry = {
   endpoint: "vulcano:wiroai_dynamic/bytedance/seedance-2-5-reference",
   image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 30, format: "url" },
   audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
-  supportsFirstFrame: false, // el fotograma inicial va en `image` (body Vulcano), separado de reference_images.
   firstLastFrame: false, // `inputImage` son referencias; sin `inputImageLast` en su esquema.
   durations: { min: 4, max: 30 }, // Wiro: 4-30s (min real del modelo, ver SEEDANCE_25_WIRO_DIRECT).
   resolutions: ["720p", "480p", "1080p"],
@@ -347,7 +375,6 @@ const SEEDANCE_25_VULCANO_OPENROUTER: R2VModelEntry = {
   // `reference_images`: la guía no lo lista, pero la prueba de pago del 15-12-2026 confirma que el
   // modelo las usa. Sin regla de imagen el compilador caería al flujo antiguo y no mandaría ni la voz.
   image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 9, format: "url" },
-  supportsFirstFrame: false,
   firstLastFrame: true, // supported_frame_images: first_frame, last_frame
   audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 10, format: "url", maxTotalSeconds: 30 },
   durations: { min: 4, max: 30 }, // Mismo modelo real que SEEDANCE_25_WIRO_DIRECT: duración 4-30s.
@@ -433,7 +460,6 @@ const SEEDANCE_25_FLASH_VULCANO_WIRO: R2VModelEntry = {
   endpoint: "vulcano:wiroai_dynamic/bytedance/seedance-v2-5-flash-reference",
   image: { field: "reference_images", template: "[Image {n}]", start: 1, max: 10, format: "url" },
   audio: { field: "reference_audios", template: "[Audio {n}]", start: 1, max: 5, format: "url", maxTotalSeconds: 30 },
-  supportsFirstFrame: false,
   firstLastFrame: false, // `inputImage` son referencias; no tiene `inputImageLast`.
   durations: { min: 4, max: 30 },
   resolutions: ["480p", "720p"], // minúscula (bytedance/*)
@@ -454,7 +480,6 @@ const MINIMAX_H3_R2V_VULCANO_WIRO: R2VModelEntry = {
   image: { field: "reference_images", template: "Image {n}", start: 1, max: 9, format: "url" },
   audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 3, format: "url", maxTotalSeconds: 15 },
   maxTotalRefs: 12, // imágenes + vídeos + audios
-  supportsFirstFrame: false,
   firstLastFrame: false,
   durations: { min: 5, max: 15 },
   resolutions: ["480p", "768p"], // Wiro los pide en MAYÚSCULA (480P/768P): lo hace applyVideoProviderParams.
@@ -474,7 +499,7 @@ const HAPPYWAN_R2V_VULCANO_WIRO: R2VModelEntry = {
   endpoint: "vulcano:wiroai_dynamic/alibaba/happywan-r2v",
   image: { field: "reference_images", template: "Image {n}", start: 1, max: 50, format: "url" },
   audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 10, format: "url" },
-  supportsFirstFrame: false,
+  firstFrame: "in_refs", // "continue": el fotograma anterior va detrás de las referencias («Image N is the first frame»).
   firstLastFrame: false, // no tiene parámetro de primer/último fotograma: `inputImage` son referencias.
   durations: { min: 2, max: 45 },
   resolutions: ["480p", "720p", "1080p"], // MAYÚSCULA en Wiro (480P…)
@@ -495,7 +520,6 @@ const WAN_30_R2V_VULCANO_WIRO: R2VModelEntry = {
   endpoint: "vulcano:wiroai_dynamic/alibaba/wan-3-0-r2v",
   image: { field: "reference_images", template: "Image {n}", start: 1, max: 10, format: "url" },
   audio: { field: "reference_audios", template: "Audio {n}", start: 1, max: 5, format: "url", maxTotalSeconds: 15 },
-  supportsFirstFrame: false,
   firstLastFrame: false,
   durations: { min: 2, max: 30 },
   resolutions: ["480p", "720p", "1080p"],
@@ -522,7 +546,6 @@ const KLING_V4_REF_VULCANO_WIRO: R2VModelEntry = {
   // Wiro con «Task failed with pexit=1» (dos intentos el 16-12-2026 con 3 clips MP3 de 5,8-7,2 s de un
   // solo hablante; el mismo plano sin voces sale bien). Tercer fallo igual el 17-12-2026 en Start & end
   // frame con solo inputImage + inputImageLast + inputAll (sin referencias). La voz se describe en el prompt.
-  supportsFirstFrame: false,
   // inputImage + inputImageLast. Sin referencias (1.ª prueba, 16-12-2026) respetó inicio y final; CON
   // referencias (2.ª, dos intentos) llega al final pero no abre en el inicio → no se ofrece.
   firstLastFrame: false,
@@ -547,7 +570,6 @@ const KLING_V4_FLASH_REF_VULCANO_WIRO: R2VModelEntry = {
   transport: "vulcano_wiro",
   endpoint: "vulcano:wiroai_dynamic/klingai/kling-v4-flash-reference",
   image: { field: "inputImageReference", template: "@image_{n}", start: 1, max: 10, format: "url", via: "extra_params" },
-  supportsFirstFrame: false,
   firstLastFrame: false, // solo primer fotograma (inputImage), sin inputImageLast
   framesTaggedAfterRefs: "first", // «reference images first, then the first frame»
   durations: { min: 3, max: 20 },
@@ -572,7 +594,6 @@ const MAGI_2_VULCANO_WIRO: R2VModelEntry = {
   endpoint: "vulcano:wiroai_dynamic/sandai/magi-2",
   image: { field: "inputImageReference", template: "@Image{n}", start: 1, max: 10, format: "url", via: "extra_params" },
   audio: { field: "inputAudio", template: "@Audio{n}", start: 1, max: 5, format: "url", via: "extra_params" },
-  supportsFirstFrame: false,
   // Sin referencias (ImageToVideo, 1.ª prueba del 16-12-2026) el último fotograma no se respetaba; con
   // referencias (TextToVideo con inputImage/inputImageLast en extra_params, 2.ª prueba) respetó inicio y final.
   firstLastFrame: true,
@@ -585,6 +606,34 @@ const MAGI_2_VULCANO_WIRO: R2VModelEntry = {
   verified: true,
   verifiedSources: ["https://wiro.ai/models/sandai/magi-2/llms.txt", "Prueba Dedalo 16-12-2026 (Ep. 1 · clip 2 de «Guardianes del Santuario»: 4 imágenes + 3 voces, Omni Reference y Start & end frame)"],
   notes: "Hasta 10 imágenes y 5 audios de referencia. generateAudio por defecto true (mismo precio).",
+};
+
+/**
+ * Meta Muse Video 2 (Wiro): referencias en `inputImage` (hasta 20) y voces en `inputAudio` (hasta 5),
+ * citadas `@Image1`/`@Audio1`. Viajan por los campos comunes de Vulcano (`reference_images` →
+ * `inputImage`, `reference_audios` → `inputAudio`): el MCP rechaza listas en extra_params. Probado
+ * de pago el 22-12-2026: 4 s a 720p = 0,32 USD, ficha fiel, diálogo en español y efectos en sincronía.
+ */
+const MUSE_VIDEO_2_VULCANO_WIRO: R2VModelEntry = {
+  id: "muse_video_2_vulcano_wiro",
+  label: "Meta Muse Video 2 (Vulcano · wiroai_dynamic)",
+  transport: "vulcano_wiro",
+  endpoint: "vulcano:wiroai_dynamic/meta/muse-video-2",
+  image: { field: "reference_images", template: "@Image{n}", start: 1, max: 20, format: "url" },
+  audio: { field: "reference_audios", template: "@Audio{n}", start: 1, max: 5, format: "url", fullSample: true },
+  // Wiro: «inputImage: up to 20 images of people, products, places, a style or the first frame». El
+  // fotograma anterior va detrás de las referencias y el prompt dice cuál es (no en `image`: pexit=1).
+  firstFrame: "in_refs",
+  firstFrameVerified: "23-12-2026: clips 18 y 1, 7, 8, 9 del E1 de «Fuera de su tiempo» (abren en el último fotograma del anterior)",
+  firstLastFrame: false, // sin `inputImageLast` en su esquema.
+  durations: { min: 4, max: 30 },
+  resolutions: ["720p"], // 1080p se llama «1080p-wiro»: no se ofrece.
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+  defaults: { router_model: "meta/muse-video-2", generate_audio: true },
+  pricePerSecond: 0.08,
+  verified: true,
+  verifiedSources: ["https://wiro.ai/models/meta/muse-video-2/llms.txt", "Prueba Dedalo 22-12-2026 (Kael, 4 s, 1 imagen + 1 voz)"],
+  notes: "Hasta 20 imágenes y 5 audios de referencia. Las frases van entre comillas y con el nombre de quien habla.",
 };
 
 const OR_REF_NOTE =
@@ -605,6 +654,9 @@ function openRouterEntry(e: {
   notes?: string;
   /** false si la prueba de pago mostró que el último fotograma no se respeta. */
   firstLastFrame?: boolean;
+  /** Forma del fotograma inicial en "continue" (por defecto `"image"`: `frame_images` de OpenRouter). */
+  firstFrame?: FirstFrameMode;
+  firstFrameVerified?: string;
 }): R2VModelEntry {
   return {
     id: e.id,
@@ -613,8 +665,9 @@ function openRouterEntry(e: {
     endpoint: `vulcano:openrouter_dynamic/${e.routerModel}`,
     image: { field: "reference_images", template: e.imageTag, start: 1, max: e.imageMax, format: "url" },
     audio: { field: "reference_audios", template: e.audioTag, start: 1, max: e.audioMax, format: "url", ...(e.audioTotal ? { maxTotalSeconds: e.audioTotal } : {}) },
-    supportsFirstFrame: false,
     firstLastFrame: e.firstLastFrame ?? true, // supported_frame_images: first_frame, last_frame
+    ...(e.firstFrame ? { firstFrame: e.firstFrame } : {}),
+    ...(e.firstFrameVerified ? { firstFrameVerified: e.firstFrameVerified } : {}),
     durations: e.durations,
     resolutions: e.resolutions,
     aspectRatios: ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
@@ -655,6 +708,8 @@ const HAILUO_3_VULCANO_OPENROUTER = openRouterEntry({
   id: "hailuo_3_vulcano_openrouter", label: "MiniMax Hailuo 3 (Vulcano · openrouter_dynamic)",
   routerModel: "minimax/hailuo-3", imageTag: "Image {n}", audioTag: "Audio {n}", imageMax: 9, audioMax: 3, audioTotal: 15,
   durations: { min: 5, max: 15 }, resolutions: ["2K"], firstLastFrame: false,
+  // «do not support frame_images and input_references in the same request»: el inicio va con las referencias.
+  firstFrame: "in_refs",
   notes: "Solo 2K; 0,04 USD por imagen de referencia además de 0,13 USD/s. Start & end frame con referencias rechazado por OpenRouter (16-12-2026): «MiniMax Hailuo video generations do not support frame_images and input_references in the same request». Tampoco sin imágenes y solo con las voces (16-12-2026): Vulcano manda reference_audios como input_references de audio, y OpenRouter rechaza igual cualquier referencia junto a los fotogramas.",
 });
 // Wan (Alibaba) en OpenRouter: convenio y límites de sus fichas R2V en Wiro.
@@ -690,6 +745,7 @@ export const R2V_REGISTRY: Record<string, R2VModelEntry> = {
   [KLING_V4_REF_VULCANO_WIRO.id]: KLING_V4_REF_VULCANO_WIRO,
   [KLING_V4_FLASH_REF_VULCANO_WIRO.id]: KLING_V4_FLASH_REF_VULCANO_WIRO,
   [MAGI_2_VULCANO_WIRO.id]: MAGI_2_VULCANO_WIRO,
+  [MUSE_VIDEO_2_VULCANO_WIRO.id]: MUSE_VIDEO_2_VULCANO_WIRO,
   [SEEDANCE_25_FLASH_VULCANO_OPENROUTER.id]: SEEDANCE_25_FLASH_VULCANO_OPENROUTER,
   [SEEDANCE_20_VULCANO_OPENROUTER.id]: SEEDANCE_20_VULCANO_OPENROUTER,
   [SEEDANCE_20_FAST_VULCANO_OPENROUTER.id]: SEEDANCE_20_FAST_VULCANO_OPENROUTER,
@@ -823,4 +879,40 @@ export function findR2VEntryByNativeModel(opts: {
     (e) => e.defaults?.model === nativeModel || e.defaults?.router_model === nativeModel,
   );
   return match ? resolveEntryForTransport(match) : null;
+}
+
+/**
+ * Forma por defecto del fotograma inicial según el transporte, si la entrada no la fija:
+ * - Grok por xAI directo: `image_tagged` (`<IMAGE_0>`).
+ * - Wiro con referencias en campo propio (`via: "extra_params"`, Kling/MAGI-2): `wiro_input_image`.
+ * - Wiro con referencias en `inputImage` (Seedance, MiniMax, Wan, HappyWan, Muse): `in_refs`, porque el
+ *   ImageToVideo de Vulcano por Wiro solo lleva `image`, no las referencias.
+ * - Resto (OpenRouter, Grok e ImageRouter por Vulcano): `image`.
+ */
+export function defaultFirstFrameMode(entry: R2VModelEntry): FirstFrameMode {
+  if (entry.firstFrame) return entry.firstFrame;
+  if (entry.transport === "xai_direct") return "image_tagged";
+  if (entry.transport === "vulcano_wiro" || entry.transport === "wiro_direct") {
+    return entry.image?.via === "extra_params" ? "wiro_input_image" : "in_refs";
+  }
+  return "image";
+}
+
+/** ¿Cabe el fotograma como una imagen más detrás de las referencias? ImageRouter solo usa la primera. */
+export function canSendFirstFrameInRefs(entry: R2VModelEntry): boolean {
+  if (!entry.image) return false;
+  if (entry.transport === "vulcano_imagerouter" || entry.transport === "imagerouter" || entry.transport === "xai_direct") return false;
+  return (entry.image.max ?? Infinity) >= 2;
+}
+
+/**
+ * Forma EFECTIVA del fotograma inicial de un "continue". `"image"` sin `firstFrameVerified` pasa a
+ * `"in_refs"` si cabe (forma segura); `override: "in_refs"` es el reintento automático tras un fallo del
+ * proveedor con el fotograma en su campo propio (ver `jobs/first-frame-fallback.ts`).
+ */
+export function effectiveFirstFrameMode(entry: R2VModelEntry, override?: FirstFrameMode | null): FirstFrameMode {
+  const base = defaultFirstFrameMode(entry);
+  if (override === "in_refs" && canSendFirstFrameInRefs(entry)) return "in_refs";
+  if (base === "image" && !entry.firstFrameVerified && canSendFirstFrameInRefs(entry)) return "in_refs";
+  return base;
 }

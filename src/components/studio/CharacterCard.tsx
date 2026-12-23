@@ -75,6 +75,13 @@ export function CharacterCard({ c }: { c: Character }) {
   const voiceSampleUrl = voice?.sample_url ?? null;
   const updateVoice = (patch: Partial<NonNullable<Character["voice"]>>) => update({ voice: { ...(voice ?? {}), ...patch } });
   const voiceDesign = voice?.design ?? null;
+  // Las muestras de Voice Design son URLs temporales de Vulcano (`Expires=` en segundos): pasado ese
+  // momento devuelven 403 y el reproductor se queda mudo. La voz elegida ya está copiada a S3 (arriba).
+  const [nowS] = useState(() => Math.floor(Date.now() / 1000));
+  const previewExpired = (url: string) => {
+    const m = /[?&]Expires=(\d+)/.exec(url);
+    return !!m && Number(m[1]) < nowS;
+  };
   const [choosingPreview, setChoosingPreview] = useState<number | null>(null);
   const chooseVoicePreview = async (preview: number) => {
     setChoosingPreview(preview);
@@ -144,7 +151,7 @@ export function CharacterCard({ c }: { c: Character }) {
           </button>
         </div>
         {/* Línea propia a todo el ancho: con un ancho fijo pequeño el navegador esconde el play. */}
-        <audio controls preload="none" className="h-7 w-full" src={preview.url} onPlay={(e) => pauseOtherPreviews(e.currentTarget)} />
+        <audio controls preload="metadata" className="h-7 w-full" src={preview.url} onPlay={(e) => pauseOtherPreviews(e.currentTarget)} />
       </div>
     );
   };
@@ -266,7 +273,7 @@ export function CharacterCard({ c }: { c: Character }) {
             {voiceSampleUrl ? (
               <div className="space-y-0.5">
                 <div className="text-[10px] text-muted-foreground">Voz elegida</div>
-                <audio controls preload="none" src={voiceSampleUrl} className="h-8 w-full" />
+                <audio controls preload="metadata" src={voiceSampleUrl} className="h-8 w-full" />
               </div>
             ) : (
               <div className="text-[10px] text-muted-foreground">Sin muestra de voz todavía.</div>
@@ -274,15 +281,25 @@ export function CharacterCard({ c }: { c: Character }) {
             {voiceDesign && voiceDesign.previews.length > 0 && (
               <div className="space-y-1">
                 <div className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Muestras (temporales)</div>
+                {voiceDesign.previews.every((p) => previewExpired(p.url)) && (
+                  <div className="text-[10px] text-muted-foreground">
+                    Estas muestras ya caducaron{voiceSampleUrl ? "; la voz elegida sigue guardada arriba." : "."} Para escuchar otras, regenera la muestra.
+                  </div>
+                )}
                 {voiceDesign.previews.map((p, idx) => {
                   const n = idx + 1;
                   const isChosen = voiceDesign.chosen_index === n;
+                  const expired = previewExpired(p.url);
                   return (
                     <div key={p.generated_voice_id || idx} className="flex items-center gap-1.5 rounded border border-border/40 px-1.5 py-1">
-                      <audio controls preload="none" className="h-6 flex-1" src={p.url} />
+                      {expired ? (
+                        <span className="h-6 flex-1 text-[10px] leading-6 text-muted-foreground">Muestra {n}: caducada</span>
+                      ) : (
+                        <audio controls preload="metadata" className="h-6 flex-1" src={p.url} />
+                      )}
                       <button
                         onClick={() => void chooseVoicePreview(n)}
-                        disabled={isChosen || choosingPreview != null}
+                        disabled={isChosen || expired || choosingPreview != null}
                         className="shrink-0 rounded border border-primary/60 px-1.5 py-0.5 text-[9px] text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {choosingPreview === n ? <Loader2 className="size-3 animate-spin" /> : isChosen ? "Elegida" : "Elegir"}
@@ -323,7 +340,7 @@ export function CharacterCard({ c }: { c: Character }) {
                   Actual: <strong className="text-foreground">{xaiCurrent.name}</strong> · {xaiCurrent.pitch}, {xaiCurrent.pace}, {xaiCurrent.expressiveness}, {xaiCurrent.energy}
                 </span>
                 <audio
-                  controls preload="none" className="h-7 w-full"
+                  controls preload="metadata" className="h-7 w-full"
                   src={xaiCurrent.previewUrl(seriesLanguage).url}
                   onPlay={(e) => pauseOtherPreviews(e.currentTarget)}
                 />

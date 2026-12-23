@@ -8,7 +8,7 @@
 import type { Character, Shot, StoryNode, SeriesGraph } from "@/lib/types";
 import { extractMentions, collectAliases, type AliasedElement } from "@/lib/elements/alias";
 import { characterRefImage, locationRefImage, shotLooksFor, characterLookSheet, isDefaultLook } from "@/lib/production";
-import { getR2VModel, transportForModel, providerIdForTransport, type R2VRefRule } from "@/lib/r2v/registry";
+import { defaultFirstFrameMode, getR2VModel, transportForModel, providerIdForTransport, type R2VRefRule } from "@/lib/r2v/registry";
 
 export type VoiceIssueReason = "model_no_audio_refs" | "no_voice_for_provider";
 
@@ -97,6 +97,35 @@ export function splitWarnings(all: ReferencePlanWarning[]): { warnings: Referenc
   const warnings = all.filter((w) => !HARD_BLOCKER_CODES.has(w.code));
   const blockers = all.filter((w) => HARD_BLOCKER_CODES.has(w.code));
   return { warnings, blockers };
+}
+
+/**
+ * Menciones + lo que el plano tiene FIJADO y la descripción no nombra con @: su localización
+ * (`shot.location_id`, delante de los objetos) y sus objetos (`shot.prop_ids`, al final).
+ * El lugar siempre está en cuadro (es el decorado) y los objetos fijados «aparecen en este plano»: sin su
+ * imagen el modelo los inventa. Pasó en el E1 (22-12-2026): 12 de 27 planos, casi todos primeros planos con
+ * «la forja» sin @, salieron sin la ficha del lugar (el plano 19 parecía rodado al aire libre tras un plano
+ * dentro de la forja), y el plano 25 sin la del medallón. Los PERSONAJES fijados sin nombrar siguen sin
+ * adjuntarse (decisión del 20-12-2026: no se habla de quien no sale).
+ */
+export function withShotLocation(graph: SeriesGraph, shot: Shot, mentions: string[]): string[] {
+  const out = [...mentions];
+  const has = (a: string) => out.some((m) => m.toLowerCase() === a);
+  const loc = shot.location_id ? graph.locations.find((l) => l.id === shot.location_id)?.alias?.toLowerCase() : null;
+  // El lugar va ANTES del primer objeto: Muse (Wiro) falló 3 de 3 veces con [personaje, objeto, lugar] y
+  // nunca con el lugar delante de los objetos (E1, plano 19, 22-12-2026).
+  if (loc && !has(loc)) {
+    const firstProp = out.findIndex((m) => graph.props.some((p) => p.alias?.toLowerCase() === m.toLowerCase()));
+    out.splice(firstProp >= 0 ? firstProp : out.length, 0, loc);
+  }
+  for (const pid of shot.prop_ids ?? []) {
+    const a = graph.props.find((p) => p.id === pid)?.alias?.toLowerCase();
+    if (a && !has(a)) out.push(a);
+  }
+  // Objetos al final, también los nombrados (el plano 19 nombraba @forja después del medallón): mismo orden
+  // relativo entre ellos y sin tocar el de personajes y lugares.
+  const isProp = (m: string) => graph.props.some((p) => p.alias?.toLowerCase() === m.toLowerCase());
+  return [...out.filter((m) => !isProp(m)), ...out.filter(isProp)];
 }
 
 /** Texto a escanear en busca de `@menciones`, en orden: descripción del plano + líneas de diálogo del plano. */
@@ -222,14 +251,14 @@ export function planShotReferences(opts: {
     return { items: [], warnings, blockers: [] }; // caso normal (fallback documentado), nunca un bloqueo.
   }
 
-  if (model.supportsFirstFrame && (shot.transition ?? "continue") === "continue") {
+  if (defaultFirstFrameMode(model) === "image_tagged" && (shot.transition ?? "continue") === "continue") {
     warnings.push({
       code: "first_frame_may_shift_tags",
       message: "Si este plano encadena con el fotograma final del anterior, ese fotograma ocupará el primer índice y las referencias siguientes se desplazan una posición.",
     });
   }
 
-  const mentions = extractMentions(shotMentionText(graph, shot));
+  const mentions = withShotLocation(graph, shot, extractMentions(shotMentionText(graph, shot)));
   const built = buildReferenceItems(graph, shot, mentions, model.image);
   const split = splitWarnings([...warnings, ...built.warnings]);
   return { items: built.items, warnings: split.warnings, blockers: split.blockers };

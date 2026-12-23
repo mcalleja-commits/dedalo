@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useStudio } from "@/lib/store";
 import { EditableText, FieldLabel, Section } from "./fields";
 import { ShotEditor } from "./ShotEditor";
-import { VideoPreview } from "./VideoPreview";
+import { MontageView } from "./MontageView";
+import { ScriptDocument } from "./ScriptDocument";
 import { Film, GitBranch, Trash2, Plus, Clapperboard, Maximize2, ArrowRight, ChevronDown, FileText, Sparkles, Loader2, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { estimateShotCost, type AllProviderCaps } from "@/lib/production";
@@ -119,44 +120,6 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
     }
   };
 
-  const mergeScene = async () => {
-    const clipsReady = shots.filter((s) => s.clip_video_url).length;
-    if (clipsReady === 0) {
-      alert("No hay clips generados para montar.");
-      return;
-    }
-    const ok = await askConfirm({
-      title: "Montar escena",
-      message: `Montar ${clipsReady} clips del nodo ${node.code} con FFmpeg?`,
-      confirmLabel: "Montar",
-    });
-    if (!ok) return;
-
-    // Encola job de merge
-    try {
-      const res = await fetch("/api/edit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entity: "job",
-          op: "create",
-          seriesId: graph.series.id,
-          data: {
-            kind: "merge",
-            node_id: node.id,
-            payload: {},
-          },
-        }),
-      });
-      const json = (await res.json()) as { ok: boolean; error?: string };
-      if (!json.ok) throw new Error(json.error || "Error encolando merge");
-
-      alert("Job de merge encolado. El tick procesará la concatenación con FFmpeg.");
-    } catch (error) {
-      alert(`Error: ${(error as Error).message}`);
-    }
-  };
-
   // Progreso de "Generar episodio": el servidor encola TODOS los jobs de golpe (generate_episode, la
   // misma tool que usa el Director); aquí solo miramos la cola (`useJobsPolling` la refresca cada
   // ~4s) para calcular "X de N" a partir de los jobs de vídeo de los planos encolados.
@@ -231,8 +194,19 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
             <FileText className="size-3.5 text-sky-400" />
             Guion
           </summary>
-          <div className={cn("mt-1 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/40 px-3 py-2 text-sm leading-relaxed text-foreground/90", wide ? "max-h-[720px] min-h-[360px]" : "max-h-[600px] min-h-[260px]")}>
-            {node.script || <span className="text-muted-foreground/60">Aún sin guion. El Director lo compondrá a partir de los guiones de los clips (compose_scene_from_shots).</span>}
+          <div className={cn("mt-1 overflow-auto rounded-md border border-border bg-background/40 px-4 py-3", wide ? "max-h-[720px] min-h-[360px]" : "max-h-[600px] min-h-[260px]")}>
+            {node.script ? (
+              <ScriptDocument
+                markdown={node.script}
+                names={Object.fromEntries(
+                  [...graph.characters, ...graph.locations, ...graph.props]
+                    .filter((e) => e.alias)
+                    .map((e) => [e.alias!.toLowerCase(), e.name]),
+                )}
+              />
+            ) : (
+              <span className="text-sm text-muted-foreground/60">Aún sin guion. El Director lo compondrá a partir de los guiones de los clips (compose_scene_from_shots).</span>
+            )}
           </div>
         </details>
         <div className="mt-2 text-[11px] text-muted-foreground">
@@ -352,28 +326,9 @@ export function NodeEditor({ node, wide = false }: { node: StoryNode; wide?: boo
         </Section>
       )}
 
-      {/* ── Clip final: el vídeo mergeado de todos los clips — SIEMPRE lo último ── */}
-      <Section icon={Clapperboard} title="Clip final de la escena" accent="border-l-primary" iconClass="text-primary" collapsible>
-        <div className="flex items-center gap-3">
-          {node.clip_video_url ? (
-            <VideoPreview src={node.clip_video_url} title={`${node.code} · ${node.title || "Clip final"}`} className="aspect-[9/16] w-20" />
-          ) : null}
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="text-[11px] text-muted-foreground/80">
-              {node.clip_video_url
-                ? "Vídeo montado con todos los clips de la escena. Pulsa la miniatura para verlo."
-                : "Aún no hay clip final. Genera los clips de los planos y móntalos para obtener el vídeo de la escena."}
-            </div>
-            {shots.some((s) => s.clip_video_url) && (
-              <button
-                onClick={mergeScene}
-                className="flex items-center justify-center gap-1.5 rounded-md border border-primary bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
-              >
-                <Clapperboard className="size-3.5" /> {node.clip_video_url ? "Volver a montar" : "Montar escena"} con FFmpeg
-              </button>
-            )}
-          </div>
-        </div>
+      {/* ── Montaje del episodio: línea de tiempo, audio, rótulos, render — SIEMPRE lo último ── */}
+      <Section icon={Film} title="Montaje del episodio" accent="border-l-purple-500" iconClass="text-purple-400" collapsible>
+        <MontageView node={node} />
       </Section>
     </div>
   );

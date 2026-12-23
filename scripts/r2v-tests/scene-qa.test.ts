@@ -90,3 +90,26 @@ const graph = makeGraph({ shots: [shot], characters: [maria], lines: [narration]
 }
 
 console.log("scene-qa: OK");
+
+// Corte dentro de la misma escena: el revisor también recibe el clip anterior (estado: gafas, casco…).
+{
+  const { prevForReview } = await import("@/lib/scene-qa");
+  const mk = (id: string, order: number, scene: string, transition: "cut" | "continue", location_id: string | null = null) =>
+    ({ id, node_id: "n", order_index: order, scene_id: scene, transition, location_id, last_frame_context: `fin de ${id}` }) as never;
+  const shots = [mk("a", 0, "S1", "cut"), mk("b", 1, "S1", "cut"), mk("c", 2, "S2", "cut"), mk("d", 3, "S2", "continue")];
+  const g = { shots, nodes: [{ id: "n", location_id: null }] } as never;
+  assert.equal(prevForReview(g, shots[0]), null, "primer clip: sin anterior");
+  assert.deepEqual(prevForReview(g, shots[1]), { shot: shots[0], cut: true, newScene: false }, "corte en la misma escena: hereda estado");
+  assert.equal(prevForReview(g, shots[2]), null, "corte a otra escena en otro lugar: no hereda");
+  assert.deepEqual(prevForReview(g, shots[3]), { shot: shots[2], cut: false }, "continue: hereda");
+  // Otra escena en el MISMO lugar (E2 de «Puño de Tormenta»: el cráter del clip 14 que el 13 no mostraba).
+  const arena = [mk("p13", 0, "S4", "cut", "arena"), mk("p14", 1, "S5", "cut", "arena"), mk("p15", 2, "S6", "cut", "palco")];
+  const g2 = { shots: arena, nodes: [{ id: "n", location_id: null }] } as never;
+  assert.deepEqual(prevForReview(g2, arena[1]), { shot: arena[0], cut: true, newScene: true }, "otra escena, mismo lugar: hereda el estado del lugar");
+  assert.equal(prevForReview(g2, arena[2]), null, "otra escena en otro lugar: no hereda");
+  // Lugar heredado del episodio cuando el plano no lo fija.
+  const byNode = [mk("x", 0, "S1", "cut"), mk("y", 1, "S2", "cut")];
+  const g3 = { shots: byNode, nodes: [{ id: "n", location_id: "arena" }] } as never;
+  assert.deepEqual(prevForReview(g3, byNode[1]), { shot: byNode[0], cut: true, newScene: true });
+  console.log("scene-qa: corte dentro de la escena revisa el estado del clip anterior OK");
+}

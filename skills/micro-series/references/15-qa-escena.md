@@ -27,7 +27,9 @@ Este documento sirve para dos cosas:
 ## Qué revisa el revisor de coherencia
 
 Lee el prompt tal cual se enviará (REFERENCES → … → CONSTRAINTS), las frases y el «así termina» del clip
-anterior. Busca:
+anterior. **Importante:** con `narration_mode: "montage"` o `null` (por defecto), la narración NO va en el
+clip (va en el montaje del episodio): el prompt no tendrá «VOICE-OVER» ni voces de narrador adjuntas, es
+lo esperado y NO es un error. Busca:
 
 1. **Contradicciones entre secciones** sobre lo que se VE. Ej.: SCENE dice «mar todavía azul oscuro al
    amanecer» y TIMELINE dice «el mar turquesa brilla». El modelo de vídeo intentará cumplir las dos y
@@ -38,16 +40,41 @@ anterior. Busca:
    no puede aparecer alguien que nunca entra, ni un encuadre al que la cámara no llega.
 4. **Continuidad con el clip anterior** (si el clip es "continue"): posiciones izquierda/centro/derecha,
    de pie o sentado, qué tiene cada uno en las manos, objetos contados, quién ha salido de cuadro.
+   **También tras un corte dentro de la misma escena:** el encuadre cambia, pero el estado no. El
+   vestuario y cómo se lleva (gafas puestas, subidas o colgando, casco, máscara, capucha), las heridas,
+   la suciedad, el sudor y los objetos en la mano siguen igual salvo que la acción de este clip los cambie
+   a la vista. Si cambian sin que pase nada, es un **blocker**. Ejemplo real: gafas bajadas sobre los ojos
+   en el clip 1 y «colgando al cuello» en el 2, con un corte y sin que Jack las toque.
+   **Y tras un cambio de escena en el mismo lugar**, si no ha pasado tiempo. Ahí sigue también el **estado
+   del lugar**: cráteres, grietas, destrozos, cosas rotas, caídas o movidas, fuego, humo. Lo grave es lo
+   **nuevo**: si este clip da por hecho algo que el anterior no muestra al terminar, nadie lo ha visto
+   pasar, y es un **blocker**. El arreglo va en el clip anterior: que su timeline lo cree a la vista y su
+   END STATE lo muestre. Ejemplo real: E2 de «Puño de Tormenta». El clip 13 acaba con el suelo del ring
+   entero y el 14 abre con un cráter en forma de rayo que no se ha formado en ningún clip.
+   Si un personaje con un accesorio que se pone y se quita sale en el plano y la descripción no dice dónde
+   lo lleva («gafas sobre los ojos», «subidas en la frente»), es un **warning**: decidirá la ficha.
+   Una mano o un brazo en primer término cuyo dueño queda fuera de cuadro o detrás es un **warning**:
+   parecerá de otra persona.
 5. **Personajes.** Quien actúa o habla en un tramo debe estar en la escena. Quien está en la escena y no
    hace nada en ningún tramo, avisa (se quedará quieto o hará cosas al azar).
 6. **Rasgos de identidad.** Colores de ojos, pelo, ropa: si la acción los nombra, deben coincidir con la
    escena; un efecto (destello, brillo) no debe cambiarlos.
 7. **Habla.** Cada frase en el tramo donde se dice que esa persona habla; quien habla en cuadro mueve la
    boca; la voz en off nadie la dice en cuadro; nadie habla con la boca tapada o llena sin decirlo.
+   **Narración fuera del clip:** con `narration_mode: "montage"` (por defecto), la narración NO va en el
+   prompt del clip (se añade en el montaje): no es un problema si falta «VOICE-OVER» ni si una frase de
+   narración no aparece en el prompt.
 8. **Cosas que no van en el clip.** Música, rótulos, títulos, subtítulos o texto en pantalla (van en el
    montaje); cortes o cambios de plano dentro de un clip.
 9. **Ambigüedad que el modelo resolverá mal.** «Se acerca» sin decir a quién, «la mesa» cuando hay dos,
    cantidades sin número («unos higos») cuando el clip siguiente las cuenta.
+10. **Estados que cambian durante el clip.** Si un tramo rompe, abre, enciende, mancha o mueve algo que
+   SCENE describe, SCENE debe decir el cambio y su segundo («una roca que Rai parte en dos en el segundo 2
+   y que queda partida hasta el final»). Si SCENE solo pinta el estado inicial («una roca gris enorme»), es
+   un **warning**: si el modelo corta a mitad de la toma, rehace la escena con la roca entera. Es **blocker**
+   en clips de más de 8 s. Lo mismo con lo que un tramo manda señalar o mirar («señala el estadio»): si
+   SCENE no lo pone visible desde el primer fotograma con su sitio en el cuadro, es **warning**, porque el
+   modelo recompone el plano para que quepa (caso real: clip 1 del E1 de «Puño de Tormenta», 14 s, Muse).
 
 ## Dónde se arregla cada sección
 
@@ -58,7 +85,7 @@ El `fix` siempre dice el **campo del clip** que hay que cambiar. Hay secciones q
 | SCENE | `description` del clip | Sí |
 | TIMELINE | `timeline` (tramos) | Sí |
 | END STATE | `last_frame_context` («así termina») | Sí |
-| DIALOGUE / VOICE-OVER | `lines` (texto y quién habla) | El texto y quién habla, sí. **Los segundos de cada frase los pone el compilador** según el tramo donde se dice que esa persona habla: si una frase no cabe en su tramo, alarga el tramo o acorta la frase |
+| DIALOGUE / VOICE-OVER | `lines` (texto y quién habla) | El texto y quién habla, sí. **Los segundos de cada frase los pone el compilador** según el tramo donde se dice que esa persona habla: si una frase no cabe en su tramo, alarga el tramo o acorta la frase. **Narración fuera del clip:** con `narration_mode: "montage"` o `null`, las líneas de narración NO van en el prompt del clip (se añaden en el montaje) |
 | CAMERA | `camera_motion` | Sí |
 | SOUND | `sound` | Sí |
 | START STATE | lo que **se ve en el último fotograma real** del clip anterior (o su «así termina» si aún no hay fotograma) | **No**: manda. Si choca con este clip, el arreglo es adaptar SCENE/TIMELINE de este clip a ese estado (o regenerar el anterior) |

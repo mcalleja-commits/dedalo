@@ -5,6 +5,9 @@
  *   - `DEDALO_MAX_BATCH_CLIPS` (por defecto 2): tope global de "clips" en curso entre TODOS los
  *     lotes. Un clip = fotograma + vídeo del mismo plano (cuentan como una sola unidad: si el
  *     fotograma de un plano ya está en curso, su vídeo puede arrancar sin ocupar un segundo hueco).
+ *   - `DEDALO_MAX_VIDEO_JOBS` (por defecto 1): tope global de VÍDEOS en curso (directos o de lote). El
+ *     proveedor (Wiro) da problemas de concurrencia: los clips se encolan todos, pero se generan de uno
+ *     en uno.
  *   - Los jobs sin `shot_id` de un lote (p. ej. el merge) no están sujetos al tope de clips: solo
  *     esperan sus dependencias.
  *
@@ -23,6 +26,11 @@ export function maxDirectJobs(): number {
 export function maxBatchClips(): number {
   const v = Number(process.env.DEDALO_MAX_BATCH_CLIPS);
   return Number.isFinite(v) && v > 0 ? v : 2;
+}
+
+export function maxVideoJobs(): number {
+  const v = Number(process.env.DEDALO_MAX_VIDEO_JOBS);
+  return Number.isFinite(v) && v > 0 ? v : 1;
 }
 
 function byOrder(a: Job, b: Job): number {
@@ -46,11 +54,21 @@ export function selectStartable(queuedReady: Job[], activeJobs: Job[]): Job[] {
   );
   let batchSlots = Math.max(0, maxBatchClips() - batchShotsInFlight.size);
 
+  let videoSlots = Math.max(0, maxVideoJobs() - activeJobs.filter((j) => j.kind === "video" && inFlight(j)).length);
+  /** Un vídeo solo arranca si queda hueco de vídeo (y lo ocupa). */
+  const takeVideo = (j: Job): boolean => {
+    if (j.kind !== "video") return true;
+    if (videoSlots <= 0) return false;
+    videoSlots--;
+    return true;
+  };
+
   const result: Job[] = [];
 
   const directQueued = queuedReady.filter((j) => !j.batch_id).sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const j of directQueued) {
     if (directSlots <= 0) break;
+    if (!takeVideo(j)) continue;
     result.push(j);
     directSlots--;
   }
@@ -63,10 +81,12 @@ export function selectStartable(queuedReady: Job[], activeJobs: Job[]): Job[] {
       continue;
     }
     if (batchShotsInFlight.has(j.shot_id)) {
+      if (!takeVideo(j)) continue;
       result.push(j); // su clip ya ocupaba hueco (p. ej. el vídeo de un plano cuyo fotograma ya corre)
       continue;
     }
     if (batchSlots > 0) {
+      if (!takeVideo(j)) continue;
       result.push(j);
       batchShotsInFlight.add(j.shot_id);
       batchSlots--;

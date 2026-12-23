@@ -147,7 +147,7 @@ const NO_R2V = "grok_imagine_video_15"; // modelo de Vulcano sin entrada en el r
     ["end", "END STATE:\nThe last frame of the clip shows: Maria smiles"],
     ["dialogue", 'Maria (the person from <IMAGE_1>) says: "Mira cuánta miel han producido."'],
     ["language", "Natural dialogue in Spanish from Spain."],
-    ["sound", "SOUND:\nSoft buzzing of bees. No background music."],
+    ["sound", "SOUND:\nSoft buzzing of bees. Sound effects synchronized with every visible action"],
     ["constraints", "No on-screen text, titles, subtitles, logos or watermarks."],
   ];
   let last = -1;
@@ -553,3 +553,85 @@ console.log("compiler 22: OK");
   assert.equal(t[0].start, 2.2, JSON.stringify(t));
 }
 console.log("compiler 23: OK");
+
+// 24) Continuity states: estados iniciales de personajes/objetos en START STATE.
+{
+  const shot = makeShot({
+    transition: "continue",
+    description: "@maria stands with the crown on her head.",
+    continuity_states: [
+      { ref: "maria", kind: "character", state: "corona en la cabeza" },
+      { ref: "espada", kind: "prop", state: "envainada en el cinturón" },
+    ],
+  });
+  const graph = makeGraph({ shots: [shot] });
+  const compiled = compileShot({ graph, node, shot, lines: [], modelId: GROK_VULCANO, previousShotLastFrameUrl: "https://x/prev.png" });
+  assert.ok(compiled.prompt.includes("START STATE"));
+  assert.ok(compiled.prompt.includes("Initial states at the start of the clip: Maria: corona en la cabeza; espada: envainada en el cinturón"));
+}
+console.log("compiler 24: OK");
+
+// 25) Narration mode \"montage\": la narración NO va en el clip, solo el diálogo en cuadro.
+{
+  const shot = makeShot({ description: "@maria smiles." });
+  const lineDialogue = makeLine({ id: "line_d", character_id: maria.id, text: "Mira cuánta miel." });
+  const lineNarration = makeLine({ id: "line_n", kind: "narration", character_id: beekeeper.id, text: "Había muchas abejas ese año." });
+  const graphMontage = makeGraph({ shots: [shot], lines: [lineDialogue, lineNarration] });
+  graphMontage.series.production_settings = {
+    provider: "wiroai",
+    model: "wiroai_dynamic",
+    resolution: "720p",
+    aspect_ratio: "9:16",
+    soundtrack: { enabled: true },
+    narration_mode: "montage",
+  };
+  const compiledMontage = compileShot({ graph: graphMontage, node, shot, lines: [lineDialogue, lineNarration], modelId: GROK_VULCANO });
+  assert.ok(compiledMontage.prompt.includes("Mira cuánta miel"), "el diálogo debe estar en el prompt");
+  assert.ok(!compiledMontage.prompt.includes("Había muchas abejas ese año"), "la narración NO debe estar en el prompt con narration_mode:montage");
+  // Con 1 línea, lineTimings devuelve null (sin turnos), así que line_timings queda vacío.
+  assert.equal(compiledMontage.line_timings.length, 0, `con 1 línea no hay turnos (tiene ${compiledMontage.line_timings.length})`);
+
+  // Con narration_mode \"clip\", sí va.
+  const graphClip = makeGraph({ shots: [shot], lines: [lineDialogue, lineNarration] });
+  graphClip.series.production_settings = {
+    provider: "wiroai",
+    model: "wiroai_dynamic",
+    resolution: "720p",
+    aspect_ratio: "9:16",
+    soundtrack: { enabled: true },
+    narration_mode: "clip",
+  };
+  const compiledClip = compileShot({ graph: graphClip, node, shot, lines: [lineDialogue, lineNarration], modelId: GROK_VULCANO });
+  assert.ok(compiledClip.prompt.includes("Había muchas abejas ese año"), "la narración debe estar con narration_mode:clip");
+  assert.equal(compiledClip.line_timings.length, 2, "diálogo y narración deben tener timing");
+}
+console.log("compiler 25: OK");
+
+console.log("✓ Todos los tests de compiler.ts pasaron (incluyendo continuity_states y narration_mode).");
+
+
+// La localización del plano va siempre como referencia, aunque la descripción no la nombre con @ (E1,
+// 22-12-2026: el plano 19 sin la ficha de la forja salió «al aire libre»). Al final, sin mover las demás.
+{
+  const shot = makeShot({ description: "Close-up of @maria, looking left, in the warm light of the apiary.", location_id: "loc_apiary" });
+  const graph = makeGraph({ shots: [shot] });
+  const compiled = compileShot({ graph, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.deepEqual(compiled.refs.map((r) => r.alias), ["maria", "apiary"], "maria primero, la localización al final");
+  assert.ok((compiled.payload.reference_images as unknown[]).length === 2, "se envían las dos imágenes");
+  assert.ok(/Apiary/.test(compiled.prompt) && /architecture, layout and landmarks/.test(compiled.prompt), "el prompt dice qué es esa imagen");
+  // Si ya la nombra, no se duplica; sin location_id, nada cambia.
+  const named = makeShot({ description: "@maria walks through @apiary.", location_id: "loc_apiary" });
+  assert.equal(compileShot({ graph: makeGraph({ shots: [named] }), node, shot: named, lines: [], modelId: SEEDANCE_WIRO }).refs.filter((r) => r.alias === "apiary").length, 1);
+  const noLoc = makeShot({ description: "Close-up of @maria." });
+  assert.deepEqual(compileShot({ graph: makeGraph({ shots: [noLoc] }), node, shot: noLoc, lines: [], modelId: SEEDANCE_WIRO }).refs.map((r) => r.alias), ["maria"]);
+  // Objetos fijados en el plano (prop_ids) sin @: también van (E1, plano 25 sin la ficha del medallón).
+  const withProp = makeShot({ description: "Close-up of @maria holding the smoker.", prop_ids: ["prop_smoker"], location_id: "loc_apiary" });
+  assert.deepEqual(compileShot({ graph: makeGraph({ shots: [withProp] }), node, shot: withProp, lines: [], modelId: SEEDANCE_WIRO }).refs.map((r) => r.alias), ["maria", "apiary", "smoker"]);
+  // Con un objeto nombrado, el lugar añadido va delante de él (orden que Muse acepta).
+  const propNamed = makeShot({ description: "Close-up of @maria holding @smoker.", location_id: "loc_apiary" });
+  assert.deepEqual(compileShot({ graph: makeGraph({ shots: [propNamed] }), node, shot: propNamed, lines: [], modelId: SEEDANCE_WIRO }).refs.map((r) => r.alias), ["maria", "apiary", "smoker"]);
+  // Aunque el texto nombre el lugar DESPUÉS del objeto, el objeto va detrás.
+  const late = makeShot({ description: "@maria holds @smoker in @apiary." });
+  assert.deepEqual(compileShot({ graph: makeGraph({ shots: [late] }), node, shot: late, lines: [], modelId: SEEDANCE_WIRO }).refs.map((r) => r.alias), ["maria", "apiary", "smoker"]);
+  console.log("✓ la localización y los objetos del plano viajan siempre como referencia");
+}

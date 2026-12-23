@@ -81,6 +81,13 @@ async function postProcessVideo(repo: Repo, deps: PersistDeps, job: Job, url: st
   if (lastFrameUrl) {
     await repo.updateShot(job.shot_id, { last_frame_url: lastFrameUrl });
   }
+  // Cortes escondidos (gratis, sin IA): si el modelo cortó a mitad de la toma, la tarjeta del plano avisa.
+  const cuts = deps.detectHiddenCuts ? await deps.detectHiddenCuts(url).catch(() => null) : null;
+  if (cuts) {
+    // Sin la columna (MySQL sin la migración 0015) no se rompe el clip ya guardado.
+    await repo.updateShot(job.shot_id, { clip_cut_check: { clip_url: url, cuts_at: cuts, checked_at: nowIso() } }).catch(() => {});
+    if (cuts.length > 0) console.warn(`[jobs] ${job.label ?? job.id}: posible corte escondido en ${cuts.map((c) => `${c} s`).join(", ")}`);
+  }
   const shots = await repo.listShots(job.series_id);
   const shot = shots.find((s) => s.id === job.shot_id);
   if (shot) await deps.applyContinuity(repo, job.series_id, shot.node_id);

@@ -13,6 +13,8 @@ async function resolveWithTsFallback(specifier, context, nextResolve) {
     return await nextResolve(specifier, context);
   } catch (err) {
     if (err && err.code === "ERR_MODULE_NOT_FOUND") return nextResolve(`${specifier}.ts`, context);
+    // Import de una carpeta ("@/lib/script-room"): como en el bundler, su index.ts.
+    if (err && err.code === "ERR_UNSUPPORTED_DIR_IMPORT") return nextResolve(`${specifier}/index.ts`, context);
     throw err;
   }
 }

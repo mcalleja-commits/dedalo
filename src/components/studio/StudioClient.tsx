@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Network, FileText, Users, MapPin, Package, Play, ArrowLeft } from "lucide-react";
+import { Plus, Network, FileText, Users, MapPin, Package, Play, ArrowLeft, Music } from "lucide-react";
 import { LogoMark } from "@/components/brand/Logo";
 import { useStudio, type StudioView } from "@/lib/store";
 import { useJobsPolling } from "@/lib/useJobsPolling";
@@ -13,6 +13,7 @@ import { ScriptView } from "./ScriptView";
 import { CharactersView } from "./CharactersView";
 import { LocationsView } from "./LocationsView";
 import { PropsView } from "./PropsView";
+import { MusicKitView } from "./MusicKitView";
 import { PlayerView } from "./PlayerView";
 import { Lightbox } from "./Lightbox";
 import { NodeModal } from "./NodeModal";
@@ -30,6 +31,7 @@ const TABS: { id: StudioView; label: string; icon: React.ReactNode }[] = [
   { id: "characters", label: "Personajes", icon: <Users className="size-4" /> },
   { id: "locations", label: "Localizaciones", icon: <MapPin className="size-4" /> },
   { id: "props", label: "Objetos", icon: <Package className="size-4" /> },
+  { id: "music", label: "Música", icon: <Music className="size-4" /> },
   { id: "graph", label: "Grafo", icon: <Network className="size-4" /> },
   { id: "player", label: "Reproducir", icon: <Play className="size-4" /> },
 ];
@@ -147,6 +149,7 @@ export function StudioClient({ initialProjectId, skillUi }: StudioClientProps) {
               : view === "characters" ? <div className="h-full overflow-y-auto"><CharactersView /></div>
               : view === "locations" ? <div className="h-full overflow-y-auto"><LocationsView /></div>
               : view === "props" ? <div className="h-full overflow-y-auto"><PropsView /></div>
+              : view === "music" ? <MusicKitView />
               : <PlayerView />}
           </div>
         </main>

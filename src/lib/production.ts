@@ -332,20 +332,18 @@ export function buildShotActionText(shot: Shot): string {
 }
 
 /**
- * Cláusula de banda sonora de un clip: música personalizada del plano (`music_override`), el ajuste
- * de la serie (`production_settings.soundtrack`), o ninguna. `music_override === "none"` silencia el
- * plano explícitamente aunque la serie tenga música activada.
+ * Cláusula de banda sonora de un clip: SIEMPRE sin música. Un clip solo lleva diálogo y efectos de
+ * sonido; la banda sonora va en el montaje del episodio (Eleven Music, con ducking bajo la voz). Si el
+ * clip trae música propia, se suma a la del montaje y no se puede bajar porque va mezclada con el
+ * diálogo (QA E1, 22-12-2026; decisión del usuario). `music_override` y `production_settings.soundtrack`
+ * ya no ponen música en el clip: el estilo de la banda sonora lo usa el kit musical del montaje.
+ * La música que suena DENTRO de la escena (un bardo, una radio) va en `Shot.sound` como un efecto.
  */
-export function buildSoundtrackClause(shot: Pick<Shot, "music_override">, series: Pick<Series, "production_settings" | "tone">): string {
-  const override = shot.music_override ?? null;
-  if (override === "none") return "No background music.";
-  if (override) {
-    return `Background music: soft instrumental score (${override}), mixed low under the dialogue, never covering speech.`;
-  }
-  const soundtrack = series.production_settings?.soundtrack;
-  if (!soundtrack?.enabled) return "No background music.";
-  const desc = soundtrack.description || series.tone || "a soft score matching the scene's tone";
-  return `Background music: soft instrumental score (${desc}), mixed low under the dialogue, never covering speech.`;
+export function buildSoundtrackClause(
+  _shot?: Pick<Shot, "music_override"> | null,
+  _series?: (Pick<Series, "production_settings" | "tone"> & { music_spec?: unknown }) | null,
+): string {
+  return "No background music.";
 }
 
 /** Recorta una duración (segundos) a los límites del modelo de vídeo elegido, si se conocen. */

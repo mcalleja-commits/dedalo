@@ -81,7 +81,8 @@ function checkRefs(where: string, entry: NonNullable<ReturnType<typeof findR2VEn
     assert.ok(prompt.includes(`Maria speaks using ${tag(a.template, a.start)}`), `${where}: voz ${tag(a.template, a.start)}`);
     const auds = a.via === "extra_params" ? extra[a.field] : b.reference_audios;
     assert.ok(Array.isArray(auds) && auds.length === 1, `${where}: 1 audio de referencia`);
-    if (a.format !== "voice_id") assert.equal((auds as string[])[0], "https://cdn.example.com/maria-ref.mp3");
+    // Muse (fullSample): la muestra entera; el resto, el recorte de ≤ 8 s.
+    if (a.format !== "voice_id") assert.equal((auds as string[])[0], a.fullSample ? maria.voice!.sample_url : "https://cdn.example.com/maria-ref.mp3");
   } else {
     assert.equal(b.reference_audios, undefined, `${where}: sin regla de audio no se manda voz`);
     assert.ok(prompt.includes("Maria's voice:"), `${where}: la voz se describe en texto`);
@@ -137,7 +138,7 @@ for (const p of listJsonVideoProviders()) {
     // Resolución: la más baja, en la caja que pide cada proveedor.
     if (p.provider === "wiroai") {
       const res = String(b.resolution);
-      if (/^(bytedance|klingai)\//.test(m.model)) assert.equal(res, res.toLowerCase(), `${where}: minúscula`);
+      if (/^(bytedance|klingai|meta)\//.test(m.model)) assert.equal(res, res.toLowerCase(), `${where}: minúscula`);
       else assert.equal(res, res.toUpperCase(), `${where}: MAYÚSCULA`);
     }
     if (/^alibaba\/.*-r2v$/.test(m.model)) assert.equal((b.extra_params as Record<string, unknown>)?.audioEnabled, "true", `${where}: audioEnabled`);
@@ -175,7 +176,7 @@ for (const p of listJsonVideoProviders()) {
     checked++;
   }
 }
-assert.equal(checked, 18, "deben revisarse los 18 modelos de la lista blanca");
+assert.equal(checked, 19, "deben revisarse los 19 modelos de la lista blanca");
 
 // Recorte de voz según el total del modelo.
 assert.equal(perVoiceReferenceSeconds(undefined, 3), 8);
@@ -196,4 +197,4 @@ globalThis.fetch = (async () => {
 }) as typeof fetch;
 await assert.rejects(() => new VulcanoVideoProvider().poll("123"), /ECONNRESET/);
 
-console.log("matrix-entries.test.ts OK (18 modelos × 2 modos)");
+console.log("matrix-entries.test.ts OK (19 modelos × 2 modos)");

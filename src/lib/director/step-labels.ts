@@ -133,6 +133,7 @@ const LABELS: Record<string, StepLabelEntry> = {
   set_production_settings: entry("Guardando los ajustes de producción…", () => null, () => "Ajustes de producción guardados"),
   get_production_settings: entry("Consultando los ajustes de producción…", () => null, () => "Ajustes de producción consultados"),
   approve_storyboard: entry("Validando el storyboard…", () => null, () => "Storyboard validado"),
+  propose_cover: entry("Preparando la propuesta de portada…", () => null, () => "Propuesta de portada lista"),
   generate_cover: entry("Generando la portada…", () => null, () => "Portada encolada"),
   set_cover: entry("Guardando la portada…", () => null, () => "Portada guardada"),
   generate_shot: entry(
@@ -161,6 +162,26 @@ const LABELS: Record<string, StepLabelEntry> = {
   generate_trailer_shot: entry("Generando un plano del tráiler…", () => null, () => "Plano del tráiler encolado"),
   add_title_card: entry("Añadiendo una cartela…", () => null, () => "Cartela añadida"),
   merge_trailer: entry("Montando el tráiler…", () => null, () => "Tráiler montado"),
+
+  // ─────────────────────────────── Sala de guion ───────────────────────────
+  write_episode_script: entry("Escribiendo el guion…", (i) => (code(i) ? `Escribiendo el guion de ${code(i)}` : null), (i) => (code(i) ? `Guion de ${code(i)} escrito` : "Guion escrito")),
+  update_script_scene: entry("Retocando una escena del guion…", (i) => (str(i.scene_id) ? `Retocando la escena ${str(i.scene_id)}` : null), (i) => (str(i.scene_id) ? `Escena ${str(i.scene_id)} retocada` : "Escena retocada")),
+  review_episode_script: entry("Revisando el guion con el editor…", (i) => (code(i) ? `Revisando el guion de ${code(i)} con el editor` : null), (i) => (code(i) ? `Guion de ${code(i)} revisado por el editor` : "Guion revisado por el editor")),
+  approve_episode_script: entry("Aprobando el guion…", () => null, (i) => (code(i) ? `Guion de ${code(i)} aprobado` : "Guion aprobado")),
+  review_take: entry("Revisando una toma…", () => null, () => "Toma revisada"),
+
+  // ──────────────────────────────── Música ─────────────────────────────────
+  propose_music_kit: entry("Componiendo el kit musical…", () => null, () => "Kit musical propuesto"),
+  update_music_kit: entry("Ajustando el kit musical…", () => null, () => "Kit musical ajustado"),
+  approve_music_kit: entry("Aprobando el kit musical…", () => null, () => "Kit musical aprobado"),
+  generate_music_demo: entry("Generando una demo musical…", () => null, () => "Demo musical encolada"),
+
+  // ─────────────────────────────── Montaje ─────────────────────────────────
+  build_montage: entry("Montando el episodio…", (i) => (code(i) ? `Montando ${code(i)}` : null), (i) => (code(i) ? `Montaje de ${code(i)} preparado` : "Montaje preparado")),
+  update_montage: entry("Ajustando el montaje…", () => null, () => "Montaje ajustado"),
+  generate_montage_audio: entry("Generando el audio del montaje…", () => null, () => "Audio del montaje encolado"),
+  render_montage: entry("Renderizando el episodio…", () => null, () => "Render del episodio encolado"),
+  assemble_episode: entry("Preparando el episodio final…", () => null, () => "Episodio final encolado"),
 
   // ─────────────────────────────────── UX ──────────────────────────────────
   show_visual_style_picker: entry("Preparando el catálogo de estilos…", () => null, () => "Catálogo de estilos mostrado"),

@@ -35,6 +35,10 @@ Las tools que usa la Dirección IA en cada fase. Todas leen o escriben la serie 
 | `get_visual_styles` | Catálogo de estilos. Sin `id`: lista breve para decidir cuáles recomendar. Con `id`: el estilo completo con su ficha ya analizada |
 | `show_visual_style_picker` | Enseña el catálogo como cuadrícula de tarjetas (fotograma + nombre) con 1-3 recomendados primero. Termina el turno |
 | `analyze_visual_style` | Con `style_id` (catálogo): devuelve la ficha ya analizada para adaptarla al tono de la serie. Con `image_url` (imagen propia): prepara el análisis con el tono de la serie. Sin coste de generación, no requiere aprobación |
+| `propose_music_kit` | Propone el **kit musical** de la serie (identidad sonora, tema principal, leitmotivs, cues por función dramática con su instrumentación). Solo LLM, sin generar audio. Nunca nombres de obras ni compositores reales (ver `17-musica.md`) |
+| `update_music_kit` | Corrige cues/leitmotivs del kit (por id, añadir o quitar) sin rehacerlo; vuelve a pendiente de aprobación |
+| `approve_music_kit` | Guarda como aprobado el kit que el usuario ha validado |
+| `generate_music_demo` 💰 | Demo corta de un cue o del tema (Eleven Music). Exige el coste confirmado por el usuario |
 | `set_visual_style` | Guarda la ficha de estilo en la serie: medium, palette, light, texture, characters, effects, references, identity, era & world, avoid, imagen de origen (ver `02-estilo-visual.md`: qué campos llegan a cada clip) |
 
 ## Pasos 3-5 · Personajes, localizaciones y objetos
@@ -80,6 +84,15 @@ En Dedalo, un episodio es un nodo del grafo.
 | `write_scene` | Guarda el guion del episodio |
 | `compose_scene_from_shots` | Devuelve los guiones de los clips para redactar el resumen y el guion del episodio |
 
+## Sala de guion (Fase B, paso 0)
+
+| Tool | Qué hace |
+|---|---|
+| `write_episode_script` | Escribe o reescribe el **guion estructurado** del episodio (`script_doc`): escenas con objetivo, conflicto, cambio, beats, diálogo (`on_screen` o voz en off), lo que sabe el espectador antes/después, misterios, rótulo, ambiente, música y estados de continuidad. Valida y guarda como borrador. Ver `06b-sala-de-guion.md` |
+| `update_script_scene` | Cambia una escena. El guion vuelve a borrador |
+| `review_episode_script` | **Editor a ciegas**: lee SOLO el guion (sin la biblia) y devuelve lo que entiende un espectador, sus confusiones y hallazgos. Ver `06c-editor-de-guion.md` |
+| `approve_episode_script` | Aprueba el guion (si el editor lo recomienda, o `force:true` si el usuario decide seguir con hallazgos). Sin guion aprobado, `plan_shots` no planifica |
+
 ## Paso 7 · Producción
 
 | Tool | Qué hace |
@@ -93,14 +106,15 @@ En Dedalo, un episodio es un nodo del grafo.
 
 | Tool | Qué hace |
 |---|---|
-| `generate_cover` 💰 | Genera la portada (key art vertical 9:16, 4K, con el título integrado como tipografía diseñada): título exacto, concepto, PROMPT FINAL y NEGATIVE PROMPT (ver `08-portada-prompt-maestro.md`), más los personajes/localizaciones/objetos cuyas hojas sirven de referencia. Bloquea si el último mensaje del usuario no confirma el coste |
+| `propose_cover` | Gratis y OBLIGATORIA antes de generar: guarda la propuesta de portada y devuelve el resumen por partes que le enseñas al usuario (qué se ve, personajes y vestuario, lugar y luz, título, por qué funciona, referencias, coste), con el PROMPT FINAL y el NEGATIVE PROMPT que se usarán tal cual. Para cambiar una parte, vuelve a llamarla con esa parte cambiada |
+| `generate_cover` 💰 | Genera la portada (key art vertical 9:16, 4K, título integrado como tipografía diseñada) a partir de la última propuesta de `propose_cover`. Bloquea sin propuesta, si se propuso en este mismo turno (el usuario aún no la ha visto) o si el último mensaje del usuario no confirma el coste |
 | `set_cover` | Guarda como portada la variante aprobada por el usuario |
 
 ## Fase B · Storyboard, validación y producción
 
 | Tool | Qué hace |
 |---|---|
-| `plan_shots` | Reemplaza todos los clips de un episodio. Por clip: descripción (admite **`@alias`** para mencionar personajes/localizaciones/objetos; un alias desconocido vuelve como aviso), duración, personajes, **vestuario de cada personaje** (`wardrobe`: decide qué hoja se adjunta; dos si se transforma), localización, objetos, movimiento de cámara, transición, contexto, lip-sync, líneas de diálogo (`lines`), `audio_mode` (`"model"` por defecto o `"references"`, ver `14-dialogo-y-voz.md`) el **«así termina»** (`last_frame_context`: cómo queda el último fotograma; el clip `continue` siguiente parte de ahí, ver `09-planificacion-clips.md`), la **línea de tiempo** (`timeline`: 2-4 tramos `{from, to, action}`; los normaliza a la duración y avisa de huecos, solapes o diálogo dentro), el **sonido** (`sound`: ambiente y efectos, sin música) y el **rótulo** (`on_screen_text`: no se envía al modelo, se incrusta en el montaje). Avisa si un `continue` sigue a un clip sin «así termina». Valida la duración contra los límites del modelo de la serie y avisa de cadenas de más de 4 clips. **Estampa en cada clip** el proveedor/modelo/resolución/ratio de los ajustes de producción de la serie: desde ahí, el PLANO es el único dueño de su producción (cambiar luego los ajustes de la serie no afecta a planos ya creados) |
+| `plan_shots` | **Exige el guion estructurado aprobado** y planifica desde sus escenas y beats (cada clip con `scene_id`, `beat_ids` y `continuity_states`; avisa de los beats sin plano). Reemplaza todos los clips de un episodio. Por clip: descripción (admite **`@alias`** para mencionar personajes/localizaciones/objetos; un alias desconocido vuelve como aviso), duración, personajes, **vestuario de cada personaje** (`wardrobe`: decide qué hoja se adjunta; dos si se transforma), localización, objetos, movimiento de cámara, transición, contexto, lip-sync, líneas de diálogo (`lines`), `audio_mode` (`"model"` por defecto o `"references"`, ver `14-dialogo-y-voz.md`) el **«así termina»** (`last_frame_context`: cómo queda el último fotograma; el clip `continue` siguiente parte de ahí, ver `09-planificacion-clips.md`), la **línea de tiempo** (`timeline`: 2-4 tramos `{from, to, action}`; los normaliza a la duración y avisa de huecos, solapes o diálogo dentro), el **sonido** (`sound`: ambiente y efectos, sin música) y el **rótulo** (`on_screen_text`: no se envía al modelo, se incrusta en el montaje). Avisa si un `continue` sigue a un clip sin «así termina». Valida la duración contra los límites del modelo de la serie y avisa de cadenas de más de 4 clips. **Estampa en cada clip** el proveedor/modelo/resolución/ratio de los ajustes de producción de la serie: desde ahí, el PLANO es el único dueño de su producción (cambiar luego los ajustes de la serie no afecta a planos ya creados) |
 | `update_shot` | Modifica un solo clip sin replanificar el episodio (también `wardrobe`, `@alias` en la descripción, `audio_mode` y el modo: `generation_mode` `"r2v"` Omni Reference / `"first_last"` Start & end frame con `start_frame_url` y `end_frame_url`, ver `07-produccion.md`). También `lines` (reemplaza solo las de ese clip), `last_frame_context`, `timeline`, `sound`, `on_screen_text` e `ignore_continuity_conflicts: true` (solo si el usuario decide generar igualmente un `continue` bloqueado porque su guion contradice el último fotograma real del anterior) e `ignore_review_blockers: true` (solo si el usuario decide generar igualmente un clip con bloqueos del revisor de coherencia) |
 | `review_shots` | **QA de la escena** de un clip (`shot_order`) o de todo el episodio, sin generar nada: comprobaciones fijas (hojas, voces, imágenes, fotogramas) y revisión de coherencia del prompt compilado entero por un modelo de texto (contradicciones, hora y luz, «así termina» alcanzable, continuidad con el anterior, personajes, rasgos, habla). Devuelve por clip BLOQUEOS y AVISOS con dónde y cómo arreglarlos. La revisión se guarda por clip y solo se repite si el clip cambió (`force:true` la repite). Reglas: `15-qa-escena.md` |
 | `approve_storyboard` | Registra que el usuario ha validado el storyboard completo. **Solo** justo después de que lo confirme con sus palabras. Cualquier cambio posterior de contenido anula la validación |
@@ -109,9 +123,17 @@ En Dedalo, un episodio es un nodo del grafo.
 | _(QA antes de generar)_ | `generate_shot`, `generate_episode` y `generate_episodes` pasan el QA de la escena de los clips que van a generar **antes** de enseñar el coste. Con bloqueos devuelven `scene_qa_blockers` con el informe y no generan: enséñalo al usuario y propón corregir. `ignore_scene_qa: true` solo si el usuario decide generar igualmente (no vale para los bloqueos de comprobación fija). Los avisos del QA llegan con el coste |
 | `generate_episodes` 💰 | Igual que `generate_episode` pero para varios episodios o `all:true` (la serie entera) en un solo encargo: un lote por episodio, en orden (el siguiente no empieza hasta que el anterior esté montado), con el mismo tope de 2 clips a la vez entre todos. Sin confirmar, devuelve el coste TOTAL de todos los episodios |
 
+| `review_take` | **Revisión de rodaje** de un clip ya generado: fotogramas clave, defectos de movimiento (saltos, congelaciones) y visión frente al guion. Guarda la toma en `take_reviews` con `ok` / `retake` / `accept_with_notes`. Máximo 3 tomas; a la tercera fallida, diagnóstico y decide el usuario. No regenera. Ver `18-revision-de-rodaje.md` |
+| `build_montage` | Crea (o con `rebuild:true` rehace) la línea de tiempo de montaje del episodio: recortes, rótulos, subtítulos, narración, ambiente por escena y tramos de música. Gratis |
+| `update_montage` | Edita recortes, rótulos, subtítulos, mezcla y la posición/ganancia de los tramos de audio (`audio:[{id, from, to, gain_db}]`) |
+| `render_montage` | Renderiza el episodio: `mode:"final"` o `"animatic"` (fotogramas fijos donde falte clip). Gratis (ffmpeg local), como un job de montaje |
+| `assemble_episode` 💰 | «Montar episodio» en un paso: exige todos los clips generados y el kit musical aprobado; construye el montaje si falta o cambiaron los planos (si no, conserva los retoques), encarga el audio pendiente con UNA confirmación de coste y encola el render final dependiente de ese audio (arranca solo al terminar; se cancela si un audio falla). `dry_run:true` para ver qué haría |
+| `generate_montage_audio` 💰 | Encola el audio que falte en el montaje: narración con la **voz confirmada del narrador** (su muestra de la ficha, clonada en cada frase con XTTS-v2 a partir de su muestra completa; sin muestra, su voz de catálogo de Grok), ambientes (efectos en bucle) y música (Eleven Music con la duración exacta). Exige el coste confirmado. Si el narrador no tiene voz confirmada ni de catálogo, no encola la narración y avisa. La narración va en el idioma de la serie (`language_code`). `redo:["narration"|"ambience"|"music"]` rehace esas pistas aunque ya tengan audio (de pago, solo si el usuario lo pide) |
+
 Interno, sin tool para la Dirección IA: al terminar cada clip, el backend **extrae su último fotograma**,
-lo guarda en el clip y lo usa como fotograma inicial del siguiente clip encadenado. El montaje del
-episodio también es automático.
+lo guarda en el clip y lo usa como fotograma inicial del siguiente clip encadenado. Si el episodio no
+tiene línea de tiempo de montaje, al terminar se unen los clips sin más (montaje simple); con ella, se
+usa `render_montage`.
 
 Desde el estudio, los botones Generar/Regenerar de cada clip y "Generar episodio" del nodo llaman a
 estas MISMAS tools (`generate_shot`/`generate_episode`) vía `POST /api/series/[id]/tools/[name]`: mismo

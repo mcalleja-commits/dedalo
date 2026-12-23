@@ -169,6 +169,7 @@
     "get_production_settings",
     "check_video_setup",
     "estimate_production_cost",
+    "propose_cover",
     "generate_cover",
     "set_cover",
     "plan_shots",
@@ -181,6 +182,19 @@
     "wait_for_jobs",
     "get_jobs_status",
     "cancel_jobs",
-    "export_share"
+    "export_share",
+    "write_episode_script",
+    "update_script_scene",
+    "review_episode_script",
+    "approve_episode_script",
+    "propose_music_kit",
+    "approve_music_kit", "update_music_kit",
+    "generate_music_demo",
+    "generate_montage_audio",
+    "build_montage",
+    "update_montage",
+    "render_montage",
+    "assemble_episode",
+    "review_take"
   ]
 }

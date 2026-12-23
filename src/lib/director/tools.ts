@@ -10,8 +10,13 @@ import { VISUAL_STYLE_TOOLS } from "./tool-groups/visual-style";
 import { CHARACTER_TOOLS, LOCATION_TOOLS, PROP_TOOLS, RELIGHT_TOOLS } from "./tool-groups/elements";
 import { VOICE_TOOLS } from "./tool-groups/voice";
 import { EPISODE_TOOLS } from "./tool-groups/episodes";
+import { SCRIPT_TOOLS } from "./tool-groups/script";
 import { PRODUCTION_TOOLS } from "./tool-groups/production";
+import { COVER_TOOLS } from "./tool-groups/cover";
 import { SHOT_TOOLS } from "./tool-groups/shots";
+import { TAKE_TOOLS } from "./tool-groups/takes";
+import { MUSIC_TOOLS } from "./tool-groups/music";
+import { MONTAGE_TOOLS } from "./tool-groups/montage";
 import { SHARE_TOOLS } from "./tool-groups/share";
 import { JOBS_TOOLS } from "./tool-groups/jobs";
 
@@ -28,8 +33,13 @@ export const TOOLS: ToolDef[] = [
   ...RELIGHT_TOOLS,
   ...VOICE_TOOLS,
   ...EPISODE_TOOLS,
+  ...SCRIPT_TOOLS,
   ...PRODUCTION_TOOLS,
+  ...COVER_TOOLS,
   ...SHOT_TOOLS,
+  ...TAKE_TOOLS,
+  ...MUSIC_TOOLS,
+  ...MONTAGE_TOOLS,
   ...SHARE_TOOLS,
   ...JOBS_TOOLS,
 ];

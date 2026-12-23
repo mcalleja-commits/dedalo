@@ -118,6 +118,21 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   assert.ok(!prompt.includes("@maria"), prompt);
 }
 
+// 6) Muse (Wiro, sin campo de primer fotograma) en "continue": el fotograma anterior va DETRÁS de las
+//    referencias y el prompt dice qué etiqueta es; nada en `image` (con `image` + referencias, pexit=1).
+{
+  const g = graphWith({ provider: "wiroai", model: "meta/muse-video-2" });
+  const d = buildShotJobData("video", { shot: shotB(g), graph: g, caps });
+  const res = await resolveR2VPayload(fakeRepo(g), job(d.payload as JobPayload), d.payload as JobPayload);
+  assert.equal(res.blockedMessage, undefined);
+  const refs = res.payload.reference_images as string[];
+  assert.equal(refs.at(-1), FRAME, JSON.stringify(refs));
+  assert.equal(res.payload.frame_image_url, undefined);
+  assert.ok(String(res.payload.prompt).startsWith(`@Image${refs.length} is the first frame of the video`), String(res.payload.prompt).slice(0, 120));
+  // Las referencias conservan sus etiquetas (la ficha de María sigue siendo @Image1).
+  assert.ok(String(res.payload.prompt).includes("@Image1 is "), String(res.payload.prompt).slice(0, 400));
+}
+
 // JSON casi válido del verificador (comillas sin escapar): se rescatan los dos campos.
 {
   const r = parseJsonObject('{"observed_state": "Castor holds the "bread" in his left hand.", "conflicts": ["Castor no tiene las manos vacías."]}');

@@ -79,6 +79,15 @@ componer el fotograma inicial, junto con la del personaje y la de la localizaci�
 No pongas más de **uno o dos objetos** por clip: cada referencia extra diluye la fidelidad de las
 demás, y la cara del personaje es la que más importa.
 
+## Objetos de estado del personaje
+
+Si un objeto **lo lleva puesto el personaje** (una corona, un arma, una capa o un yelmo) y solo lo usa en
+ciertos planos, **NO lo pongas en la hoja de referencia del personaje**: la hoja debe ser neutra (pose de
+pie, manos vacías, sin accesorios). Ese objeto:
+- Va como **Prop** con su propia ficha si se ve en primer plano o es una pista.
+- Va en `continuity_states` del plano para indicar su estado («corona puesta», «espada envainada»).
+- Si es parte fija del vestuario (el personaje siempre lo lleva), se describe en el vestuario en la ficha.
+
 ## Errores típicos
 
 - Crear ficha para objetos de fondo que no importan.

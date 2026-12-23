@@ -25,7 +25,16 @@ export function pollIntervalMs(kind: JobKind): number {
 
 /** A partir de cuánto tiempo en `running` sin terminar se considera timeout, según el kind (ms). */
 export function timeoutMs(kind: JobKind): number {
-  return kind === "video" ? envMs("DEDALO_JOB_TIMEOUT_VIDEO_MS", 20 * 60_000) : envMs("DEDALO_JOB_TIMEOUT_IMAGE_MS", 5 * 60_000);
+  if (kind === "video") return envMs("DEDALO_JOB_TIMEOUT_VIDEO_MS", 20 * 60_000);
+  // Eleven Music es asíncrona y puede pasar de 5 min con varios tramos a la vez (21-12-2026).
+  if (kind === "music") return envMs("DEDALO_JOB_TIMEOUT_MUSIC_MS", 20 * 60_000);
+  return envMs("DEDALO_JOB_TIMEOUT_IMAGE_MS", 5 * 60_000);
+}
+
+/** Nombre legible del kind para los mensajes de error. */
+export function jobKindLabel(kind: JobKind): string {
+  const labels: Partial<Record<JobKind, string>> = { video: "vídeo", image: "imagen", music: "música", sfx: "efectos", narration: "narración", audio: "audio" };
+  return labels[kind] ?? kind;
 }
 
 export function nowIso(): string {

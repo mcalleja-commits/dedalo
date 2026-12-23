@@ -24,6 +24,7 @@ import type { Job, JobBatch } from "@/lib/types";
 import { getVideoProvider, getImageProvider, getAudioProvider } from "@/lib/providers";
 import { persistAsset } from "@/lib/storage";
 import { extractLastFrame } from "@/lib/frames";
+import { detectHiddenCuts } from "@/lib/hidden-cuts";
 import { applyContinuity } from "@/lib/continuity";
 import { mergeClipsWithFFmpeg } from "@/lib/merge";
 import type { JobsEngineDeps } from "./types";
@@ -119,6 +120,8 @@ export class JobsEngine {
     const afterCascade = await repo.listActiveJobs();
     const queuedReady: Job[] = [];
     for (const j of afterCascade.filter((j) => j.status === "queued")) {
+      // Reintento programado (ver poll.ts): no arranca hasta que pase su `locked_until`.
+      if (j.locked_until && new Date(j.locked_until).getTime() > Date.now()) continue;
       if (await depsSatisfied(repo, j)) queuedReady.push(j);
     }
 
@@ -152,6 +155,7 @@ export class JobsEngine {
       return;
     }
     this.nextPollAt.delete(job.id);
+    if (outcome === "requeued") return; // reintento programado: vuelve a la cola (ver poll.ts)
     if (outcome === "ready_to_persist") {
       const current = await this.deps.repo.getJob(job.id);
       if (current) await persistJob(this.deps.repo, this.deps, current);
@@ -247,6 +251,7 @@ function defaultDeps(repo: Repo): JobsEngineDeps {
     getAudioProvider,
     persistAsset,
     extractLastFrame,
+    detectHiddenCuts,
     applyContinuity,
     mergeClipsWithFFmpeg,
     onBatchCompleted: async (batch) => {

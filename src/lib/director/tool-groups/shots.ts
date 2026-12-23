@@ -2,6 +2,7 @@
  * Fase B · Planificación y generación de clips. Ver `references/09-planificacion-clips.md` y
  * `references/10-direccion-camara.md`.
  */
+import { oneOffCharacterWarnings } from "@/lib/director/one-off-characters";
 import { z } from "zod";
 import {
   buildShotJobData, resolveEffectiveProduction, resolveEffectiveModelLimits,
@@ -9,6 +10,7 @@ import {
   planClipFrames, resolveVideoModelCaps, shotHasMentionReferences, type ClipFramePlan,
 } from "@/lib/production";
 import type { Character, Shot, SeriesLocation, Prop, SeriesGraph } from "@/lib/types";
+import { scriptNarrationsFor, speechKey } from "@/lib/script-room/narration";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
 import {
   def, needSeries, budgetCap, BUZZY_AUTH_LINK, outcomeToText, isConfirmationMessage,
@@ -174,7 +176,8 @@ function lineSpeaker(
     );
     return { character_id: null, speaker: line.character ?? "Narrador" };
   }
-  if (line.character) warnings.push(`${label}: línea de "${line.character}" sin personaje (no existe ese personaje).`);
+  // Diálogo de alguien sin ficha: personaje puntual si sale en un solo plano (lo cuenta `plan_shots`,
+  // ver `oneOffCharacterWarnings`); habla con la voz del modelo.
   return { character_id: null, speaker: line.character ?? null };
 }
 
@@ -237,7 +240,7 @@ const SHOT_SCHEMA = z.object({
   music_override: z
     .string()
     .optional()
-    .describe('Música de este clip: omite para usar el ajuste de la serie; "none" para silenciarlo; cualquier otro texto para personalizarla.'),
+    .describe('Obsoleto: los clips NUNCA llevan música (solo diálogo y efectos); la banda sonora va en el montaje. Se ignora.'),
   lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas del clip (narración o diálogo), en orden"),
   last_frame_context: z
     .string()
@@ -330,17 +333,25 @@ interface GenerateInput {
   ignore_scene_qa?: boolean;
 }
 
+/** Cuántos clips de vídeo se generan a la vez, según el motor (DEDALO_MAX_VIDEO_JOBS y el tope por lote). */
+async function videoConcurrencyLabel(): Promise<string> {
+  const { maxVideoJobs, maxBatchClips } = await import("@/lib/jobs/scheduler");
+  const n = Math.max(1, Math.min(maxVideoJobs(), maxBatchClips()));
+  return n === 1 ? "1 clip a la vez: se procesan de uno en uno" : `${n} clips a la vez`;
+}
+
 export const SHOT_TOOLS: ToolDef[] = [
   def({
     name: "plan_shots",
     description:
-      "Descompone un episodio (nodo) en planos (clips): descripción, duración, personajes, vestuario de " +
-      "cada personaje, localización, objetos, movimiento de cámara, transición, lip-sync y líneas " +
-      "de diálogo. El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos " +
-      "los planos del nodo (pásale siempre la lista completa). Valida duración/cadenas y devuelve avisos " +
-      "(no errores). Lee `references/09-planificacion-clips.md` antes de llamarla y repasa cada clip con su " +
-      "«Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA de la escena y cada hallazgo cuesta una " +
-      "ronda más. Para corregir planos ya creados usa update_shot, no vuelvas a llamar a plan_shots.",
+      "Descompone un episodio (nodo) en planos (clips) DESDE su guion estructurado aprobado (script_doc). " +
+      "Cada plano lleva scene_id y beat_ids que indican qué escena y beats del guion cubre. El diálogo sale " +
+      "de los beats (on_screen=true → línea de diálogo en el clip; on_screen=false → narración en el montaje). " +
+      "El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos los planos del nodo (pásale siempre " +
+      "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). Lee `references/09-planificacion-clips.md` " +
+      "antes de llamarla y repasa cada clip con su «Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA " +
+      "de la escena y cada hallazgo cuesta una ronda más. Para corregir planos ya creados usa update_shot, no vuelvas " +
+      "a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
       replace: z
@@ -350,12 +361,49 @@ export const SHOT_TOOLS: ToolDef[] = [
           "Si el nodo ya tiene planos con imagen/vídeo generado, por seguridad no se borran y la llamada " +
             "no cambia nada salvo que pongas replace:true (se perderán esos clips generados).",
         ),
-      shots: z.array(SHOT_SCHEMA),
+      shots: z.array(SHOT_SCHEMA.extend({
+        scene_id: z.string().describe("id de la escena del guion (S1, S2…)"),
+        beat_ids: z.array(z.string()).optional().describe("ids de los beats del guion que cubre este plano (S1.B1, S1.B2…)"),
+      })),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
       const node = await ctx.repo.getNodeByCode(sid, i.node_code);
       if (!node) return `No existe el nodo ${i.node_code}.`;
+
+      // Puerta: exige guion estructurado aprobado
+      if (!node.script_doc) {
+        return `⚠️ El episodio ${i.node_code} no tiene guion estructurado. Usa write_episode_script primero para escribir el guion.`;
+      }
+      if (node.script_doc.status !== "approved") {
+        const status = node.script_doc.status === "in_review" ? "en revisión" : "borrador";
+        return `⚠️ El guion del episodio ${i.node_code} está en estado '${status}', no aprobado. Llama a ${node.script_doc.status === "draft" ? "review_episode_script y luego " : ""}approve_episode_script antes de planificar los planos.`;
+      }
+
+      // Validar que todos los scene_id y beat_ids existen en el guion
+      const scriptDoc = node.script_doc;
+      const sceneIds = new Set(scriptDoc.scenes.map((s) => s.id));
+      const beatIds = new Set(scriptDoc.scenes.flatMap((s) => s.beats.map((b) => b.id)));
+      const warnings: string[] = [];
+
+      for (const sh of i.shots) {
+        if (!sceneIds.has(sh.scene_id)) {
+          warnings.push(`Clip con scene_id '${sh.scene_id}' no existe en el guion. Corrígelo.`);
+        }
+        for (const beatId of sh.beat_ids ?? []) {
+          if (!beatIds.has(beatId)) {
+            warnings.push(`Clip con beat_id '${beatId}' no existe en el guion. Corrígelo.`);
+          }
+        }
+      }
+
+      // Comprobar que todos los beats están cubiertos por algún plano
+      const coveredBeats = new Set(i.shots.flatMap((s) => s.beat_ids ?? []));
+      const uncoveredBeats = [...beatIds].filter((b) => !coveredBeats.has(b));
+      if (uncoveredBeats.length) {
+        warnings.push(`Beats del guion sin cubrir por ningún plano: ${uncoveredBeats.join(", ")}. Asegúrate de que todos los beats tienen su plano.`);
+      }
+
       const series = await ctx.repo.getSeries(sid);
       const chars = await ctx.repo.listCharacters(sid);
       const locs = await ctx.repo.listLocations(sid);
@@ -376,7 +424,6 @@ export const SHOT_TOOLS: ToolDef[] = [
         await ctx.repo.deleteShot(s.id);
       }
 
-      const warnings: string[] = [];
       const missingLocs = new Set<string>();
       const missingProps = new Set<string>();
       // Límites de duración del modelo de la SERIE (es el que `plan_shots` estampa en cada plano nuevo:
@@ -392,6 +439,17 @@ export const SHOT_TOOLS: ToolDef[] = [
       let totalDuration = 0;
 
       let order = 0;
+      // Narraciones del guion ya asignadas a algún plano (para no duplicarlas si dos planos cubren el mismo beat).
+      const narrTaken = new Set<string>(i.shots.flatMap((x) => (x.lines ?? []).filter((l) => l.kind === "narration").map((l) => speechKey(l.text))));
+      const narrAdded: string[] = [];
+      // Personajes sin ficha: en cuántos planos salen (ver `oneOffCharacterWarnings`).
+      const noSheet = new Map<string, Set<number>>();
+      const noteNoSheet = (name: string | null | undefined, clipNo: number) => {
+        const n = name?.trim();
+        if (!n || chars.some((c) => c.name === n)) return;
+        if (!noSheet.has(n)) noSheet.set(n, new Set());
+        noSheet.get(n)!.add(clipNo);
+      };
       let prevTransformed = false;
       for (const sh of i.shots) {
         const shotCharIds = (sh.characters ?? [])
@@ -455,6 +513,14 @@ export const SHOT_TOOLS: ToolDef[] = [
           chainRun = 0;
         }
 
+        // Continuity states del plano: del guion (states_start de la escena) si es el primer plano de la escena
+        const scene = scriptDoc.scenes.find((s) => s.id === sh.scene_id);
+        const isFirstOfScene = i.shots.slice(0, order).every((prev) => prev.scene_id !== sh.scene_id);
+        const continuityStates = isFirstOfScene && scene?.states_start ? scene.states_start : null;
+
+        // on_screen_text del plano: del guion (ScriptScene.on_screen_text) si es el primer plano de la escena
+        const onScreenText = isFirstOfScene && scene?.on_screen_text ? scene.on_screen_text : (sh.on_screen_text?.trim() || null);
+
         const shot = await ctx.repo.createShot({
           series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
@@ -466,12 +532,15 @@ export const SHOT_TOOLS: ToolDef[] = [
           last_frame_context: sh.last_frame_context?.trim() || null,
           timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings),
           sound: sh.sound?.trim() || null,
-          on_screen_text: sh.on_screen_text?.trim() || null,
+          on_screen_text: onScreenText,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
           audio_mode: sh.audio_mode ?? undefined,
           music_override: sh.music_override ?? null,
           status: "planned",
+          scene_id: sh.scene_id,
+          beat_ids: sh.beat_ids?.length ? sh.beat_ids : null,
+          continuity_states: continuityStates,
           // El plano es el ÚNICO dueño de su producción desde que se crea: se estampan aquí los
           // ajustes de la serie (paso 7) como valores de partida; cambiarlos luego en el plano no
           // vuelve a mirar la serie (resolución: plano > ajustes de la serie, ver `production.ts`).
@@ -481,6 +550,8 @@ export const SHOT_TOOLS: ToolDef[] = [
           aspect_ratio: ps?.aspect_ratio ?? series?.aspect_ratio ?? null,
         });
 
+        for (const name of sh.characters ?? []) noteNoSheet(name, order + 1);
+        for (const line of sh.lines ?? []) if (line.kind === "dialogue") noteNoSheet(line.character, order + 1);
         let lineOrder = 0;
         for (const line of sh.lines ?? []) {
           const who = lineSpeaker(line, chars, `Clip ${order + 1}`, warnings);
@@ -489,6 +560,14 @@ export const SHOT_TOOLS: ToolDef[] = [
             kind: line.kind, character_id: who.character_id, speaker: who.speaker,
             text: line.text,
           });
+        }
+        for (const d of scriptNarrationsFor(scriptDoc, sh.beat_ids, narrTaken)) {
+          const who = lineSpeaker({ kind: "narration" }, chars, `Clip ${order + 1}`, warnings);
+          await ctx.repo.createLine({
+            series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
+            kind: "narration", character_id: who.character_id, speaker: who.speaker, text: d.text,
+          });
+          narrAdded.push(`clip ${order + 1}: «${d.text}»`);
         }
         order++;
       }
@@ -501,8 +580,15 @@ export const SHOT_TOOLS: ToolDef[] = [
           );
         }
       }
+      warnings.push(...oneOffCharacterWarnings(noSheet));
       if (missingLocs.size) warnings.push(`Localizaciones no encontradas en el inventario (créalas y reasigna): ${[...missingLocs].join(", ")}.`);
       if (missingProps.size) warnings.push(`Objetos no encontrados en el inventario (créalos y reasigna): ${[...missingProps].join(", ")}.`);
+      if (narrAdded.length) {
+        warnings.push(
+          `ℹ️ Voz en off del guion añadida como línea de narración (no es un error, no la quites: no entra en el clip, ` +
+            `la pone el montaje): ${narrAdded.join("; ")}.`,
+        );
+      }
 
       // QA de la escena nada más planificar, con REPASO INTERNO (`scene-autofix.ts`): revisa, corrige cada clip
       // con hallazgos en paralelo y vuelve a revisar lo que cambió, antes de devolver nada. El Director recibe
@@ -555,6 +641,8 @@ export const SHOT_TOOLS: ToolDef[] = [
       "NUNCA escrito entre llaves u otra marca dentro de `description` (eso no lo lee el compilador de voz).",
     schema: z.object({
       shot_id: z.string(),
+      scene_id: z.string().optional().describe("Escena del guion que cubre el plano (S1, S2…)"),
+      beat_ids: z.array(z.string()).optional().describe("Beats del guion que cubre (S1.B1…). Las narraciones de esos beats que falten se añaden como líneas"),
       duration_seconds: z.number().optional(),
       description: z
         .string()
@@ -732,6 +820,30 @@ export const SHOT_TOOLS: ToolDef[] = [
           });
         }
       }
+      // Narraciones del guion de los beats del plano que no estén ya en ningún plano del episodio.
+      if (lines !== undefined || i.beat_ids !== undefined) {
+        const node = await ctx.repo.getNode(shot.node_id);
+        const beatIds = i.beat_ids ?? shot.beat_ids ?? null;
+        if (node?.script_doc && beatIds?.length) {
+          const graph = await ctx.repo.getGraph(sid);
+          const nodeShotIds = new Set((graph?.shots ?? []).filter((s) => s.node_id === shot.node_id).map((s) => s.id));
+          const nodeLines = (graph?.lines ?? []).filter((l) => nodeShotIds.has(l.shot_id ?? ""));
+          const taken = new Set(nodeLines.filter((l) => l.kind === "narration").map((l) => speechKey(l.text)));
+          const missing = scriptNarrationsFor(node.script_doc, beatIds, taken);
+          if (missing.length) {
+            const chars = await ctx.repo.listCharacters(sid);
+            let lineOrder = nodeLines.filter((l) => l.shot_id === shot_id).length;
+            for (const d of missing) {
+              const who = lineSpeaker({ kind: "narration" }, chars, "Plano", warnings);
+              await ctx.repo.createLine({
+                series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
+                kind: "narration", character_id: who.character_id, speaker: who.speaker, text: d.text,
+              });
+            }
+            warnings.push(`ℹ️ Voz en off del guion añadida a este plano (va en el montaje, no en el clip): ${missing.map((d) => `«${d.text}»`).join(" ")}`);
+          }
+        }
+      }
 
       // Si el siguiente plano del nodo está encadenado (continue) con este, también queda desfasado:
       // su fotograma inicial depende del fotograma final de este.
@@ -874,7 +986,7 @@ export const SHOT_TOOLS: ToolDef[] = [
     description:
       "💰 Genera varios episodios (o la serie entera) en UN solo encargo: un lote POR episodio, pero " +
       "los episodios se procesan en orden (el siguiente no empieza hasta que el anterior esté montado) " +
-      "y el motor sigue topando a 2 clips a la vez EN TOTAL entre todos los lotes del encargo. Solo " +
+      "y el motor sigue topando los clips a la vez EN TOTAL entre todos los lotes del encargo (DEDALO_MAX_VIDEO_JOBS, 1 por defecto). Solo " +
       "planos pendientes (sin clip, o `clip_stale`); no regenera lo ya hecho. Requiere el storyboard " +
       "aprobado y el coste confirmado, igual que generate_episode (primero sin confirmar para ver el " +
       "coste TOTAL de todos los episodios; confirmado, encola todo de una vez).",
@@ -975,7 +1087,7 @@ async function runGenerateEpisodesBatch(ctx: ToolContext, input: GenerateEpisode
 
   return {
     status: "ok",
-    message: `Encolados ${codes.length} episodio(s) (${codes.join(", ")}) en ${batchIds.length} lote(s), ${allJobIds.length} job(s) en total. Coste estimado: ~$${totalCost.toFixed(3)}. Máx. 2 clips a la vez entre todos.`,
+    message: `Encolados ${codes.length} episodio(s) (${codes.join(", ")}) en ${batchIds.length} lote(s), ${allJobIds.length} job(s) en total. Coste estimado: ~$${totalCost.toFixed(3)}. Máx. ${await videoConcurrencyLabel()} entre todos.`,
     cost_usd: totalCost,
     warnings,
     data: { job_ids: allJobIds, batch_ids: batchIds },
@@ -1015,7 +1127,7 @@ function estimateTargetCost(
  * `priorDependsOnJobIds`: uso interno de `generate_episodes` (varios episodios en un solo encargo):
  * el primer job de ESTE nodo depende también del merge (o, si no hubo, los vídeos) del episodio
  * anterior del mismo encargo, para que "episodios en orden" sea una garantía y no una casualidad del
- * reparto de huecos del motor (que por sí solo solo garantiza el tope de 2 clips a la vez).
+ * reparto de huecos del motor (que por sí solo solo garantiza el tope de clips a la vez).
  */
 async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, priorDependsOnJobIds?: string[]): Promise<ToolOutcome> {
   const sid = needSeries(ctx);
@@ -1443,7 +1555,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   getEngine().kick();
 
   ctx.emit({ type: "patch", seriesId: sid });
-  const batchNote = batch ? ` Lote ${batch.id} (máx. 2 clips a la vez).` : "";
+  const batchNote = batch ? ` Lote ${batch.id} (máx. ${await videoConcurrencyLabel()}).` : "";
   return {
     status: "ok",
     message: `Encolados ${jobsCreated.length} job(s) para ${targetShots.length} plano(s) de ${input.node_code}. Coste estimado: ~$${totalCost.toFixed(3)}.${batchNote}${mergeNote}`,

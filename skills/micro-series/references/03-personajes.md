@@ -33,6 +33,21 @@ Crea el reparto que pide la historia: la protagonista, el antagonista y los secu
 trama (normalmente 3-5; no infles el reparto, cada personaje cuesta consistencia). Al terminar, resume
 el reparto en una línea por personaje y pasa al siguiente paso (sin pedir confirmación por cada uno).
 
+### Quién necesita ficha y quién no
+
+**Ficha solo para quien sale en más de un plano.** Su cara, su ropa y su voz tienen que ser iguales en
+todos los clips, y eso solo lo da la ficha (hoja de referencia y muestra de voz). Quien sale en **un solo
+plano** es un personaje puntual: el guardia de la puerta, el camarero, un espectador que grita. No crees
+su ficha. Se describe con palabras en la descripción de su plano, sin `@`: aspecto, ropa y sitio en el
+cuadro («un guardia corpulento con armadura de bronce, a la derecha de la puerta»). Si habla, lo hace con
+la voz que ponga el modelo, porque no tiene que coincidir con ningún otro clip.
+
+- Cuenta planos, no escenas: alguien que sale en dos planos de la misma escena ya necesita ficha.
+- Si al planificar resulta que un puntual vuelve a salir en otro plano o en otro episodio, crea su ficha
+  antes de generar y ponle `@` en todos sus planos. `plan_shots` avisa: «X sale en N planos y no tiene
+  ficha».
+- Al revés, un personaje con ficha que solo sale en un plano no es un error. Si ya existe, úsalo.
+
 ## La ficha del personaje
 
 | Campo | Qué poner |
@@ -215,7 +230,12 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 1. **Retrato** (`generate_character_portrait`): Nano Banana, 2K, con el prompt bloqueado.
    Muéstraselo al usuario y ajusta el prompt hasta que lo apruebe.
 2. **Hoja de referencia** (`generate_character_sheet`): Nano Banana, 2K, **con el retrato como imagen
-   de referencia** y este prompt:
+   de referencia**. Por defecto (`DEDALO_SHEET_NEUTRAL=1`) pide pose neutra, manos vacías y SIN
+   accesorios de estado (coronas, armas, objetos de trama o yelmos que se quitan): esos objetos
+   van como Prop o como continuity_states en el plano, nunca en la hoja neutra. La capa, el manto o la
+   capucha SÍ se conservan: son vestuario fijo (si un plano la quita, va en continuity_states). Si la ficha del
+   personaje menciona alguno, la tool avisa al Director. Con `DEDALO_SHEET_NEUTRAL=0` se mantiene el
+   comportamiento anterior. Prompt:
 
 > A professional character reference sheet of the same character shown in the reference image, on a
 > plain white background. Two rows: the top row contains four equally sized head close-ups side by
@@ -223,11 +243,14 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 > equally sized full-body shots side by side: full-body front view, full-body three-quarter view and
 > full-body back view. Reproduce every detail exactly across all panels: facial structure, skin tone,
 > natural imperfections, pore texture, hair color, texture and hairstyle, eye color with realistic iris
-> detail, natural moisture and reflections in the eyes. The exact same outfit and wardrobe, consistent
-> in every single view. Soft, neutral studio lighting, flat and even across all panels, no shadows, no
-> color casts and no background elements. Every panel must be perfectly consistent in character, scale
-> and lighting. Shot on a Hasselblad X2D 100C, photorealistic, ultra-sharp micro-detail, RAW
-> photography quality, character design sheet, turnaround sheet, model sheet, orthographic reference.
+> detail, natural moisture and reflections in the eyes. Neutral standing pose, arms relaxed at sides,
+> hands empty and visible, no props, no weapons, no headgear (crowns, helmets), no held objects. Keep
+> the complete base outfit exactly as in the reference image, including any cape, cloak or hood worn
+> over the clothes, identical in every view. Soft, neutral studio lighting, flat and
+> even across all panels, no shadows, no color casts and no background elements. Every panel must be
+> perfectly consistent in character, scale and lighting. Shot on a Hasselblad X2D 100C,
+> photorealistic, ultra-sharp micro-detail, RAW photography quality, character design sheet,
+> turnaround sheet, model sheet, orthographic reference.
 
    En un estilo no fotorrealista, quita la cámara (*Hasselblad… RAW photography*) y la textura de poros,
    y pide el mismo *turnaround sheet* en el medium de la serie. `generate_character_sheet` ya lo hace
@@ -237,7 +260,9 @@ Encarga → `wait_for_jobs` → enseña → aprueba (`13-seguimiento-trabajos.md
 4. Si tiene **vestuarios alternativos**, una hoja más por cada uno (ver abajo).
 
 Una hoja bien hecha muestra **el mismo rostro, el mismo atuendo y la misma luz desde todos los ángulos**.
-Si un panel sale distinto (otra cara, otra prenda), regenera la hoja antes de usarla.
+Si un panel sale distinto (otra cara, otra prenda), regenera la hoja antes de usarla. La hoja **no** debe
+llevar objetos de trama: sin coronas, armas, capas, yelmos ni nada que el personaje se quite o use solo en
+ciertos planos. Esos objetos van como Prop o como estados de continuidad (`continuity_states`) en cada plano.
 
 ## Vestuarios: un personaje, una hoja por vestuario
 

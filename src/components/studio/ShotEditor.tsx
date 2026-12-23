@@ -3,9 +3,10 @@ import { useState, useMemo, useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { isActiveJobStatus } from "@/lib/types";
 import { ClipScript } from "./ClipScript";
+import { ShotContinuityPanel } from "./ShotContinuityPanel";
 import { Trash2, Sparkles, RotateCcw, Plus, ChevronDown, ChevronRight, Loader2, AlertTriangle } from "lucide-react";
 import { ProcessingOverlay } from "./ProcessingOverlay";
-import { jobDurationSecs } from "@/lib/jobTime";
+import { jobDurationSecs, activeJobClock } from "@/lib/jobTime";
 import {
   collectShotReferences, estimateShotCost, MODE_LABELS, clipModesFor, type ClipMode, type SceneRef,
   DEFAULT_LOOK, isDefaultLook, shotLooksFor, characterLookSheet,
@@ -199,7 +200,7 @@ function ShotVoiceRow({ voice: v, language, wanted }: { voice: VoicePlanItem; la
       <span className="w-20 truncate text-foreground/80" title={v.name}>{v.name}</span>
       {v.tag && <span className="rounded bg-black/60 px-1 font-mono text-[9px] text-white/90" title="Etiqueta en el prompt">{v.tag}</span>}
       {listenUrl ? (
-        <audio controls preload="none" src={listenUrl} className="h-7 max-w-[220px]" />
+        <audio controls preload="metadata" src={listenUrl} className="h-7 max-w-[220px]" />
       ) : (
         <span className="text-muted-foreground/60">sin audio</span>
       )}
@@ -219,7 +220,8 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     (j) => isActiveJobStatus(j.status) && j.shot_id === shot.id,
   );
   const busy = !!activeJob;
-  const since = activeJob ? new Date(activeJob.created_at).getTime() : undefined;
+  const clock = activeJob ? activeJobClock(activeJob) : null;
+  const since = clock?.since;
 
   // Tiempo real que tardó la última generación de este plano (imagen o vídeo, job done).
   const lastGenJob = jobs
@@ -230,10 +232,38 @@ export function ShotEditor({ shot }: ShotEditorProps) {
   // Último job (por estado más reciente) de este plano: si el último intento falló y no hay
   // nada en curso, lo marcamos para que el fallo NO pase en silencio (p. ej. el fotograma salió
   // pero el vídeo falló). Un intento posterior con éxito lo limpia solo (pasa a ser el más reciente).
+  // Por fecha de CREACIÓN (el último intento lanzado), no de modificación: un job viejo que se toca
+  // después (p. ej. al limpiarlo) quedaba «más reciente» que el bueno y la tarjeta seguía en «falló»
+  // aunque el clip ya estuviera hecho (plano 18 de «Fuera de su tiempo», 23-12-2026).
   const lastJob = jobs
-    .filter((j) => j.shot_id === shot.id)
-    .sort((a, b) => new Date(b.updated_at ?? b.created_at).getTime() - new Date(a.updated_at ?? a.created_at).getTime())[0];
+    .filter((j) => j.shot_id === shot.id && (j.kind === "video" || j.kind === "image"))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
   const failedJob = !busy && lastJob?.status === "failed" ? lastJob : null;
+
+  // Estado del plano para la cabecera: el del job en curso si lo hay (en cola, esperando al clip
+  // anterior, enviando, generando, guardando); si no, hecho/pendiente según tenga clip.
+  const badge = (() => {
+    if (activeJob) {
+      const what = activeJob.kind === "image" ? "fotograma" : "clip";
+      const waitingDeps = (activeJob.depends_on_job_ids ?? []).some((id) => {
+        const d = jobs.find((j) => j.id === id);
+        return !!d && isActiveJobStatus(d.status);
+      });
+      const blue = "bg-sky-500/20 text-sky-300";
+      const amber = "bg-amber-500/20 text-amber-300";
+      if (activeJob.status === "queued" && activeJob.error_code === "retrying")
+        return { label: "reintentando", className: amber, spin: false, title: `${activeJob.error ?? "Reintento automático"} (no se cobra el intento fallido).` };
+      if (activeJob.status === "queued")
+        return waitingDeps
+          ? { label: "en espera", className: blue, spin: false, title: `El ${what} espera a que termine el clip anterior (encadena con su último fotograma).` }
+          : { label: "en cola", className: blue, spin: false, title: `El ${what} está en cola: empieza en cuanto haya hueco.` };
+      if (activeJob.status === "submitting") return { label: "enviando", className: amber, spin: true, title: `Enviando el ${what} al proveedor.` };
+      if (activeJob.status === "persisting") return { label: "guardando", className: amber, spin: true, title: `El ${what} ya está hecho: guardándolo.` };
+      return { label: activeJob.kind === "image" ? "fotograma" : "generando", className: amber, spin: true, title: `Generando el ${what}.` };
+    }
+    if (shot.clip_video_url) return { label: "hecho", className: "bg-emerald-500/20 text-emerald-300", spin: false, title: "El clip está generado." };
+    return { label: "pendiente", className: "bg-muted text-muted-foreground", spin: false, title: "Falta generar el clip." };
+  })();
   const failedKindLabel = failedJob?.kind === "image" ? "fotograma" : "vídeo";
   const failedReason = ((failedJob?.error ?? "") as string)
     .replace(/^Error:\s*/, "")
@@ -299,7 +329,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
     () =>
       jobs
         .filter((j) => j.shot_id === shot.id && j.request_debug != null)
-        .sort((a, b) => new Date(b.updated_at ?? b.created_at).getTime() - new Date(a.updated_at ?? a.created_at).getTime())[0] ?? null,
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0] ?? null, // último lanzado (ver lastJob)
     [jobs, shot.id],
   );
 
@@ -430,16 +460,25 @@ export function ShotEditor({ shot }: ShotEditorProps) {
   // el diálogo de confirmación (coste, avisos, u opciones si hace falta elegir, p. ej. una cadena
   // "continue" con el plano anterior sin generar).
   const runGenerate = useStudio((s) => s.runTool);
-  const handleGenerate = async () => {
-    await saveChanges();
-    if (!node) return;
-    await runGenerate("generate_shot", { node_code: node.code, shot_order: shot.order_index });
+  // Mientras se comprueba el plano (QA de la escena, coste) el botón responde al momento: la revisión
+  // de coherencia con el modelo de texto tarda 20-40 s si el plano cambió. Y si el QA bloquea o hay un
+  // error, se enseña aquí (antes se descartaba la respuesta y parecía que el botón no hacía nada).
+  const [checking, setChecking] = useState<"generate" | "regenerate" | null>(null);
+  const [genNotice, setGenNotice] = useState<string | null>(null);
+  const generate = async (regenerate: boolean) => {
+    setChecking(regenerate ? "regenerate" : "generate");
+    setGenNotice(null);
+    try {
+      await saveChanges();
+      if (!node) return;
+      const out = await runGenerate("generate_shot", { node_code: node.code, shot_order: shot.order_index, ...(regenerate ? { regenerate: true } : {}) });
+      if (out.status !== "ok" && out.code !== "cancelled") setGenNotice(out.message);
+    } finally {
+      setChecking(null);
+    }
   };
-  const handleRegenerate = async () => {
-    await saveChanges();
-    if (!node) return;
-    await runGenerate("generate_shot", { node_code: node.code, shot_order: shot.order_index, regenerate: true });
-  };
+  const handleGenerate = () => generate(false);
+  const handleRegenerate = () => generate(true);
 
   const handleDelete = async () => {
     const ok = await askConfirm({ title: "Borrar plano", message: "¿Borrar este plano?", confirmLabel: "Borrar" });
@@ -470,11 +509,11 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         <span className="shrink-0 font-semibold text-primary">#{clipNumber} clip</span>
         <span className="shrink-0 text-[10px] text-muted-foreground">{shot.duration_seconds}s</span>
         <span
-          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${
-            shot.clip_video_url ? "bg-emerald-500/20 text-emerald-300" : "bg-muted text-muted-foreground"
-          }`}
+          className={`flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] ${badge.className}`}
+          title={badge.title}
         >
-          {shot.status}
+          {badge.spin && <Loader2 className="size-3 animate-spin" />}
+          {badge.label}
         </span>
         {shot.clip_stale && (
           <span
@@ -724,6 +763,9 @@ export function ShotEditor({ shot }: ShotEditorProps) {
           )}
         </div>
       )}
+
+      {/* Estados de continuidad y revisión de tomas */}
+      <ShotContinuityPanel shot={shot} />
 
       {/* Controles de generación */}
       <div className="mt-3 space-y-2 text-[11px]">
@@ -1004,19 +1046,34 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         <div className="flex gap-1.5 pt-1">
           <button
             onClick={handleGenerate}
-            disabled={busy || shot.status === "animating"}
+            disabled={busy || !!checking || shot.status === "animating"}
             className="flex flex-1 items-center justify-center gap-1 rounded-md border border-primary bg-primary/10 px-2 py-1.5 text-primary hover:bg-primary/20 disabled:opacity-50"
           >
-            {busy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />} {busy ? "Procesando…" : "Generar"}
+            {busy || checking === "generate" ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}{" "}
+            {busy ? "Procesando…" : checking === "generate" ? "Comprobando…" : "Generar"}
           </button>
           <button
             onClick={handleRegenerate}
-            disabled={busy || shot.status === "animating"}
+            disabled={busy || !!checking || shot.status === "animating"}
             className="flex flex-1 items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 hover:border-primary hover:text-primary disabled:opacity-50"
           >
-            <RotateCcw className="size-3" /> Rehacer
+            {checking === "regenerate" ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />}{" "}
+            {checking === "regenerate" ? "Comprobando…" : "Rehacer"}
           </button>
         </div>
+        {checking && (
+          <p className="text-[10.5px] text-muted-foreground">
+            Revisando la escena antes de enseñarte el coste. Si cambiaste el plano tarda unos segundos.
+          </p>
+        )}
+        {genNotice && (
+          <div className="max-h-48 overflow-y-auto whitespace-pre-line rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-100">
+            <button onClick={() => setGenNotice(null)} className="float-right ml-2 text-amber-200/70 hover:text-amber-100" aria-label="Cerrar aviso">
+              ×
+            </button>
+            {genNotice}
+          </div>
+        )}
       </div>
 
       {/* Contenedor del clip (preview) — debajo de las settings */}
@@ -1029,7 +1086,7 @@ export function ShotEditor({ shot }: ShotEditorProps) {
         ) : (
           <div className="px-2 text-center text-[10px] text-muted-foreground/70">Sin clip todavía</div>
         )}
-        {busy && <ProcessingOverlay since={since} />}
+        {busy && <ProcessingOverlay since={since} queued={clock?.queued} />}
         {!busy && genSecs != null && (shot.clip_video_url || shot.start_frame_url) && (
           <div className="absolute bottom-1 right-1 rounded bg-background/80 px-1.5 py-0.5 text-[9px] text-muted-foreground">⚡ {genSecs}s</div>
         )}

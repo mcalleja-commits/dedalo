@@ -1,5 +1,5 @@
 import { isActiveJobStatus, type Job, type JobTarget } from "@/lib/types";
-import { jobDurationSecs } from "@/lib/jobTime";
+import { jobDurationSecs, activeJobClock } from "@/lib/jobTime";
 
 /** ¿Este job es el de esta ranura de imagen de un elemento (entidad + id + campo + vestuario)? */
 function matchesTarget(j: Job, entity: JobTarget["entity"], id: string, field: NonNullable<JobTarget["field"]>, wardrobeVariant?: string | null): boolean {
@@ -8,10 +8,10 @@ function matchesTarget(j: Job, entity: JobTarget["entity"], id: string, field: N
   return (t.wardrobe_variant ?? null) === (wardrobeVariant ?? null);
 }
 
-/** `created_at` (ms) del job activo de esta ranura, o null si no hay ninguno en curso. */
+/** Inicio (ms) del job activo de esta ranura —encolado o lanzado, ver activeJobClock—, o null si no hay ninguno. */
 export function elementJobBusySince(jobs: Job[], entity: JobTarget["entity"], id: string, field: NonNullable<JobTarget["field"]>, wardrobeVariant?: string | null): number | null {
   const j = jobs.find((j) => isActiveJobStatus(j.status) && matchesTarget(j, entity, id, field, wardrobeVariant));
-  return j ? new Date(j.created_at).getTime() : null;
+  return j ? activeJobClock(j).since : null;
 }
 
 /** Tiempo real (s) de la última generación terminada de esta ranura, o null si no hay ninguna. */
