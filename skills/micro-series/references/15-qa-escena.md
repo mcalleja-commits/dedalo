@@ -45,6 +45,20 @@ lo esperado y NO es un error. Busca:
    la suciedad, el sudor y los objetos en la mano siguen igual salvo que la acción de este clip los cambie
    a la vista. Si cambian sin que pase nada, es un **blocker**. Ejemplo real: gafas bajadas sobre los ojos
    en el clip 1 y «colgando al cuello» en el 2, con un corte y sin que Jack las toque.
+   **El lado de cada personaje tampoco cambia con un corte dentro de la escena** (regla de los 180°): si
+   dos personajes salen en los dos clips, su orden de izquierda a derecha es el mismo, salvo que la cámara
+   pase al otro lado o alguien cruce a la vista. Al revés sin motivo, **blocker**. Si el END STATE del
+   anterior no dice quién está a qué lado («a su lado», «juntos en el centro») y este clip sí lo fija,
+   **warning**: el modelo de vídeo eligió un orden cualquiera. Ejemplo real: E1 de «El arca de los
+   creadores». El clip 12 decía «@elian y a su lado @oren», salió Oren a la izquierda, y el 13 ponía a
+   Elian a la izquierda: tras el corte, los dos cambiaron de lado.
+   **Corte en movimiento:** tras un corte dentro de la escena, el clip empieza donde y como acabó el
+   anterior: cada uno en el mismo sitio del decorado y con la misma energía. Si alguien aparece en otro
+   sitio sin que se vea cómo llega, **blocker**. Si el primer tramo arranca con una acción brusca
+   (empujón, golpe, caída, carrera) que el END STATE anterior no prepara, **warning**: o el anterior
+   termina empezándola, o este clip la muestra entera desde donde quedó todo. Ejemplo real: mismo E1. El
+   clip 8 acaba con Oren sujetando la muñeca de Elian junto al banco, en calma, y el 9 abre con Elian ya
+   empujado contra la estantería.
    **Y tras un cambio de escena en el mismo lugar**, si no ha pasado tiempo. Ahí sigue también el **estado
    del lugar**: cráteres, grietas, destrozos, cosas rotas, caídas o movidas, fuego, humo. Lo grave es lo
    **nuevo**: si este clip da por hecho algo que el anterior no muestra al terminar, nadie lo ha visto

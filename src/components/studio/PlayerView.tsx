@@ -1,9 +1,15 @@
 "use client";
-import { episodeLabel, formatLabel } from "@/lib/seasons";
+import { episodePlayback } from "@/lib/playback";
+import { formatLabel, seasonNoun } from "@/lib/seasons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudio, type StudioView } from "@/lib/store";
-import { Play, RotateCcw, ChevronRight, Flag, Volume2, VolumeX, Pause, Captions, CaptionsOff, Loader2, Maximize2, Minimize2, Share2, Copy, Check, ExternalLink, SkipBack, SkipForward } from "lucide-react";
-import type { SeriesGraph, StoryNode, Shot } from "@/lib/types";
+import { Play, RotateCcw, ChevronRight, Flag, Volume2, VolumeX, Pause, Captions, CaptionsOff, Loader2, Maximize2, Minimize2, Share2, Copy, Check, ExternalLink, SkipBack, SkipForward, Waypoints, X, Clapperboard } from "lucide-react";
+import type { Season, SeriesGraph, StoryNode } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { useAdvanced } from "@/lib/ui-mode";
+import { Button } from "@/components/ui/button";
+import { Card, EmptyState, IconButton } from "@/components/ui/primitives";
+import { episodeName, episodeTitle } from "./episodes/episode-meta";
 
 interface PlayerViewCoreProps {
   graph: SeriesGraph;
@@ -13,6 +19,30 @@ interface PlayerViewCoreProps {
 }
 
 type Vars = Record<string, number>;
+
+/** «T1 · Episodio 3» en una serie con temporadas; «Episodio 3» / «Final» en el resto. */
+function playerLabel(node: StoryNode, seasons: Season[]): string {
+  const season = node.season_id ? seasons.find((s) => s.id === node.season_id) : undefined;
+  const ep = episodeName(node, seasons, false);
+  if (season?.kind === "season") return `T${season.number} · ${ep}`;
+  return ep;
+}
+
+/** Botón redondo translúcido sobre el vídeo (HUD). */
+function HudButton({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex size-8 items-center justify-center rounded-full bg-black/45 text-white/85 ring-1 ring-white/10 backdrop-blur-sm transition hover:bg-black/65 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4"
+    >
+      {children}
+    </button>
+  );
+}
 
 function initVars(list: { name: string; initial_value?: string | null }[]): Vars {
   const v: Vars = {};
@@ -56,7 +86,8 @@ function evalCondition(condition: string | null | undefined, vars: Vars): boolea
 
 /** Reproductor interactivo con la regla de la PAUSA de decisión (E5).
  * Recibe un grafo por props y:
- * - Reproduce desde el nodo `is_start`, encadenando los `clip_video_url` de los planos por `order_index`
+ * - Reproduce desde el nodo `is_start`: de cada episodio, su MONTAJE FINAL si existe; si no, sus clips
+ *   (`clip_video_url` por `order_index`) como vista previa (ver `episodePlayback`)
  * - Mantiene variables invisibles (inicializadas desde `Variable.initial_value`)
  * - Las opciones NO se ven desde el principio: solo aparecen en el momento `decision_cue` (default 'end')
  * - PAUSA TOTAL cuando el overlay de decisión está visible
@@ -84,6 +115,10 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   const [sharing, setSharing] = useState(false);
   const [share, setShare] = useState<{ url: string; warn: string[]; isPublic: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  // true cuando terminó el último clip del episodio actual (para la pantalla de final).
+  const [episodeEnded, setEpisodeEnded] = useState(false);
+  const advanced = useAdvanced();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -99,13 +134,15 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   const getActiveVideo = () => (activeRef.current === 0 ? vA.current : vB.current);
 
   const current: StoryNode | undefined = currentId ? graph.nodes.find((n) => n.id === currentId) : undefined;
+  // Qué se ve del episodio: su montaje final (voces, música, rótulos y subtítulos ya dentro) o, si aún
+  // no está montado, sus clips encadenados como vista previa. Ver src/lib/playback.ts.
+  const playback = useMemo(() => (current ? episodePlayback(current, graph.shots) : null), [current, graph.shots]);
+  const montaged = playback?.source === "montage";
+  const shots = useMemo(() => playback?.segments ?? [], [playback]);
+  // Con montaje, las voces y los subtítulos ya van en el vídeo: no se reproducen ni se pintan aparte.
   const lines = useMemo(
-    () => (current ? graph.lines.filter((l) => l.node_id === current.id).sort((a, b) => a.order_index - b.order_index) : []),
-    [current, graph.lines],
-  );
-  const shots = useMemo(
-    () => (current ? graph.shots.filter((s) => s.node_id === current.id).sort((a, b) => a.order_index - b.order_index) : []),
-    [current, graph.shots],
+    () => (current && !montaged ? graph.lines.filter((l) => l.node_id === current.id).sort((a, b) => a.order_index - b.order_index) : []),
+    [current, montaged, graph.lines],
   );
   const outgoing = current ? graph.choices.filter((c) => c.from_node_id === current.id).sort((a, b) => a.order_index - b.order_index) : [];
 
@@ -193,7 +230,8 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
         const c = visibleChoices[0];
         choose(c.to_node_id, c.effect, c.id);
       }
-      // 0 opciones → es un final: no hace nada (se muestra el bloque de "Fin").
+      // 0 opciones → es un final: se muestra la pantalla de final.
+      if (visibleChoices.length === 0) setEpisodeEnded(true);
     }
   };
 
@@ -231,7 +269,8 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
     if (el.src !== clip) { el.src = clip; el.load(); }
     el.currentTime = 0;
     el.muted = !soundOn;
-    const onReady = () => { void el.play().catch(() => {}); setActive(inactive); };
+    // setPaused(false): el onPlay de esta capa llega antes de que sea la activa y no lo marcaría.
+    const onReady = () => { setPaused(false); void el.play().catch(() => setPaused(true)); setActive(inactive); };
     el.addEventListener("canplay", onReady, { once: true });
     // Si ya está listo (cacheado), dispara igualmente
     if (el.readyState >= 3) onReady();
@@ -263,6 +302,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
     stopAudio();
     setShotIdx(0);
     setShowDecision(false);
+    setEpisodeEnded(false);
     if (currentId && audible.length > 0) {
       const t = setTimeout(() => playAudioFrom(0), 400);
       return () => clearTimeout(t);
@@ -283,6 +323,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   const exportShare = async () => {
     setSharing(true);
     setShare(null);
+    setShareError(null);
     setCopied(false);
     try {
       const res = await fetch(`/api/series/${graph.series.id}/export`, { method: "POST" });
@@ -292,7 +333,8 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
       if (!j.ok || !j.url) throw new Error(j.error || "Error al exportar");
       setShare({ url: j.url, warn: j.nodesWithoutClips ?? [], isPublic: !!j.public });
     } catch (e) {
-      alert(`No se pudo exportar: ${(e as Error).message}`);
+      console.warn("[share] export", e);
+      setShareError("No hemos podido crear el enlace. Inténtalo de nuevo en un momento.");
     } finally {
       setSharing(false);
     }
@@ -371,281 +413,432 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
     }
   };
 
-  if (!startNode) return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No hay nodos para reproducir.</div>;
+  if (!startNode) {
+    return (
+      <div className="flex h-full items-center justify-center p-8">
+        <EmptyState
+          icon={<Clapperboard />}
+          title="Aún no hay nada que ver"
+          description="Cuando tu serie tenga episodios con clips, podrás verla aquí de principio a fin, como la verá el espectador."
+          className="w-full max-w-md"
+        />
+      </div>
+    );
+  }
 
+  const seasons = graph.seasons ?? [];
+  const linear = graph.series.format === "linear";
   const atEnd = !!current && (current.is_ending || visibleChoices.length === 0);
   const currentShot = shots[shotIdx];
   const hasClip = currentShot?.clip_video_url;
   const canPrevEpisode = pathPos > 0;
   const canNextEpisode = !!current && !current.is_ending && (visibleChoices.length >= 1 || pathPos < path.length - 1);
+  // Pantalla de final: al terminar el último clip (o en seguida si el episodio no tiene clips).
+  const showEnd = !!current && atEnd && !showDecision && (episodeEnded || shots.length === 0);
+  const endSeason = linear && current?.season_id ? seasons.find((s) => s.id === current.season_id) : undefined;
+  const episodesCount = graph.nodes.length;
+  const endingsCount = graph.nodes.filter((n) => n.is_ending).length;
+  const nodeByCode = new Map(graph.nodes.map((n) => [n.code, n]));
+  const toggleSound = () => {
+    setSoundOn((s) => {
+      const next = !s;
+      const v = getActiveVideo();
+      if (v) {
+        v.muted = !next;
+        if (next) void v.play().catch(() => {});
+      }
+      return next;
+    });
+  };
 
   return (
-    <div className="flex h-full flex-col items-center gap-3 overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto">
       <audio ref={audioRef} onEnded={onAudioEnded} className="hidden" />
-
-      {/* Exportar y compartir: genera un HTML interactivo (snapshot) y lo sube a S3 → enlace público. */}
-      <div className="flex w-full max-w-[400px] flex-col gap-2">
-        <button
-          onClick={exportShare}
-          disabled={sharing}
-          className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card/60 px-3 py-2 text-xs font-semibold text-foreground transition hover:border-primary hover:text-primary disabled:opacity-60"
-          title="Genera un enlace para compartir la serie (vídeos desde el CDN, no se regenera nada)"
-        >
-          {sharing ? <Loader2 className="size-4 animate-spin" /> : <Share2 className="size-4" />}
-          {sharing ? "Exportando…" : "Exportar y compartir"}
-        </button>
-        {share && (
-          <div className="rounded-lg border border-border bg-background/60 p-2">
-            <div className="flex items-center gap-1.5">
-              <input
-                readOnly
-                value={share.url}
-                onFocus={(e) => e.currentTarget.select()}
-                className="min-w-0 flex-1 rounded border border-border bg-card px-2 py-1 text-[11px] text-foreground/90 outline-none"
-              />
-              <button onClick={copyLink} title="Copiar enlace" className="shrink-0 rounded border border-border p-1.5 text-muted-foreground hover:text-primary">
-                {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-              </button>
-              <a href={share.url} target="_blank" rel="noreferrer" title="Abrir" className="shrink-0 rounded border border-border p-1.5 text-muted-foreground hover:text-primary">
-                <ExternalLink className="size-3.5" />
-              </a>
-            </div>
-            {!share.isPublic && (
-              <p className="mt-1.5 text-[10px] text-amber-500/90">URL local (solo este entorno). Configura S3 para un enlace realmente compartible.</p>
-            )}
-            {share.warn.length > 0 && (
-              <p className="mt-1.5 text-[10px] text-amber-500/90">Episodios sin clips (se verán como huecos): {share.warn.join(", ")}.</p>
-            )}
+      <div className="mx-auto flex min-h-full max-w-[1120px] flex-col px-8 py-6">
+        {/* Cabecera: qué es esto y la acción de compartir */}
+        <header className="flex flex-wrap items-start gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground">{graph.series.title}</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {linear ? "Tu serie de principio a fin, como la verá el espectador." : "Tu film interactivo: elige en cada decisión y llega a uno de sus finales."}
+            </p>
           </div>
-        )}
-      </div>
+          <Button variant="outline" size="sm" className="h-9 shrink-0" onClick={exportShare} disabled={sharing} title="Crea un enlace para que otros vean la serie (no se genera nada nuevo)">
+            {sharing ? <Loader2 className="animate-spin" /> : <Share2 />}
+            {sharing ? "Creando enlace…" : share ? "Crear otro enlace" : "Compartir"}
+          </Button>
+        </header>
 
-      {Object.keys(vars).length > 0 && currentId && (
-        <div className="flex flex-wrap justify-center gap-2 text-[11px]">
-          {Object.entries(vars).map(([k, val]) => (
-            <span key={k} className="rounded-full border border-border bg-card/60 px-2 py-0.5"><code className="text-primary">{k}</code> = {val}</span>
-          ))}
-        </div>
-      )}
-
-      {/* Envoltorio de fullscreen: en pantalla completa centra el 9:16 sobre fondo negro
-          (bandas a los lados) para que el vídeo vertical se vea ENTERO, sin recortar. */}
-      <div
-        ref={containerRef}
-        className={isFullscreen ? "flex h-screen w-screen items-center justify-center bg-black" : "contents"}
-      >
-      <div
-        className={`relative flex aspect-[9/16] shrink-0 flex-col overflow-hidden border border-border bg-black shadow-2xl ${isFullscreen ? "h-full max-h-screen w-auto rounded-none border-0" : "w-full max-w-[400px] rounded-2xl"}`}
-      >
-        {/* Capa de vídeo con CROSSFADE: dos buffers persistentes (A y B) que se funden al cambiar
-            de plano. Se cargan de forma imperativa (efecto) para precargar y fundir sin corte negro. */}
-        {currentId ? (
-          <>
-            <video
-              ref={vA}
-              poster={currentShot?.start_frame_url || poster}
-              muted={!soundOn || active !== 0}
-              playsInline
-              onEnded={() => { if (activeRef.current === 0) onVideoEnded(); }}
-              onPlay={() => { if (activeRef.current === 0) setPaused(false); }}
-              onPause={() => { if (activeRef.current === 0) setPaused(true); }}
-              onTimeUpdate={(e) => { if (activeRef.current === 0) { const v = e.currentTarget; if (v.duration) setShotProgress(v.currentTime / v.duration); } }}
-              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${active === 0 ? "opacity-100" : "opacity-0"}`}
-            />
-            <video
-              ref={vB}
-              poster={currentShot?.start_frame_url || poster}
-              muted={!soundOn || active !== 1}
-              playsInline
-              onEnded={() => { if (activeRef.current === 1) onVideoEnded(); }}
-              onPlay={() => { if (activeRef.current === 1) setPaused(false); }}
-              onPause={() => { if (activeRef.current === 1) setPaused(true); }}
-              onTimeUpdate={(e) => { if (activeRef.current === 1) { const v = e.currentTarget; if (v.duration) setShotProgress(v.currentTime / v.duration); } }}
-              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${active === 1 ? "opacity-100" : "opacity-0"}`}
-            />
-            {/* Placeholder si el plano actual aún no tiene clip */}
-            {currentShot && !hasClip && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-zinc-900 to-black">
-                {currentShot.start_frame_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={currentShot.start_frame_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-30" />
-                ) : null}
-                <div className="relative z-10 text-white/50"><Loader2 className="size-8 animate-spin" /></div>
+        {(share || shareError) && (
+          <Card className="mt-4 p-4">
+            {shareError ? (
+              <div className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1 text-danger">{shareError}</span>
+                <Button variant="ghost" size="sm" onClick={exportShare}>Reintentar</Button>
+                <IconButton label="Cerrar" onClick={() => setShareError(null)}><X /></IconButton>
               </div>
-            )}
-            {/* Sin planos: póster estático de la escena */}
-            {!currentShot && poster && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={poster} alt="" className="absolute inset-0 h-full w-full object-cover" />
-            )}
-          </>
-        ) : graph.series.cover_url ? (
-          // Pantalla de inicio: portada (key art) de la serie de fondo
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={graph.series.cover_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
-        ) : null}
-        {/* Durante la reproducción: degradado para legibilidad del HUD/subtítulos */}
-        {currentId && <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/40" />}
-        {/* Pantalla de inicio: velo SOLO abajo (donde va el texto); arriba transparente para ver la portada */}
-        {!currentId && <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />}
-
-        {/* Barra de progreso del episodio: un segmento por plano (clip) */}
-        {currentId && shots.length > 0 && !showDecision && (
-          <div className="absolute inset-x-0 top-0 z-10 flex gap-1 px-2 pt-2">
-            {shots.map((_, i) => (
-              <button
-                key={i}
-                onClick={() => { setShowDecision(false); setShotIdx(i); }}
-                title={`Ir al plano ${i + 1} de ${shots.length}`}
-                className="group relative -my-2 flex-1 cursor-pointer py-2"
-              >
-                <span className="block h-1 overflow-hidden rounded-full bg-white/25 transition group-hover:bg-white/50">
-                  <span
-                    className="block h-full rounded-full bg-primary transition-[width] duration-150 ease-linear"
-                    style={{ width: `${(i < shotIdx ? 1 : i === shotIdx ? shotProgress : 0) * 100}%` }}
+            ) : share ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 text-sm font-medium text-foreground">Enlace para compartir</span>
+                  <input
+                    readOnly
+                    value={share.url}
+                    aria-label="Enlace para compartir"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background/60 px-3 text-sm text-foreground/90 outline-none focus:ring-2 focus:ring-ring"
                   />
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Inset de avatar hablante (lip-sync) */}
-        {currentId && avatarClip && !showDecision && (
-          <video
-            key={avatarClip}
-            src={avatarClip}
-            autoPlay
-            loop
-            muted
-            playsInline
-            className="absolute right-3 top-12 z-10 h-28 w-20 rounded-lg border border-white/20 object-cover shadow-xl"
-          />
-        )}
-
-        {/* Overlay de decisión (PAUSA TOTAL) */}
-        {showDecision && current && (
-          <div className="absolute inset-0 z-20 flex flex-col justify-end bg-gradient-to-t from-black via-black/80 to-transparent p-5">
-            {current.decision_prompt && (
-              <p className="mb-3 text-center text-base font-semibold text-white drop-shadow">
-                {current.decision_prompt}
-              </p>
-            )}
-            <div className="space-y-2">
-              {visibleChoices.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => choose(c.to_node_id, c.effect, c.id)}
-                  className="group flex w-full items-center justify-between gap-2 rounded-xl border border-white/25 bg-black/70 px-4 py-3 text-left text-sm text-white backdrop-blur transition hover:border-primary hover:bg-black/90"
-                >
-                  <span>{c.label}</span>
-                  <ChevronRight className="size-4 shrink-0 text-white/60 transition group-hover:translate-x-0.5 group-hover:text-primary" />
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="relative flex flex-1 flex-col p-5">
-          {!currentId ? (
-            <div className="flex flex-1 flex-col items-center justify-end pb-2 text-center">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-primary drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">{formatLabel(graph.series.format)}</div>
-              <h2 className="text-gradient-gold mt-2 text-2xl font-bold leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">{graph.series.title}</h2>
-              {graph.series.logline && <p className="mt-2 max-w-[90%] text-sm text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">{graph.series.logline}</p>}
-              <button onClick={start} className="mt-6 flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-110">
-                <Play className="size-4" /> Empezar
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between">
-                <div className="rounded-full bg-black/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary backdrop-blur">{current ? episodeLabel(current, graph.seasons ?? []) : ""}{current?.is_ending ? " · final" : ""}</div>
-                <div className="flex items-center gap-1.5">
-                  <button onClick={() => setShowSubs((s) => !s)} title="Subtítulos" className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white">
-                    {showSubs ? <Captions className="size-3.5" /> : <CaptionsOff className="size-3.5" />}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setSoundOn((s) => {
-                        const next = !s;
-                        const v = getActiveVideo();
-                        if (v) {
-                          v.muted = !next;
-                          if (next) void v.play().catch(() => {});
-                        }
-                        return next;
-                      });
-                    }}
-                    title={soundOn ? "Silenciar" : "Activar sonido"}
-                    className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white"
+                  <Button size="sm" className="h-9 shrink-0" onClick={copyLink}>
+                    {copied ? <Check /> : <Copy />} {copied ? "Copiado" : "Copiar"}
+                  </Button>
+                  <a
+                    href={share.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Abrir en una pestaña nueva"
+                    aria-label="Abrir en una pestaña nueva"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {soundOn ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
-                  </button>
-                  <button onClick={prevEpisode} disabled={!canPrevEpisode} title="Capítulo anterior" className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white disabled:opacity-30">
-                    <SkipBack className="size-3.5" />
-                  </button>
-                  <button onClick={togglePlay} title={paused ? "Reproducir" : "Pausa"} className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white">
-                    {paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-                  </button>
-                  <button onClick={nextEpisode} disabled={!canNextEpisode} title="Capítulo siguiente" className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white disabled:opacity-30">
-                    <SkipForward className="size-3.5" />
-                  </button>
-                  <button onClick={toggleFullscreen} title={isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"} className="rounded-full bg-black/40 p-1 text-white/80 backdrop-blur hover:text-white">
-                    {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-                  </button>
-                  {audible.length > 0 && (
-                    <button onClick={() => (playIdx >= 0 ? stopAudio() : playAudioFrom(0))} className="flex items-center gap-1 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] text-primary backdrop-blur">
-                      {playIdx >= 0 ? <Pause className="size-3" /> : <Volume2 className="size-3" />} {playIdx >= 0 ? "pausar" : "reproducir"}
-                    </button>
-                  )}
+                    <ExternalLink className="size-4" />
+                  </a>
+                  <IconButton label="Cerrar" onClick={() => setShare(null)}><X /></IconButton>
                 </div>
-              </div>
+                {!share.isPublic && (
+                  <p className="mt-2 text-xs text-warning">
+                    {advanced ? "URL local (solo este entorno). Configura S3 para un enlace realmente compartible." : "Por ahora este enlace solo se abre en este equipo."}
+                  </p>
+                )}
+                {share.warn.length > 0 && (
+                  <p className="mt-2 text-xs text-warning">
+                    Algunos episodios aún no tienen clips y se verán vacíos:{" "}
+                    {share.warn.map((code) => {
+                      const n = nodeByCode.get(code) ?? graph.nodes.find((x) => x.id === code);
+                      return n ? playerLabel(n, seasons) : code;
+                    }).join(", ")}.
+                  </p>
+                )}
+              </>
+            ) : null}
+          </Card>
+        )}
 
-              <div className="flex-1" />
+        <VarsStrip vars={vars} show={advanced && Object.keys(vars).length > 0 && !!currentId} />
 
-              {/* Subtítulo de la línea actual */}
-              {showSubs && !showDecision && (
-                <div className="mb-3 min-h-[3.5rem]">
-                  {activeLine ? (
-                    <div className="rounded-xl bg-black/55 px-3 py-2 text-center backdrop-blur">
-                      <div className="mb-0.5 text-[10px] uppercase tracking-wider text-primary/90">
-                        {activeLine.kind === "narration" ? "narrador" : activeLine.speaker || "personaje"}
-                      </div>
-                      <div className={`text-[15px] leading-snug text-white ${activeLine.kind === "narration" ? "italic text-white/90" : ""}`}>
-                        {activeLine.text}
+        {/* Reproductor. En pantalla completa, este envoltorio es el que se amplía (fondo negro y el
+            9:16 entero, sin recortar, con sus controles debajo). */}
+        <div className="flex flex-1 flex-col items-center justify-center py-5">
+          <div
+            ref={containerRef}
+            className={cn("flex flex-col items-center gap-4", isFullscreen && "h-screen w-screen justify-center bg-black py-4")}
+          >
+            <div
+              className={cn(
+                "relative flex aspect-[9/16] shrink-0 flex-col overflow-hidden bg-black",
+                isFullscreen ? "h-[calc(100vh-6rem)] w-auto rounded-xl" : "rounded-2xl ring-1 ring-white/10 shadow-[0_32px_80px_-24px_rgba(0,0,0,0.9)]",
+              )}
+              style={isFullscreen ? undefined : { width: "min(400px, calc((100vh - 22rem) * 9 / 16))", minWidth: 260 }}
+            >
+              {/* Capa de vídeo con CROSSFADE: dos buffers persistentes (A y B) que se funden al cambiar
+                  de plano. Se cargan de forma imperativa (efecto) para precargar y fundir sin corte negro. */}
+              {currentId ? (
+                <>
+                  <video
+                    ref={vA}
+                    poster={currentShot?.start_frame_url || poster}
+                    muted={!soundOn || active !== 0}
+                    playsInline
+                    onEnded={() => { if (activeRef.current === 0) onVideoEnded(); }}
+                    onPlay={() => { if (activeRef.current === 0) setPaused(false); }}
+                    onPause={() => { if (activeRef.current === 0) setPaused(true); }}
+                    onTimeUpdate={(e) => { if (activeRef.current === 0) { const v = e.currentTarget; if (v.duration) setShotProgress(v.currentTime / v.duration); } }}
+                    className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${active === 0 ? "opacity-100" : "opacity-0"}`}
+                  />
+                  <video
+                    ref={vB}
+                    poster={currentShot?.start_frame_url || poster}
+                    muted={!soundOn || active !== 1}
+                    playsInline
+                    onEnded={() => { if (activeRef.current === 1) onVideoEnded(); }}
+                    onPlay={() => { if (activeRef.current === 1) setPaused(false); }}
+                    onPause={() => { if (activeRef.current === 1) setPaused(true); }}
+                    onTimeUpdate={(e) => { if (activeRef.current === 1) { const v = e.currentTarget; if (v.duration) setShotProgress(v.currentTime / v.duration); } }}
+                    className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${active === 1 ? "opacity-100" : "opacity-0"}`}
+                  />
+                  {/* Placeholder si el plano actual aún no tiene clip */}
+                  {currentShot && !hasClip && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-surface-2 to-black">
+                      {currentShot.start_frame_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={currentShot.start_frame_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-30" />
+                      ) : null}
+                      <div className="relative z-10 flex flex-col items-center gap-2 text-white/60">
+                        <Loader2 className="size-6 animate-spin" />
+                        <span className="text-xs">Este clip aún no está listo</span>
                       </div>
                     </div>
-                  ) : null}
+                  )}
+                  {/* Sin planos: póster estático de la escena */}
+                  {!currentShot && poster && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={poster} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                  )}
+                </>
+              ) : graph.series.cover_url ? (
+                // Pantalla de inicio: portada (key art) de la serie de fondo
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={graph.series.cover_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              ) : (
+                <div className="absolute inset-0 bg-gradient-to-b from-surface-2 via-card to-black" />
+              )}
+              {/* Durante la reproducción: degradado para legibilidad del HUD/subtítulos */}
+              {currentId && <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/50" />}
+              {/* Pantalla de inicio: velo SOLO abajo (donde va el texto); arriba transparente para ver la portada */}
+              {!currentId && <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />}
+
+              {/* Barra de progreso del episodio: un segmento por clip */}
+              {currentId && shots.length > 0 && !showDecision && !showEnd && (
+                <div className="absolute inset-x-0 top-0 z-10 flex gap-1 px-3 pt-3">
+                  {shots.map((_, i) => (
+                    <button
+                      key={i}
+                      onClick={() => { setShowDecision(false); setShotIdx(i); }}
+                      title={montaged ? "Volver al principio del episodio" : `Ir al clip ${i + 1} de ${shots.length}`}
+                      aria-label={montaged ? "Volver al principio del episodio" : `Ir al clip ${i + 1} de ${shots.length}`}
+                      className="group relative -my-2 flex-1 cursor-pointer py-2"
+                    >
+                      <span className="block h-[3px] overflow-hidden rounded-full bg-white/25 transition group-hover:bg-white/50">
+                        <span
+                          className="block h-full rounded-full bg-white transition-[width] duration-150 ease-linear"
+                          style={{ width: `${(i < shotIdx ? 1 : i === shotIdx ? shotProgress : 0) * 100}%` }}
+                        />
+                      </span>
+                    </button>
+                  ))}
                 </div>
               )}
 
-              {/* Final (si no hay decisiones) */}
-              {!showDecision && atEnd && (
-                <div className="rounded-xl border border-[oklch(0.7_0.13_300)]/40 bg-[oklch(0.3_0.08_300)]/60 p-3 text-center backdrop-blur">
-                  <div className="flex items-center justify-center gap-1.5 text-sm font-semibold text-[oklch(0.85_0.12_300)]"><Flag className="size-4" /> {current?.ending_label || "Fin del camino"}</div>
-                  <button onClick={start} className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/30 px-4 py-1.5 text-xs text-white hover:border-primary hover:text-primary"><RotateCcw className="size-3.5" /> Volver a empezar</button>
+              {/* Rótulo del episodio y accesos rápidos (sonido, subtítulos, pantalla completa) */}
+              {currentId && current && !showEnd && (
+                <div className="absolute inset-x-0 top-0 z-10 flex items-start gap-3 px-4 pt-7">
+                  <div className="min-w-0 flex-1 drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
+                    <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/75">{playerLabel(current, seasons)}</div>
+                    <div className="mt-0.5 truncate text-sm font-semibold text-white">{episodeTitle(current)}</div>
+                    {!montaged && (
+                      <div className="mt-1 inline-flex rounded-full bg-black/50 px-2 py-0.5 text-[11px] text-white/80 backdrop-blur-sm">
+                        Vista previa · episodio sin montar
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {/* Con montaje, los subtítulos van quemados en el vídeo: no hay nada que mostrar u ocultar. */}
+                    {!montaged && (
+                      <HudButton label={showSubs ? "Ocultar subtítulos" : "Mostrar subtítulos"} onClick={() => setShowSubs((s) => !s)}>
+                        {showSubs ? <Captions /> : <CaptionsOff />}
+                      </HudButton>
+                    )}
+                    <HudButton label={soundOn ? "Silenciar" : "Activar sonido"} onClick={toggleSound}>
+                      {soundOn ? <Volume2 /> : <VolumeX />}
+                    </HudButton>
+                  </div>
                 </div>
               )}
-            </>
-          )}
-        </div>
-      </div>
-      </div>
 
-      {currentId && (
-        <div className="flex max-w-[400px] flex-wrap items-center justify-center gap-1 text-[10px] text-muted-foreground">
-          {path.map((id, i) => {
-            const n = graph.nodes.find((x) => x.id === id);
-            const handleClick = () => {
-              if (onNodeSelect) onNodeSelect(id);
-              if (onViewChange) onViewChange("graph");
-            };
-            return <span key={i}>{i > 0 && " → "}<button onClick={handleClick} className="hover:text-primary">{n ? episodeLabel(n, graph.seasons ?? []) : ""}</button></span>;
-          })}
+              {/* Inset de avatar hablante (lip-sync) */}
+              {currentId && avatarClip && !showDecision && (
+                <video
+                  key={avatarClip}
+                  src={avatarClip}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="absolute right-3 top-20 z-10 h-28 w-20 rounded-lg border border-white/20 object-cover shadow-xl"
+                />
+              )}
+
+              {/* Overlay de decisión (PAUSA TOTAL) */}
+              {showDecision && current && (
+                <div className="absolute inset-0 z-20 flex flex-col justify-end bg-gradient-to-t from-black via-black/80 to-black/20 p-5 animate-in fade-in duration-300">
+                  <div className="text-center text-[11px] font-medium uppercase tracking-[0.14em] text-primary">Tú decides</div>
+                  {current.decision_prompt && (
+                    <p className="mt-2 text-balance text-center text-base font-semibold leading-snug text-white drop-shadow">
+                      {current.decision_prompt}
+                    </p>
+                  )}
+                  <div className="mt-4 space-y-2">
+                    {visibleChoices.map((c, i) => (
+                      <button
+                        key={c.id}
+                        onClick={() => choose(c.to_node_id, c.effect, c.id)}
+                        className="group flex w-full items-center gap-3 rounded-xl bg-white/10 px-3 py-3 text-left text-sm font-medium text-white ring-1 ring-white/15 backdrop-blur-md transition hover:bg-white/20 hover:ring-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-semibold text-white/90 transition group-hover:bg-primary group-hover:text-primary-foreground">
+                          {String.fromCharCode(65 + i)}
+                        </span>
+                        <span className="min-w-0 flex-1 leading-snug">{c.label}</span>
+                        <ChevronRight className="size-4 shrink-0 text-white/50 transition group-hover:translate-x-0.5 group-hover:text-primary" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Pantalla de final */}
+              {showEnd && current && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/75 p-6 text-center backdrop-blur-sm animate-in fade-in duration-500">
+                  <span className="flex size-12 items-center justify-center rounded-full bg-primary/15 text-primary ring-1 ring-primary/30">
+                    <Flag className="size-5" />
+                  </span>
+                  <div className="mt-4 text-[11px] font-medium uppercase tracking-[0.14em] text-white/60">
+                    {linear ? (endSeason ? `Fin de la ${seasonNoun(endSeason.kind, true)} ${endSeason.number}` : "Fin") : "Has llegado a un final"}
+                  </div>
+                  <div className="mt-2 text-balance text-xl font-semibold leading-tight text-white">
+                    {current.ending_label?.trim() || (linear ? episodeTitle(current) : "Fin del camino")}
+                  </div>
+                  {!linear && endingsCount > 1 && (
+                    <p className="mt-2 text-sm text-white/60">Esta historia tiene {endingsCount} finales. Vuelve a empezar y elige otro camino.</p>
+                  )}
+                  <div className="mt-6 flex flex-col items-center gap-2">
+                    <button
+                      onClick={start}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <RotateCcw className="size-4" /> Volver a empezar
+                    </button>
+                    {!linear && onViewChange && (
+                      <button
+                        onClick={() => onViewChange("episodes")}
+                        className="inline-flex h-9 items-center gap-2 rounded-full px-4 text-sm text-white/75 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Waypoints className="size-4" /> Ver el mapa de la historia
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="relative flex flex-1 flex-col p-5">
+                {!currentId ? (
+                  <div className="flex flex-1 flex-col items-center justify-end pb-3 text-center">
+                    <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-primary drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                      {formatLabel(graph.series.format)} · {episodesCount} {episodesCount === 1 ? "episodio" : "episodios"}
+                    </div>
+                    <h2 className="mt-2 text-balance text-2xl font-semibold leading-tight tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">{graph.series.title}</h2>
+                    {graph.series.logline && <p className="mt-2 line-clamp-4 max-w-[92%] text-sm leading-relaxed text-white/85 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">{graph.series.logline}</p>}
+                    <button
+                      onClick={start}
+                      className="mt-6 inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-lg shadow-black/40 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Play className="size-4 fill-current" /> {linear ? "Ver desde el principio" : "Empezar"}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex-1" />
+                    {/* Subtítulo de la línea actual */}
+                    {showSubs && !montaged && !showDecision && !showEnd && (
+                      <div className="mb-1 min-h-[3.5rem]">
+                        {activeLine ? (
+                          <div className="rounded-xl bg-black/60 px-3 py-2 text-center backdrop-blur-sm">
+                            <div className="mb-0.5 text-[11px] font-medium uppercase tracking-[0.14em] text-primary/90">
+                              {activeLine.kind === "narration" ? "Narrador" : activeLine.speaker || "Personaje"}
+                            </div>
+                            <div className={`text-[15px] leading-snug text-white ${activeLine.kind === "narration" ? "italic text-white/90" : ""}`}>
+                              {activeLine.text}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Controles del reproductor (debajo del vídeo; también en pantalla completa) */}
+            {currentId && (
+              <div className="flex items-center gap-1 rounded-full border border-border bg-card/80 p-1 shadow-lg backdrop-blur">
+                <IconButton label="Episodio anterior" onClick={prevEpisode} disabled={!canPrevEpisode} className="size-9 rounded-full">
+                  <SkipBack />
+                </IconButton>
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  disabled={showDecision || showEnd}
+                  title={paused ? "Reproducir" : "Pausa"}
+                  aria-label={paused ? "Reproducir" : "Pausa"}
+                  className="inline-flex size-10 items-center justify-center rounded-full bg-foreground text-background transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                >
+                  {paused ? <Play className="ml-0.5 size-4 fill-current" /> : <Pause className="size-4 fill-current" />}
+                </button>
+                <IconButton label={visibleChoices.length >= 2 && !current?.is_ending ? "Ir a la decisión" : "Episodio siguiente"} onClick={nextEpisode} disabled={!canNextEpisode} className="size-9 rounded-full">
+                  <SkipForward />
+                </IconButton>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <IconButton label="Volver a empezar" onClick={start} className="size-9 rounded-full">
+                  <RotateCcw />
+                </IconButton>
+                {advanced && audible.length > 0 && (
+                  <IconButton label={playIdx >= 0 ? "Parar las voces" : "Escuchar las voces"} onClick={() => (playIdx >= 0 ? stopAudio() : playAudioFrom(0))} className="size-9 rounded-full">
+                    {playIdx >= 0 ? <Pause /> : <Volume2 />}
+                  </IconButton>
+                )}
+                <IconButton label={isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"} onClick={toggleFullscreen} className="size-9 rounded-full">
+                  {isFullscreen ? <Minimize2 /> : <Maximize2 />}
+                </IconButton>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+
+        {/* Tu recorrido: los episodios vistos en este pase, en orden (clic → su página en Episodios) */}
+        {currentId && path.length > 0 && (
+          <nav aria-label="Tu recorrido" className="mx-auto flex max-w-full flex-wrap items-center justify-center gap-1 pb-2">
+            <span className="mr-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Tu recorrido</span>
+            {path.map((id, i) => {
+              const n = graph.nodes.find((x) => x.id === id);
+              const isCurrent = i === pathPos;
+              const handleClick = () => {
+                if (onNodeSelect) onNodeSelect(id);
+                if (onViewChange) onViewChange("episodes");
+              };
+              return (
+                <span key={i} className="inline-flex items-center gap-1">
+                  {i > 0 && <ChevronRight className="size-3.5 text-muted-foreground/50" />}
+                  <button
+                    onClick={handleClick}
+                    title={n ? `${playerLabel(n, seasons)} · ${episodeTitle(n)}` : undefined}
+                    className={cn(
+                      "inline-flex h-7 max-w-[12rem] items-center rounded-full border px-3 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isCurrent ? "!border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      i > pathPos && "opacity-50",
+                    )}
+                  >
+                    <span className="truncate">{n ? playerLabel(n, seasons) : ""}</span>
+                  </button>
+                </span>
+              );
+            })}
+          </nav>
+        )}
+      </div>
     </div>
   );
+}
+
+/** Variables de la partida en curso (solo Avanzado: depurar las decisiones). */
+function VarsStrip({ vars, show }: { vars: Vars; show: boolean }) {
+  if (!show) return null;
+  return (
+    <div className="mt-4 flex flex-wrap justify-center gap-2">
+      {Object.entries(vars).map(([k, val]) => (
+        <span key={k} className="inline-flex h-6 items-center gap-1 rounded-full border border-border bg-card/60 px-2.5 text-xs tabular-nums">
+          <code className="font-mono text-primary">{k}</code> = {val}
+        </span>
+      ))}
+    </div>
+  );
+
 }
 
 /** Wrapper que conecta PlayerViewCore con el store global del estudio.
@@ -655,7 +848,13 @@ export function PlayerView() {
   const setView = useStudio((s) => s.setView);
   const selectNode = useStudio((s) => s.selectNode);
 
-  if (!graph) return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Cargando…</div>;
+  if (!graph) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="aspect-[9/16] w-[320px] animate-pulse rounded-2xl bg-muted/40" />
+      </div>
+    );
+  }
 
   return (
     <PlayerViewCore

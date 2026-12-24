@@ -37,7 +37,8 @@ function entry(
   return {
     provisional,
     running: (input) => running?.(input) ?? provisional,
-    done: (input, ok) => (ok ? done?.(input, ok) ?? provisional : `Error al ${provisional.charAt(0).toLowerCase()}${provisional.slice(1).replace(/…$/, "")}`),
+    // Las etiquetas provisionales son gerundios («Revisando qué falta…»): «Error al revisando» no es castellano.
+    done: (input, ok) => (ok ? done?.(input, ok) ?? provisional : `No se pudo completar · ${provisional.replace(/…$/, "")}`),
   };
 }
 
@@ -139,12 +140,14 @@ const LABELS: Record<string, StepLabelEntry> = {
   check_video_setup: entry("Comprobando la configuración de vídeo…", () => null, () => "Configuración de vídeo comprobada"),
   plan_shots: entry("Planificando los clips…", (i) => (code(i) ? `Planificando los clips de ${code(i)}` : null), (i) => (code(i) ? `Clips de ${code(i)} planificados` : "Clips planificados")),
   update_shot: entry("Actualizando un clip…", () => null, () => "Clip actualizado"),
+  review_scene_continuity: entry("Revisando la continuidad de las escenas…", (i) => (code(i) ? `Revisando la continuidad de ${code(i)}` : null), (i) => (code(i) ? `Continuidad de ${code(i)} revisada` : "Continuidad revisada")),
   review_shots: entry("Revisando las escenas (QA)…", (i) => (code(i) ? `Revisando las escenas de ${code(i)}` : null), (i) => (code(i) ? `Escenas de ${code(i)} revisadas` : "Escenas revisadas")),
   estimate_production_cost: entry("Estimando el coste de producción…", () => null, () => "Coste de producción estimado"),
   list_video_models: entry("Consultando los modelos de vídeo disponibles…", () => null, () => "Modelos de vídeo consultados"),
   set_production_settings: entry("Guardando los ajustes de producción…", () => null, () => "Ajustes de producción guardados"),
   get_production_settings: entry("Consultando los ajustes de producción…", () => null, () => "Ajustes de producción consultados"),
   approve_storyboard: entry("Validando el storyboard…", () => null, () => "Storyboard validado"),
+  approve_shots: entry("Aprobando clips…", () => null, (i) => (i.approved === false ? "Aprobación retirada" : "Clips aprobados")),
   propose_cover: entry("Preparando la propuesta de portada…", () => null, () => "Propuesta de portada lista"),
   generate_cover: entry("Generando la portada…", () => null, () => "Portada encolada"),
   set_cover: entry("Guardando la portada…", () => null, () => "Portada guardada"),

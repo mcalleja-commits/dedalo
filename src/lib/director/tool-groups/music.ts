@@ -239,7 +239,12 @@ async function runGenerateMusicDemo(i: z.infer<typeof GENERATE_MUSIC_DEMO_SCHEMA
   let targetSlot: string;
 
   if (i.target.kind === "main_theme") {
-    prompt = `${kit.main_theme.description}. Instruments: ${kit.main_theme.instruments}. Duration: exactly ${duration} seconds.`;
+    // El tema principal tiene que ser MELÓDICO (references/17-musica.md): se refuerza en el prompt para que
+    // el generador no se quede solo con la atmósfera (pads/pulso creciendo, sin melodía; «La promesa», 24-12-2026).
+    prompt =
+      `Main theme with a clear, memorable, hummable melody: a lead instrument states the melody up front within the first seconds, ` +
+      `repeats it and develops it; pads, drones, pulses and percussion stay underneath as accompaniment. ` +
+      `${kit.main_theme.description}. Instruments: ${kit.main_theme.instruments}. Duration: exactly ${duration} seconds.`;
     label = "Demo tema principal";
     targetEntity = "music_kit";
     targetSlot = "main_theme";

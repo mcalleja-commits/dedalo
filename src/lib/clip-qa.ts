@@ -21,6 +21,7 @@ import { spawn } from "child_process";
 import type { TakeReview, TakeFinding, Shot, DialogueLine, SeriesGraph } from "@/lib/types";
 import { runOneShot, type OneShotBlock } from "@/lib/director/llm";
 import { previousShotInNode } from "@/lib/continuity-check";
+import { alignLineTimings } from "@/lib/r2v/compiler";
 import { characterLookSheet, characterRefImage, shotLooksFor } from "@/lib/production";
 
 /**
@@ -70,6 +71,207 @@ export async function extractKeyFrames(clipUrl: string, beats: { from: number; t
  * detectar-defectos-movimiento.py): saltos aislados, saltos periódicos (costuras del generador) y tramos
  * congelados. Devuelve hallazgos con el segundo exacto. No bloquea: devuelve array vacío si falla.
  */
+/**
+ * Nivel (dB RMS) de la banda de voz (250-3400 Hz) en los últimos `seconds` del clip, o null si no se pudo
+ * medir (sin pista de audio, ffmpeg falla).
+ */
+export async function voiceBandLevelAtEnd(clipUrl: string, seconds = 0.4): Promise<number | null> {
+  const w = await voiceBandWindowsAtEnd(clipUrl, seconds);
+  return w ? Math.max(...w) : null;
+}
+
+/** Nivel (dB RMS) en la banda de voz de cada ventana de 50 ms de las últimas `seconds` s. null si falla. */
+export async function voiceBandWindowsAtEnd(clipUrl: string, seconds = 0.4): Promise<number[] | null> {
+  // El MÁXIMO de ventanas de 50 ms, no la media del tramo: una palabra que empieza en las últimas
+  // décimas (el «vie…» de un «viene» cortado) dura 0,15 s y la media de 0,35 s la escondía.
+  return new Promise((resolve) => {
+    let stderr = "";
+    const proc = spawn("ffmpeg", [
+      "-hide_banner", "-nostats",
+      "-sseof", `-${seconds}`,
+      "-i", clipUrl,
+      "-vn",
+      "-af",
+      "aresample=16000,highpass=f=250,lowpass=f=3400,asetnsamples=n=800:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+      "-f", "null", "-",
+    ]);
+    proc.stderr.on("data", (chunk) => (stderr += chunk.toString()));
+    proc.on("close", () => {
+      const vals = [...stderr.matchAll(/lavfi\.astats\.Overall\.RMS_level=(-?[0-9.]+|-inf)/g)].map((m) => (m[1] === "-inf" ? -120 : parseFloat(m[1])));
+      if (!vals.length) return resolve(null);
+      resolve(vals);
+    });
+    proc.on("error", () => resolve(null));
+  });
+}
+
+/**
+ * Por encima de esto, en alguna ventana de 50 ms de las últimas 0,4 s suena algo en la banda de voz (dB RMS).
+ * Calibrado con el E1 de «El arca de los creadores» (24-12-2026): las frases cortadas acababan entre −12 y
+ * −28 dB (el «vie…» de 0,15 s del plano 11, −27,9); los clips con frases que terminan en silencio, lluvia o
+ * zumbido, por debajo de −34 dB.
+ */
+export const SPEECH_AT_END_DB = -31;
+
+/**
+ * La voz sube y baja: en las frases cortadas, las ventanas de 50 ms del final varían 14 dB o más; un zumbido
+ * continuo (el del guante encendido, −31/−34 dB) apenas 3 dB. Por debajo de esta variación y de
+ * SPEECH_LOUD_DB no se toma como voz.
+ */
+export const SPEECH_RANGE_DB = 6;
+export const SPEECH_LOUD_DB = -22;
+
+/**
+ * Comprobación FIJA (gratis, sin IA): la voz sigue sonando en el último instante del clip, así que la
+ * última frase se corta. Solo en clips con frases que se dicen DENTRO del clip (la narración que va en el
+ * montaje no cuenta).
+ */
+export async function detectSpeechCutAtEnd(clipUrl: string, lines: DialogueLine[], graph: SeriesGraph, durationSeconds: number): Promise<TakeFinding | null> {
+  const narrationInClip = graph.series.production_settings?.narration_mode === "clip";
+  const spoken = lines.filter((l) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    const narration = l.kind === "narration" || c?.kind === "narrator";
+    return l.text.trim() && (narrationInClip || !narration);
+  });
+  if (!spoken.length) return null;
+  const windows = await voiceBandWindowsAtEnd(clipUrl);
+  if (!windows) return null;
+  const level = Math.max(...windows);
+  if (level < SPEECH_AT_END_DB) return null;
+  if (level < SPEECH_LOUD_DB && level - Math.min(...windows) < SPEECH_RANGE_DB) return null; // zumbido continuo, no voz
+  const last = spoken[spoken.length - 1];
+  return {
+    severity: "blocker",
+    kind: "speech_cut",
+    message:
+      `La voz sigue sonando en el último instante del clip (${level.toFixed(0)} dB en la banda de voz): la última frase ` +
+      `(«${last.text.slice(0, 50)}${last.text.length > 50 ? "…" : ""}») probablemente se corta. Deja ~1 s de silencio al final: ` +
+      `alarga el clip, adelanta el tramo de la frase o acórtala.`,
+    at_seconds: Math.max(0, durationSeconds - 0.2),
+  };
+}
+
+/** PCM mono 16 kHz (s16le) de un tramo de un audio o vídeo (URL o ruta). */
+function pcmWindow(src: string, from?: number, to?: number): Promise<Float32Array | null> {
+  return new Promise((resolve) => {
+    const args = ["-hide_banner", "-loglevel", "error"];
+    if (from !== undefined) args.push("-ss", String(Math.max(0, from)));
+    if (from !== undefined && to !== undefined) args.push("-t", String(Math.max(0.1, to - from)));
+    args.push("-i", src, "-vn", "-ac", "1", "-ar", "16000", "-af", "highpass=f=60,lowpass=f=1000", "-f", "s16le", "-");
+    const proc = spawn("ffmpeg", args);
+    const chunks: Buffer[] = [];
+    proc.stdout.on("data", (c: Buffer) => chunks.push(c));
+    proc.on("close", () => {
+      const buf = Buffer.concat(chunks);
+      if (buf.length < 3200) return resolve(null);
+      const x = new Float32Array(buf.length >> 1);
+      for (let i = 0; i < x.length; i++) x[i] = buf.readInt16LE(i * 2) / 32768;
+      resolve(x);
+    });
+    proc.on("error", () => resolve(null));
+  });
+}
+
+/**
+ * Tono medio (mediana de F0, Hz) de la voz en un tramo, por autocorrelación en ventanas de 40 ms. Solo las
+ * ventanas con voz clara (energía ≥ 10 % de la máxima y periodicidad ≥ 0,6). null si hay menos de 8.
+ * Calibrado 24-12-2026 (E1 «El arca de los creadores»): Adrián ≈ 107-113 Hz, MATER ≈ 213-232 Hz.
+ */
+export async function medianPitchHz(src: string, from?: number, to?: number): Promise<number | null> {
+  const x = await pcmWindow(src, from, to);
+  if (!x) return null;
+  const N = 640, hop = 160, energies: number[] = [];
+  for (let s = 0; s + N < x.length; s += hop) {
+    let e = 0;
+    for (let i = 0; i < N; i++) e += x[s + i] * x[s + i];
+    energies.push(e);
+  }
+  const maxE = Math.max(0, ...energies);
+  const f0: number[] = [];
+  energies.forEach((e, k) => {
+    if (e < maxE * 0.1) return;
+    const s = k * hop;
+    const rs: number[] = [];
+    let best = 0;
+    for (let L = 40; L <= 228; L++) { // 70-400 Hz
+      let c = 0, n1 = 0, n2 = 0;
+      for (let i = 0; i < N - L; i++) { c += x[s + i] * x[s + i + L]; n1 += x[s + i] * x[s + i]; n2 += x[s + i + L] * x[s + i + L]; }
+      const r = c / Math.sqrt(n1 * n2 + 1e-12);
+      rs.push(r);
+      if (r > best) best = r;
+    }
+    if (best <= 0.6) return;
+    // El PRIMER pico casi tan bueno como el mejor: el doble del periodo correlaciona igual (error de octava).
+    let lag = 0;
+    for (let k = 0; k < rs.length; k++) {
+      if (rs[k] >= best * 0.9 && (k === 0 || rs[k] >= rs[k - 1]) && (k === rs.length - 1 || rs[k] >= rs[k + 1])) { lag = k + 40; break; }
+    }
+    if (lag) f0.push(16000 / lag);
+  });
+  if (f0.length < 8) return null;
+  f0.sort((a, b) => a - b);
+  return f0[f0.length >> 1];
+}
+
+const refPitchCache = new Map<string, Promise<number | null>>();
+
+/**
+ * Comprobación FIJA (gratis, sin IA): una frase dicha con la voz de OTRO personaje del clip (el modelo da la
+ * frase de MATER, que habla por un altavoz fuera de cuadro, a Adrián, que está en cuadro). Compara el tono de
+ * cada frase con el de la muestra de voz de su personaje y con el de los demás que hablan en el clip. Solo
+ * cuando sus muestras se distinguen bien (≥ 35 % de diferencia de tono) y la frase está claramente más cerca
+ * de otra voz que de la suya.
+ */
+export async function detectVoiceMismatch(clipUrl: string, shot: Shot, lines: DialogueLine[], graph: SeriesGraph): Promise<TakeFinding[]> {
+  const narrationInClip = graph.series.production_settings?.narration_mode === "clip";
+  const spoken = lines.filter((l) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    return l.text.trim() && (narrationInClip || !(l.kind === "narration" || c?.kind === "narrator"));
+  });
+  const speakers = [...new Set(spoken.map((l) => l.character_id).filter((x): x is string => !!x))];
+  if (speakers.length < 2) return [];
+  const refPitch = new Map<string, number>();
+  for (const id of speakers) {
+    const c = graph.characters.find((x) => x.id === id);
+    const url = c?.voice?.reference_url || c?.voice?.sample_url;
+    if (!url) continue;
+    if (!refPitchCache.has(url)) refPitchCache.set(url, medianPitchHz(url, 0, 8).catch(() => null));
+    const p = await refPitchCache.get(url)!;
+    if (p) refPitch.set(id, p);
+  }
+  if (refPitch.size < 2) return [];
+  const timings = alignLineTimings(spoken, shot.timeline, shot.duration_seconds, graph);
+  if (!timings) return [];
+  const name = (id: string) => graph.characters.find((c) => c.id === id)?.name ?? "otro personaje";
+  const out: TakeFinding[] = [];
+  for (let i = 0; i < spoken.length; i++) {
+    const own = spoken[i].character_id ? refPitch.get(spoken[i].character_id!) : undefined;
+    if (!own) continue;
+    const { start, end } = timings[i];
+    const p = await medianPitchHz(clipUrl, start, end).catch(() => null);
+    if (!p) continue;
+    const dOwn = Math.abs(Math.log(p / own));
+    let other: { id: string; ref: number; d: number } | null = null;
+    for (const [id, ref] of refPitch) {
+      if (id === spoken[i].character_id || Math.abs(Math.log(ref / own)) < Math.log(1.35)) continue;
+      const d = Math.abs(Math.log(p / ref));
+      if (!other || d < other.d) other = { id, ref, d };
+    }
+    if (!other || other.d + Math.log(1.15) >= dOwn) continue;
+    const who = name(spoken[i].character_id!);
+    out.push({
+      severity: "blocker",
+      kind: "voice_mismatch",
+      message:
+        `La frase de ${who} («${spoken[i].text.slice(0, 50)}${spoken[i].text.length > 50 ? "…" : ""}», ${start.toFixed(1)}-${end.toFixed(1)} s) ` +
+        `suena con la voz de ${name(other.id)} (tono ${Math.round(p)} Hz; la muestra de ${who} ronda ${Math.round(own)} Hz y la de ${name(other.id)} ${Math.round(other.ref)} Hz). ` +
+        `En el tramo, di quién habla y cómo suena su voz (p. ej. «se oye la voz de mujer de ${who} por el altavoz; ${name(other.id)} calla»).`,
+      at_seconds: start,
+    });
+  }
+  return out;
+}
+
 export async function detectMotionDefects(clipUrl: string, options?: {
   thresholdMultiplier?: number;
   floorValue?: number;
@@ -285,6 +487,7 @@ export async function reviewClipWithVision(opts: {
     // 3. Guion del plano (descripción + timeline + líneas).
     const scriptLines: string[] = [];
     scriptLines.push(`**Scene description:** ${shot.description ?? "No description."}`);
+    if (shot.camera_motion) scriptLines.push(`**Camera move:** ${shot.camera_motion}`);
     if (shot.continuity_states?.length) {
       const states = shot.continuity_states.map((s) => `${s.ref}: ${s.state}`).join("; ");
       scriptLines.push(`**Initial states (must be visible at the start):** ${states}.`);
@@ -314,7 +517,8 @@ export async function reviewClipWithVision(opts: {
 - Duplicated characters or objects (the same person appears twice, two crowns when there should be one).
 - Extra people not in the script, and stray hands or arms that do not clearly belong to a visible character (they suggest someone hidden behind or beside them): blocker, kind "extra_people".
 - Removable accessories (goggles over the eyes / pushed up / hanging at the neck, masks, helmets, hats): their position must stay the same in every frame unless the timeline has a hand move them. A change without that action is a blocker, kind "continuity". Look at the eyes: if eyes and eyebrows are uncovered, the goggles are not over the eyes.
-- Hidden cuts: the script is one continuous shot; if the camera angle or framing jumps between consecutive frames (not a smooth camera move), it is a blocker, kind "continuity".
+- Objects and set pieces that vanish or appear: anything clearly visible in one frame (a magnifier on an arm, a lamp, a cup, a tool, a prop the script names) that is gone in a later frame while that part of the set is still in view, or that pops up from nowhere, with no action in the timeline moving it: blocker, kind "continuity". Say what it is and between which seconds it goes.
+- Hidden cuts: the script is one continuous shot; if the camera angle or framing jumps between consecutive frames (not a smooth camera move), it is a blocker, kind "continuity". The frames are seconds apart: when the script has a **Camera move** (dolly in, pull back, crane), the framing tightening or widening along that move is expected, not a cut. Only report a hidden cut when the camera side, the angle or the layout of the set changes in a way that move cannot explain.
 - If a [Previous clip, last frame] is given: the first frame must keep the same wardrobe and accessory state (and, for a continuous clip, the same pose and framing). Any mismatch is a blocker, kind "continuity". The script text may be wrong: judge what the images show.
 
 Answer ONLY with one JSON object, no prose, no code fences:
@@ -415,6 +619,11 @@ export async function reviewTake(opts: {
   // 2. Detecta defectos de movimiento.
   const motionDefects = await detectMotionDefects(clipUrl);
   findings.push(...motionDefects);
+  // 2b. Voz cortada al final (gratis).
+  const speechCut = await detectSpeechCutAtEnd(clipUrl, lines, graph, shot.duration_seconds).catch(() => null);
+  if (speechCut) findings.push(speechCut);
+  // 2c. Una frase con la voz de otro personaje del clip (gratis).
+  findings.push(...(await detectVoiceMismatch(clipUrl, shot, lines, graph).catch(() => [])));
 
   // 3. Revisión con visión.
   const visionResult = await vision({ frames, shot, lines, graph }).finally(() => cleanupFrames(frames));
@@ -493,4 +702,63 @@ export async function cleanupFrames(frames: Array<{ path: string }>): Promise<vo
   } catch {
     // Ignorar errores al limpiar.
   }
+}
+
+/**
+ * Revisión AUTOMÁTICA de cada toma al terminar de generarse (punto 1 del plan del 24-12-2026: los fallos se
+ * descubrían al ver el episodio montado). `production_settings.auto_take_review`: "vision" (por defecto:
+ * comprobaciones fijas + modelo de visión, ~0,14 $ por clip), "free" (solo las fijas: movimiento, voz
+ * cortada) u "off". Si el veredicto es "retake", el plano siguiente de la MISMA escena no se envía hasta
+ * que este se rehaga o se apruebe (ver `sceneStopFor`).
+ */
+export type AutoTakeReviewMode = "vision" | "free" | "off";
+
+export function autoTakeReviewMode(graph: Pick<SeriesGraph, "series">): AutoTakeReviewMode {
+  const env = (process.env.DEDALO_AUTO_TAKE_REVIEW ?? "").toLowerCase();
+  if (env === "off" || env === "free" || env === "vision") return env;
+  const v = graph.series.production_settings?.auto_take_review;
+  return v === "off" || v === "free" ? v : "vision";
+}
+
+/** Revisa el clip ACTUAL del plano y guarda la revisión en `Shot.take_reviews` (la del mismo clip se sustituye). */
+export async function reviewAndStoreTake(opts: {
+  graph: SeriesGraph;
+  shot: Shot;
+  updateShot: (id: string, patch: Partial<Shot>) => Promise<unknown>;
+  /** "free": sin modelo de visión. */
+  mode?: "vision" | "free";
+}): Promise<TakeReview | null> {
+  const { graph, shot } = opts;
+  if (!shot.clip_video_url) return null;
+  const prevReviews = (shot.take_reviews ?? []).filter((r) => r.clip_url !== shot.clip_video_url);
+  const attempt = new Set(prevReviews.map((r) => r.clip_url)).size + 1;
+  const lines = graph.lines.filter((l) => l.shot_id === shot.id).sort((a, b) => a.order_index - b.order_index);
+  const review = await reviewTake({
+    clipUrl: shot.clip_video_url,
+    shot,
+    lines,
+    graph,
+    attempt,
+    ...(opts.mode === "free" ? { vision: async () => null } : {}),
+  });
+  await opts.updateShot(shot.id, { take_reviews: [...prevReviews, review] });
+  return review;
+}
+
+/**
+ * ¿Está parada la escena antes de este plano? Sí si el plano ANTERIOR de la misma escena tiene clip, su última
+ * revisión (de ese mismo clip) pide rehacerlo y nadie lo ha aprobado. Devuelve el mensaje de bloqueo o null.
+ */
+export function sceneStopFor(shot: Shot, graph: Pick<SeriesGraph, "shots">): string | null {
+  const prev = previousShotInNode(shot, graph.shots as Shot[]);
+  if (!prev || !prev.clip_video_url) return null;
+  if (shot.scene_id && prev.scene_id && shot.scene_id !== prev.scene_id) return null;
+  if (prev.approved_at) return null;
+  const review = (prev.take_reviews ?? []).filter((r) => r.clip_url === prev.clip_video_url).pop();
+  if (!review || review.verdict !== "retake") return null;
+  const blockers = review.findings.filter((f) => f.severity === "blocker").map((f) => f.message);
+  return (
+    `Escena parada: el plano ${prev.order_index + 1} no pasó la revisión de toma (${blockers.join(" ") || "hay que rehacerlo"}). ` +
+    `Este plano parte de él, así que no se genera encima. Rehaz el plano ${prev.order_index + 1} o, si la toma vale, apruébalo (approve_shots) y vuelve a generar este.`
+  );
 }

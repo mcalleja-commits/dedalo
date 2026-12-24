@@ -49,6 +49,9 @@ Un **beat** es la unidad mínima de acción: una pieza de ~2-6 s que cuenta algo
 **Diálogo:**
 - **on_screen: true** → se ve a quien habla, con labios. Va en el clip como diálogo.
 - **on_screen: false** → voz en off (narración). Va en el MONTAJE como pista TTS aparte, no en el clip.
+- **voice_fx** (opcional) → la frase se oye por radio, teléfono, walkie, megáfono, interfono o a través
+  de una pared (`radio` | `phone` | `walkie` | `megaphone` | `intercom` | `muffled`). Solo en esas frases:
+  la voz del personaje sigue siendo la suya y limpia. Ver `14-dialogo-y-voz.md` §5b.
 
 El narrador (`speaker: "narrador"`) siempre tiene `on_screen: false`.
 

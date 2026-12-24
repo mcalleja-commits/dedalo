@@ -9,6 +9,7 @@
  * - Modo "animatic": clips que faltan → fotograma congelado durante su duración, o cartón negro.
  */
 
+import { voiceFxFilter } from "@/lib/voice-fx";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { writeFile, mkdir, rename } from "fs/promises";
@@ -17,7 +18,7 @@ import path from "path";
 import type { EpisodeMontage, Shot } from "@/lib/types";
 import { probeClip, type ClipProbe } from "@/lib/merge";
 import type { CanvasDimensions } from "./overlays";
-import { generateTitleOverlay, generateSubtitleOverlay, generateStoryboardCard } from "./overlays";
+import { generateTitleOverlay, generateSubtitleOverlay, generateStoryboardCard, subtitleCards } from "./overlays";
 import { syncVoices, clipSpans, type ClipAudioAnalysis } from "./voice-sync";
 import { retimeAnchored } from "./anchors";
 import { analyzeClipAudio, measureLufs, gainToTarget } from "./audio-analysis";
@@ -177,7 +178,7 @@ async function transcribeDialogueClips(
       const url = clips.find((c) => c.shot.id === shotId)?.videoUrl ?? shotId;
       const r = await transcribeSpeechWindows(path.join(workDir, `clip_${i}.mp4`), a.speech, url, workDir);
       if (r) {
-        analyses[i] = { ...a, speech: r.windows, texts: r.texts };
+        analyses[i] = { ...a, speech: r.windows, texts: r.texts, voiced: a.speech };
         seconds += r.seconds;
       }
     }
@@ -509,10 +510,14 @@ async function generateOverlays(
   if (montage.mix?.burn_subtitles !== false) {
     for (let i = 0; i < montage.subtitles.length; i++) {
       const sub = montage.subtitles[i];
-      const overlay = await generateSubtitleOverlay(sub.text, sub.speaker ?? null, canvas);
-      const overlayPath = path.join(overlaysDir, `sub_${i}.png`);
-      await writeFile(overlayPath, overlay.buffer);
-      overlays.push({ path: overlayPath, from: sub.from, to: sub.to });
+      // Un subtítulo de más de 2 renglones va en varias tarjetas seguidas (el overlay solo dibuja 2).
+      const cards = subtitleCards(sub.text, sub.from, sub.to);
+      for (let k = 0; k < cards.length; k++) {
+        const overlay = await generateSubtitleOverlay(cards[k].text, sub.speaker ?? null, canvas);
+        const overlayPath = path.join(overlaysDir, `sub_${i}_${k}.png`);
+        await writeFile(overlayPath, overlay.buffer);
+        overlays.push({ path: overlayPath, from: cards[k].from, to: cards[k].to });
+      }
     }
   }
 
@@ -701,8 +706,18 @@ async function mixAudio(
       continue;
     }
 
-    const narrPath = path.join(workDir, `narr_${narr.id}.mp3`);
-    if (!existsSync(narrPath)) await downloadFile(narr.asset.url, narrPath);
+    const rawNarrPath = path.join(workDir, `narr_${narr.id}.mp3`);
+    if (!existsSync(rawNarrPath)) await downloadFile(narr.asset.url, rawNarrPath);
+    // Efecto de la frase (por radio, teléfono…): se aplica ANTES de medir la sonoridad, porque el paso de
+    // banda la baja. La voz del personaje sigue siendo la suya (src/lib/voice-fx.ts).
+    let narrPath = rawNarrPath;
+    const fxFilter = voiceFxFilter(narr.voice_fx);
+    if (fxFilter) {
+      narrPath = path.join(workDir, `narr_${narr.id}_fx.wav`);
+      if (!existsSync(narrPath)) {
+        await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", rawNarrPath, "-af", `aresample=48000,${fxFilter}`, "-acodec", "pcm_s16le", narrPath], BIG_BUFFER);
+      }
+    }
     inputs.push("-i", narrPath);
 
     const gain = gainToTarget(await measureLufs(narrPath), STEM_LUFS.narration) + (narr.gain_db ?? 0);

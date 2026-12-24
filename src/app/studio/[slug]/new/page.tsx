@@ -1,7 +1,7 @@
 import { StudioClient } from "@/components/studio/StudioClient";
 import { loadSkill } from "@/lib/skills/loader";
 
-export const metadata = { title: "Nuevo proyecto · Dedalo" };
+export const metadata = { title: "Nueva serie · Dedalo" };
 
 // `/studio/[slug]/new` = crear un proyecto nuevo. Dedalo solo crea micro-series, así que el tipo es
 // siempre "serie" (el slug histórico ya no distingue nada). En cuanto el Director IA conoce el id del

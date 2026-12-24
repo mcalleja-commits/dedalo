@@ -1,38 +1,43 @@
 "use client";
 import { useState } from "react";
+import { MapPin } from "lucide-react";
 import { useStudio } from "@/lib/store";
-import { Plus, MapPin } from "lucide-react";
+import { EmptyState } from "@/components/ui/primitives";
 import { LocationCard } from "./LocationCard";
+import { LocationDetail } from "./world/LocationDetail";
 import { AddLocationPanel } from "./elements/AddLocationPanel";
+import { AskDirectorButton, CardGrid } from "./cast/shared";
 
 /**
- * Pestaña "Localizaciones": lista de fichas (`LocationCard`) + alta (`AddLocationPanel`). Todo pasa
- * por las MISMAS tools que el Director (`create_location`/`update_location`/`delete_location`/
- * `generate_location_image`/`generate_location_sheet`, vía `useStudio().runTool`).
+ * Localizaciones de «Mundo»: rejilla de tarjetas (`LocationCard`), panel de detalle (`LocationDetail`)
+ * y alta (`AddLocationPanel`). Todo pasa por las MISMAS tools que el Director (`create_location`/
+ * `update_location`/`delete_location`/`generate_location_image`/`generate_location_sheet`).
+ * La cabecera y la acción «Añadir» las pone `WorldView`; aquí llega `adding`/`onAddClose`.
  */
-export function LocationsView() {
-  const graph = useStudio((s) => s.graph)!;
-  const [adding, setAdding] = useState(false);
+export function LocationsView({ adding, onAddClose }: { adding: boolean; onAddClose: () => void }) {
+  const locations = useStudio((s) => s.graph?.locations) ?? [];
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = locations.find((l) => l.id === openId) ?? null;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="flex items-center gap-2 text-xl font-bold"><MapPin className="size-5 text-primary" /> Localizaciones ({graph.locations.length})</h1>
-        {!adding && (
-          <button onClick={() => setAdding(true)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:border-primary hover:text-primary">
-            <Plus className="size-4" /> Añadir localización
-          </button>
-        )}
-      </div>
-
-      {adding && <AddLocationPanel onClose={() => setAdding(false)} />}
-
-      <div className="space-y-4">
-        {graph.locations.map((l) => <LocationCard key={l.id} l={l} />)}
-        {graph.locations.length === 0 && !adding && (
-          <div className="text-sm text-muted-foreground">Sin localizaciones. Añádelas aquí o pídeselas al Director.</div>
-        )}
-      </div>
-    </div>
+    <>
+      {locations.length === 0 ? (
+        <EmptyState
+          icon={<MapPin />}
+          title="Todavía no hay localizaciones"
+          description="Pídele al Director que cree los sitios donde pasa la historia, o añade tú el primero."
+          action={<AskDirectorButton text="Crea las localizaciones de la serie a partir de la historia." />}
+          className="py-16"
+        />
+      ) : (
+        <CardGrid min={264}>
+          {locations.map((l) => (
+            <LocationCard key={l.id} l={l} onOpen={() => setOpenId(l.id)} />
+          ))}
+        </CardGrid>
+      )}
+      {open && <LocationDetail key={open.id} l={open} onClose={() => setOpenId(null)} />}
+      {adding && <AddLocationPanel onClose={onAddClose} />}
+    </>
   );
 }

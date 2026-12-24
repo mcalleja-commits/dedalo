@@ -189,6 +189,7 @@ export function buildDefaultTimeline(
           to: line.to,
           text: line.text,
           speaker: line.speaker ?? "narrador",
+          voice_fx: lines.find((l) => l.id === line.line_id)?.voice_fx ?? null,
           gain_db: 0,
         });
       }
@@ -444,6 +445,14 @@ export function mergeMontageAssets(next: EpisodeMontage, prev: EpisodeMontage | 
     if (sameAudio) kept++;
     return { ...a, id: old.id, asset: sameAudio ? old.asset : null, gain_db: old.gain_db ?? a.gain_db };
   });
+  // Efectos añadidos a mano (update_montage.add_sfx): no salen de las escenas, así que se conservan tal
+  // cual mientras sigan en el montaje los planos a los que están anclados.
+  const inMontage = (id?: string | null) => !!id && next.clips.some((c) => c.shot_id === id);
+  for (const o of prev.ambience) {
+    if (!o.manual || !inMontage(o.start_anchor?.shot_id) || !inMontage(o.end_anchor?.shot_id)) continue;
+    if (o.asset) kept++;
+    ambience.push(o);
+  }
   const music = next.music.map((m) => {
     const old = prev.music.find(
       (o) => (o.scene_ids ?? []).join(",") === (m.scene_ids ?? []).join(",") && (o.cue_id ?? null) === (m.cue_id ?? null) && o.prompt === m.prompt,

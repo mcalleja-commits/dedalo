@@ -78,6 +78,13 @@ Edita elementos del montaje: recortes de clips, rótulos, subtítulos, ajustes d
 - `subtitles` (array, opcional): `[{ id?, from, to, text, speaker }]`. id ausente = crear nuevo.
 - `mix` (object, opcional): `{ ducking, loudness_lufs, burn_subtitles }`.
 - `audio` (array, opcional): `[{ id, from?, to?, gain_db? }]`. Mueve o cambia el volumen de un tramo de narración, ambiente o música (por su id) sin tocar su audio.
+- `add_sfx` (array, opcional): `[{ prompt, source_text?, start_shot_id, start_offset, end_shot_id, end_offset, gain_db? }]`. Añade un efecto de sonido anclado a planos, que puede **cruzar el corte**. `start_offset` cuenta desde el inicio de su plano y `end_offset` desde el final del suyo (0 = hasta el final; −1 = un segundo antes). Queda sin audio: luego `generate_montage_audio` (de pago, con coste) y `render_montage`. Se conserva al reconstruir el montaje mientras sigan sus planos.
+- `remove_audio` (array, opcional): ids de tramos de ambiente o efecto que se quitan.
+
+**Un sonido que sigue tras el corte** (una caja de música, una alarma, un motor, la lluvia que arrecia) no se
+deja al audio de cada clip: cada uno lo genera por su cuenta, y en el siguiente puede no estar o sonar distinto.
+Va en el montaje con `add_sfx`, del plano donde empieza al plano donde acaba. Caso real: E1 de «El arca de los
+creadores», la cajita de música del bailarín sonaba al final del clip 3 y el 4, que la pedía, arrancaba sin ella.
 
 **Cuándo llamarlo**: para ajustar el montaje sin reconstruirlo desde cero. Por ejemplo, recortar el inicio de un clip, cambiar la duración de un rótulo, desactivar el ducking.
 

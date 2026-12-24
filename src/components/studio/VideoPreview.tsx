@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Play, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 /**
- * Miniatura de un vídeo (su primer fotograma, sin reproducir) que al pulsarla abre el vídeo en un modal
- * con controles. El modal va en un portal sobre todo lo demás (también sobre el modal del nodo) y Esc
- * cierra solo el vídeo.
+ * Miniatura de un vídeo (su primer fotograma, sin reproducir) que al pulsarla abre el vídeo en grande
+ * con controles. El reproductor va en un portal sobre todo lo demás (también sobre la página del
+ * episodio) y Esc cierra solo el vídeo.
  */
 export function VideoPreview({ src, title, className = "" }: { src: string; title?: string; className?: string }) {
   const [open, setOpen] = useState(false);
@@ -15,7 +16,7 @@ export function VideoPreview({ src, title, className = "" }: { src: string; titl
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      // En captura y sin propagar: si no, el modal del nodo (que también escucha Esc) se cerraría a la vez.
+      // En captura y sin propagar: si no, la página del episodio (que también escucha Esc) se cerraría a la vez.
       e.stopImmediatePropagation();
       setOpen(false);
     };
@@ -29,28 +30,44 @@ export function VideoPreview({ src, title, className = "" }: { src: string; titl
         type="button"
         onClick={() => setOpen(true)}
         title="Ver el vídeo"
-        className={`group relative shrink-0 overflow-hidden rounded-lg border border-border bg-black ${className}`}
+        aria-label={title ? `Ver ${title}` : "Ver el vídeo"}
+        className={cn(
+          "group relative shrink-0 overflow-hidden rounded-lg border border-border bg-black outline-none transition hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring",
+          className,
+        )}
       >
         {/* `#t=0.1` fuerza a mostrar el primer fotograma como miniatura sin cargar el vídeo entero. */}
-        <video src={`${src}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full object-cover" />
+        <video src={`${src}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none size-full object-cover" />
         <span className="absolute inset-0 flex items-center justify-center bg-black/30 transition group-hover:bg-black/10">
-          <span className="rounded-full bg-black/60 p-2 text-white backdrop-blur transition group-hover:scale-110">
-            <Play className="size-4 fill-current" />
+          <span className="flex size-10 items-center justify-center rounded-full bg-background/80 text-foreground backdrop-blur transition group-hover:scale-105">
+            <Play className="size-4 translate-x-px fill-current" />
           </span>
         </span>
       </button>
 
       {open &&
         createPortal(
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onClick={() => setOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={title ?? "Vídeo"}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setOpen(false)}
+          >
             <div className="relative flex max-h-full flex-col items-center" onClick={(e) => e.stopPropagation()}>
-              <div className="mb-2 flex w-full items-center gap-2 text-sm text-white/90">
-                {title && <span className="truncate font-semibold">{title}</span>}
-                <button onClick={() => setOpen(false)} className="ml-auto rounded-md p-1 text-white/70 hover:bg-white/10 hover:text-white" title="Cerrar (Esc)">
+              <div className="mb-3 flex w-full items-center gap-3">
+                {title && <span className="truncate text-sm font-semibold text-foreground">{title}</span>}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="ml-auto inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  title="Cerrar (Esc)"
+                  aria-label="Cerrar"
+                >
                   <X className="size-5" />
                 </button>
               </div>
-              <video src={src} controls autoPlay playsInline className="max-h-[85vh] max-w-[90vw] rounded-lg border border-white/10 bg-black" />
+              <video src={src} controls autoPlay playsInline className="max-h-[85vh] max-w-[90vw] rounded-xl border border-border bg-black shadow-2xl" />
             </div>
           </div>,
           document.body,

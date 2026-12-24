@@ -1,4 +1,5 @@
 import mysql from "mysql2/promise";
+import { withApprovalRules } from "../shot-approval";
 import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
@@ -86,6 +87,7 @@ function mapNode(r: Record<string, unknown>): StoryNode {
     episode_number: r.episode_number == null ? null : Number(r.episode_number),
     script_doc: typeof r.script_doc === "string" ? JSON.parse(r.script_doc) : (r.script_doc ?? null),
     montage: typeof r.montage === "string" ? JSON.parse(r.montage) : (r.montage ?? null),
+    continuity_sheets: typeof r.continuity_sheets === "string" ? JSON.parse(r.continuity_sheets) : (r.continuity_sheets ?? null),
   } as StoryNode;
 }
 function mapShot(r: Record<string, unknown>): Shot {
@@ -410,6 +412,7 @@ export class MysqlRepo implements Repo {
     if ("is_ending" in p) p.is_ending = p.is_ending ? 1 : 0;
     if ("script_doc" in p) p.script_doc = p.script_doc ? JSON.stringify(p.script_doc) : null;
     if ("montage" in p) p.montage = p.montage ? JSON.stringify(p.montage) : null;
+    if ("continuity_sheets" in p) p.continuity_sheets = p.continuity_sheets ? JSON.stringify(p.continuity_sheets) : null;
     await updateRow("dedalo_nodes", nid, p);
     await writeAudit("update", "node", nid, n?.series_id ?? null, { keys: Object.keys(patch) });
     return (await this.getNode(nid))!;
@@ -508,7 +511,10 @@ export class MysqlRepo implements Repo {
     return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
   }
   async updateShot(sid: string, patch: Partial<Shot>) {
-    const s = (await q("SELECT series_id FROM dedalo_shots WHERE id=:id", { id: sid }))[0] as { series_id: string } | undefined;
+    const s = (await q("SELECT series_id, clip_video_url FROM dedalo_shots WHERE id=:id", { id: sid }))[0] as
+      | { series_id: string; clip_video_url: string | null }
+      | undefined;
+    patch = withApprovalRules({ clip_video_url: s?.clip_video_url ?? null }, patch, currentActor().login ?? null);
     const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
     if ("character_ids" in p && p.character_ids) p.character_ids = JSON.stringify(p.character_ids);
     if ("reference_image_urls" in p && p.reference_image_urls) p.reference_image_urls = JSON.stringify(p.reference_image_urls);
@@ -542,13 +548,13 @@ export class MysqlRepo implements Repo {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, node_id: i.node_id, shot_id: i.shot_id ?? null, order_index: i.order_index ?? 0,
       kind: i.kind ?? "dialogue", character_id: i.character_id ?? null, speaker: i.speaker ?? null,
-      text: i.text, voice_id: i.voice_id ?? null, direction: i.direction ?? null,
+      text: i.text, voice_id: i.voice_id ?? null, direction: i.direction ?? null, voice_fx: i.voice_fx ?? null,
       audio_url: i.audio_url ?? null, status: i.status ?? "pending", cost_usd: i.cost_usd ?? 0,
       ...auditFields(true),
     };
     // NOTA: requiere columna `shot_id` en dedalo_lines (ALTER TABLE dedalo_lines ADD COLUMN shot_id VARCHAR(40) NULL).
-    await q(`INSERT INTO dedalo_lines (id,series_id,node_id,shot_id,order_index,kind,character_id,speaker,text,voice_id,direction,audio_url,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:shot_id,:order_index,:kind,:character_id,:speaker,:text,:voice_id,:direction,:audio_url,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_lines (id,series_id,node_id,shot_id,order_index,kind,character_id,speaker,text,voice_id,direction,voice_fx,audio_url,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:shot_id,:order_index,:kind,:character_id,:speaker,:text,:voice_id,:direction,:voice_fx,:audio_url,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "line", row.id, row.series_id, { node_id: row.node_id, speaker: row.speaker });
     return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: row.id }))[0];
   }

@@ -2,6 +2,10 @@
  * Fase B · Planificación y generación de clips. Ver `references/09-planificacion-clips.md` y
  * `references/10-direccion-camara.md`.
  */
+import { VOICE_FX } from "@/lib/voice-fx";
+import { approvalCount, isApproved } from "@/lib/shot-approval";
+import { autoTakeReviewMode } from "@/lib/clip-qa";
+import { continuityReportText, ensureSceneContinuity, sceneShots } from "@/lib/scene-continuity";
 import { oneOffCharacterWarnings } from "@/lib/director/one-off-characters";
 import { z } from "zod";
 import {
@@ -27,6 +31,7 @@ const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
   character: z.string().optional().describe("nombre exacto del personaje que habla (vacío en narración)"),
   text: z.string(),
+  voice_fx: z.enum(VOICE_FX).optional().describe("Solo si en la historia esta frase se oye A TRAVÉS de un aparato o de una pared: radio, phone (teléfono), walkie, megaphone, intercom, muffled (a través de una pared o puerta). Es de la FRASE: la voz del personaje sigue siendo la suya y limpia. Omítelo en una frase normal."),
 });
 
 const WARDROBE_SCHEMA = z
@@ -310,6 +315,10 @@ const GENERATE_SHOT_SCHEMA = z.object({
   node_code: z.string(),
   shot_order: z.number().describe("Índice del plano (0-based) a generar"),
   regenerate: z.boolean().optional().describe("true para regenerar explícitamente un plano que YA tiene clip (si no, se ignora y no hace nada)"),
+  override_approval: z
+    .boolean()
+    .optional()
+    .describe("Solo si el USUARIO pide expresamente rehacer un clip que él APROBÓ: true = rehacerlo (pierde la aprobación). Nunca por iniciativa propia."),
   ...GENERATE_BASE_SCHEMA,
 });
 
@@ -322,6 +331,7 @@ interface GenerateInput {
   node_code: string;
   shot_order?: number;
   regenerate?: boolean;
+  override_approval?: boolean;
   user_confirmed_cost?: boolean;
   estimated_cost_usd?: number;
   dry_run?: boolean;
@@ -558,7 +568,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           await ctx.repo.createLine({
             series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
             kind: line.kind, character_id: who.character_id, speaker: who.speaker,
-            text: line.text,
+            text: line.text, voice_fx: line.voice_fx ?? null,
           });
         }
         for (const d of scriptNarrationsFor(scriptDoc, sh.beat_ids, narrTaken)) {
@@ -566,6 +576,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           await ctx.repo.createLine({
             series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
             kind: "narration", character_id: who.character_id, speaker: who.speaker, text: d.text,
+            voice_fx: d.voice_fx ?? null,
           });
           narrAdded.push(`clip ${order + 1}: «${d.text}»`);
         }
@@ -816,7 +827,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           await ctx.repo.createLine({
             series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
             kind: line.kind, character_id: who.character_id, speaker: who.speaker,
-            text: line.text,
+            text: line.text, voice_fx: line.voice_fx ?? null,
           });
         }
       }
@@ -838,6 +849,7 @@ export const SHOT_TOOLS: ToolDef[] = [
               await ctx.repo.createLine({
                 series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
                 kind: "narration", character_id: who.character_id, speaker: who.speaker, text: d.text,
+                voice_fx: d.voice_fx ?? null,
               });
             }
             warnings.push(`ℹ️ Voz en off del guion añadida a este plano (va en el montaje, no en el clip): ${missing.map((d) => `«${d.text}»`).join(" ")}`);
@@ -909,6 +921,43 @@ export const SHOT_TOOLS: ToolDef[] = [
   }),
 
   def({
+    name: "review_scene_continuity",
+    description:
+      "Hoja de continuidad de las escenas de un episodio ANTES de generar (no genera vídeo; ~0,05-0,15 $ por escena, " +
+      "de texto): lee TODOS los planos de cada escena en orden y devuelve el estado tras cada plano (quién está a qué " +
+      "lado y junto a qué, vestuario, objetos, luz, sonidos que siguen), los fallos del guion entre planos (lados " +
+      "cambiados, alguien que aparece en otro sitio, un objeto o accesorio que cambia sin verse, una acción brusca sin " +
+      "preparar, una frase pegada al final del clip) y los sonidos que deben cruzar el corte (van al montaje con " +
+      "update_montage.add_sfx). Úsala al terminar de planificar un episodio, junto con review_shots. También corre sola " +
+      "al generar. Se guarda por escena y solo se repite si cambió algún plano (force:true la repite).",
+    schema: z.object({
+      node_code: z.string(),
+      scene_id: z.string().optional().describe("Escena concreta (Shot.scene_id); sin ella, todas las del episodio"),
+      force: z.boolean().optional(),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const node = await ctx.repo.getNodeByCode(sid, i.node_code);
+      if (!node) return `No existe el nodo ${i.node_code}.`;
+      const graph = await ctx.repo.getGraph(sid);
+      if (!graph) return "No se pudo cargar la serie.";
+      const shots = graph.shots.filter((s) => s.node_id === node.id && (!i.scene_id || s.scene_id === i.scene_id));
+      if (!shots.length) return `No hay planos${i.scene_id ? ` en la escena ${i.scene_id}` : ""} en ${i.node_code}.`;
+      const scenes = [...new Set(shots.map((s) => s.scene_id ?? null))].filter((sc) => sceneShots(graph, node.id, sc).length >= 2);
+      if (!scenes.length) return "Ninguna escena tiene dos planos o más: no hay continuidad entre planos que revisar.";
+      const sheets = await ensureSceneContinuity({ graph, node, targets: shots, force: i.force, updateNode: (id, patch) => ctx.repo.updateNode(id, patch) });
+      if (!sheets.length) return "No se pudo hacer la revisión de continuidad (sin modelo de texto disponible). Usa review_shots.";
+      ctx.emit({ type: "patch", seriesId: sid });
+      const cost = sheets.reduce((a, s) => a + (s.cost_usd ?? 0), 0);
+      return (
+        `Hoja de continuidad de ${i.node_code} (${sheets.length} escena(s), ~$${cost.toFixed(3)}):\n\n${continuityReportText(sheets, { withRows: true })}\n\n` +
+        "Corrige los fallos en cada plano (update_shot) y vuelve a revisar. Los sonidos que cruzan el corte se ponen en el " +
+        "montaje (update_montage.add_sfx) cuando estén los clips."
+      );
+    },
+  }),
+
+  def({
     name: "approve_storyboard",
     description:
       "Marca el storyboard de la serie activa (guion, episodios, planificación de planos) como " +
@@ -932,6 +981,48 @@ export const SHOT_TOOLS: ToolDef[] = [
           `por defecto y la ropa solo va descrita en el texto. Propón generar esas hojas (generate_character_sheet con wardrobe_variant_name).`
         : "";
       return `✅ Storyboard de "${s.title}" validado (confirmación del usuario: "${i.user_confirmation}"). Ya puedes generar con generate_shot/generate_episode tras enseñarle el coste con estimate_production_cost.${missingNote}`;
+    },
+  }),
+
+  def({
+    name: "approve_shots",
+    description:
+      "Marca como APROBADOS (o quita la aprobación de) uno o varios clips de un episodio. Un clip aprobado " +
+      "no se rehace en lote (generate_episode/generate_episodes lo saltan aunque esté desfasado) y " +
+      "generate_shot solo lo rehace con override_approval:true. SOLO cuando el usuario lo diga con sus " +
+      "palabras («el 3 y el 5 me valen», «apruébalos todos»); nunca por iniciativa propia. Solo se aprueban " +
+      "planos que ya tienen clip; la aprobación caduca sola si el clip cambia.",
+    schema: z.object({
+      node_code: z.string(),
+      shot_orders: z.array(z.number()).optional().describe("Índices (0-based) de los planos; omite con all:true"),
+      all: z.boolean().optional().describe("true = todos los planos del episodio que tienen clip"),
+      approved: z.boolean().optional().describe("false para quitar la aprobación (por defecto true)"),
+      user_confirmation: z.string().describe("Las palabras del usuario con las que lo pidió"),
+    }),
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const node = await ctx.repo.getNodeByCode(sid, i.node_code);
+      if (!node) return `No existe el episodio ${i.node_code}.`;
+      const shots = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+      const targets = i.all ? shots : shots.filter((s) => (i.shot_orders ?? []).includes(s.order_index));
+      if (!targets.length) return `No hay planos con esos índices en ${i.node_code}.`;
+      const approve = i.approved !== false;
+      const withClip = targets.filter((s) => !!s.clip_video_url);
+      const noClip = targets.filter((s) => !s.clip_video_url);
+      const at = new Date().toISOString();
+      for (const s of approve ? withClip : targets) {
+        await ctx.repo.updateShot(s.id, approve ? { approved_at: at } : { approved_at: null });
+      }
+      ctx.emit({ type: "patch", seriesId: sid });
+      const list = (xs: typeof shots) => xs.map((s) => `#${s.order_index + 1}`).join(", ");
+      const done = approve ? withClip : targets;
+      const after = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id);
+      const { approved, withClip: total } = approvalCount(after);
+      return (
+        (done.length ? `${approve ? "✅ Aprobados" : "Quitada la aprobación de"} ${done.length} clip(s) de ${i.node_code}: ${list(done)}.` : "No se ha aprobado ningún clip.") +
+        (approve && noClip.length ? ` Sin clip todavía (no se pueden aprobar): ${list(noClip)}.` : "") +
+        ` En total, ${approved} de ${total} clips con vídeo aprobados.`
+      );
     },
   }),
 
@@ -1154,15 +1245,30 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   // Regla 2: generar un episodio (o un plano sin `regenerate`) solo encola lo PENDIENTE (sin clip, o
   // `clip_stale`). Regenerar algo ya hecho es siempre explícito.
   const forceSingle = isSingleShot && input.regenerate === true;
+  // Un clip APROBADO por el usuario no se rehace en lote (ni aunque esté desfasado); suelto, solo si el
+  // usuario lo pide expresamente (`override_approval`). Ver src/lib/shot-approval.ts.
+  const approvedSkipped = forceSingle ? [] : targetShots.filter((s) => isApproved(s) && s.clip_stale);
   if (!forceSingle) {
-    targetShots = targetShots.filter((s) => !s.clip_video_url || s.clip_stale);
+    targetShots = targetShots.filter((s) => (!s.clip_video_url || s.clip_stale) && !isApproved(s));
+  } else if (isApproved(targetShots[0]) && !input.override_approval) {
+    return {
+      status: "needs_confirmation",
+      code: "approved_clip",
+      message:
+        `El clip ${targetShots[0].order_index + 1} de ${input.node_code} está aprobado. ` +
+        "Si lo rehaces, se sustituye y pierde la aprobación.",
+      options: [{ id: "override_approval", label: "Rehacerlo igualmente", input_patch: { override_approval: true } }],
+    };
   }
+  const approvedNote = approvedSkipped.length
+    ? ` Los clips aprobados no se rehacen aunque estén desfasados (${approvedSkipped.map((s) => `#${s.order_index + 1}`).join(", ")}): si el usuario quiere rehacer alguno, generate_shot con regenerate:true y override_approval:true.`
+    : "";
   if (targetShots.length === 0) {
     return {
       status: "ok",
       message: isSingleShot
         ? `El plano #${(input.shot_order ?? 0) + 1} de ${input.node_code} ya tiene clip. Usa regenerate:true para rehacerlo.`
-        : `Todos los planos de ${input.node_code} ya tienen clip. Usa generate_shot con regenerate:true sobre el que quieras rehacer.`,
+        : `Todos los planos de ${input.node_code} ya tienen clip.${approvedNote || " Usa generate_shot con regenerate:true sobre el que quieras rehacer."}`,
     };
   }
 
@@ -1186,7 +1292,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
       if (input.break_chain) {
         breakChainShotId = shot.id;
       } else if (input.generate_chain) {
-        targetShots = allShots.filter((s) => s.order_index <= shot.order_index && (!s.clip_video_url || s.clip_stale));
+        targetShots = allShots.filter((s) => s.order_index <= shot.order_index && (!s.clip_video_url || s.clip_stale) && !isApproved(s));
       } else {
         const { total } = estimateTargetCost([shot], graph, caps, null);
         return {
@@ -1320,13 +1426,45 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   // si el clip cambió). Con bloqueos no se genera: el Director los enseña y propone corregirlos.
   // `targetShots` ya lleva los cambios de este mismo turno (p. ej. audio_mode:"model" del aviso de voz).
   const qaTargets = targetShots.map((s) => (breakChainShotId === s.id ? { ...s, transition: "cut" as const } : s));
-  const qa = await qaShots({ graph, shots: qaTargets, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+  const [qa, sheets] = await Promise.all([
+    qaShots({ graph, shots: qaTargets, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) }),
+    // Hoja de continuidad de cada escena tocada (scene-continuity.ts): lo que solo se ve leyendo la escena entera.
+    ensureSceneContinuity({ graph, node, targets: qaTargets, updateNode: (id, patch) => ctx.repo.updateNode(id, patch) }),
+  ]);
+  for (const sh of sheets) {
+    for (const f of sh.findings) {
+      const r = qa.find((x) => x.order === f.order);
+      const finding = { severity: f.severity, where: f.where ?? "CONTINUITY", message: `(hoja de continuidad de la escena) ${f.message}`, fix: f.fix ?? null, source: "review" as const };
+      if (!r) {
+        // Plano de la escena que no se genera ahora: se avisa (el arreglo puede ir en él).
+        warnings.push(`Continuidad · plano #${f.order + 1} (no se genera ahora): ${f.message}${f.fix ? ` → ${f.fix}` : ""}`);
+        continue;
+      }
+      if (f.severity === "blocker" && !sh.ignored) r.blockers.push(finding);
+      else r.warnings.push(sh.ignored && f.severity === "blocker" ? { ...finding, severity: "warning", message: `(ignorado por el usuario) ${finding.message}` } : finding);
+    }
+    for (const c of sh.carry_sounds) {
+      const covered = (node.montage?.ambience ?? []).some((a) => a.manual && a.prompt.trim() === c.prompt.trim());
+      if (!covered) {
+        warnings.push(
+          `Sonido que cruza el corte (planos #${c.from_order + 1}-#${c.to_order + 1}): ${c.sound}. Cada clip genera su propio audio y en el siguiente ` +
+            `puede no estar: ponlo en el montaje con update_montage.add_sfx (prompt «${c.prompt}») tras generar los clips.`,
+        );
+      }
+    }
+  }
   const qaBlocked = qa.filter((r) => r.blockers.length > 0);
   if (qaBlocked.length) {
     const onlyReview = qaBlocked.every((r) => r.blockers.every((b) => b.source === "review"));
     if (input.ignore_scene_qa && onlyReview) {
       for (const r of qaBlocked) {
         if (r.review) await ctx.repo.updateShot(r.shot_id, { scene_review: { ...r.review, ignored: true } });
+      }
+      if (sheets.some((sh) => sh.findings.some((f) => f.severity === "blocker"))) {
+        const ids = new Set(sheets.map((sh) => sh.scene_id));
+        await ctx.repo.updateNode(node.id, {
+          continuity_sheets: (node.continuity_sheets ?? []).map((sh) => (ids.has(sh.scene_id) ? { ...sh, ignored: true } : sh)),
+        });
       }
     } else {
       const report = qaReportText(qa, input.node_code);
@@ -1521,6 +1659,18 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
       const dependsOnShotId = chainDependsOnShotId(shotForJob, graph, caps);
       const prevVideoId = dependsOnShotId ? videoJobIdByShotId.get(dependsOnShotId) : undefined;
       if (prevVideoId) dependsOn.push(prevVideoId);
+    }
+    // En orden DENTRO de la escena (las escenas distintas, en paralelo): con la revisión automática de cada
+    // toma, el plano siguiente espera al veredicto del anterior (si pide rehacerlo, la escena se para); con
+    // el fotograma de continuidad en los cortes, necesita el último fotograma real del anterior.
+    const prevInScene = allShots
+      .filter((o) => o.node_id === shot.node_id && o.order_index < shot.order_index)
+      .sort((a, b) => b.order_index - a.order_index)[0];
+    const sameScene = !!prevInScene && (!shot.scene_id || !prevInScene.scene_id || prevInScene.scene_id === shot.scene_id);
+    const sequential = autoTakeReviewMode(graph) !== "off" || graph.series.production_settings?.continuity_frame === "cuts" || (graph.series.production_settings?.continuity_frame_shot_ids ?? []).includes(shot.id);
+    if (sequential && sameScene) {
+      const prevJob = videoJobIdByShotId.get(prevInScene.id);
+      if (prevJob && !dependsOn.includes(prevJob)) dependsOn.push(prevJob);
     }
 
     const dv = buildShotJobData("video", { shot: shotForJob, graph, caps });

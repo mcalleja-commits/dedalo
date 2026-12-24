@@ -93,7 +93,7 @@ function MetaGrid({ items, compact, names }: { items: { label: string; value: st
     <dl className={cn("grid grid-cols-[minmax(0,12.5rem)_1fr] gap-x-3 gap-y-1", compact ? "text-[12px]" : "text-[13px]")}>
       {items.map((it, i) => (
         <Fragment key={i}>
-          <dt className="pt-px text-[10px] font-medium uppercase leading-5 tracking-wider text-muted-foreground">{it.label}</dt>
+          <dt className="pt-px text-[11px] font-medium uppercase leading-5 tracking-wider text-muted-foreground">{it.label}</dt>
           <dd className="leading-5 text-foreground/85"><Inline text={it.value} names={names} /></dd>
         </Fragment>
       ))}
@@ -109,7 +109,7 @@ export function ScriptDocument({ markdown, names, className }: { markdown: strin
     switch (b.kind) {
       case "logline":
         out.push(
-          <p key={i} className="border-l-2 border-sky-400/70 pl-3 text-[15px] italic leading-relaxed text-foreground">
+          <p key={i} className="border-l-2 !border-primary/60 pl-3 text-[15px] italic leading-relaxed text-foreground">
             <Inline text={b.text} names={names} />
           </p>,
         );
@@ -117,7 +117,7 @@ export function ScriptDocument({ markdown, names, className }: { markdown: strin
       case "scene":
         sawScene = true;
         out.push(
-          <h3 key={i} className="mt-7 rounded-md border-l-4 border-sky-500 bg-sky-500/10 px-3 py-1.5 font-mono text-[12px] font-semibold uppercase tracking-wider text-sky-200 first:mt-0">
+          <h3 key={i} className="mt-7 rounded-md border-l-4 !border-primary bg-primary/10 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-primary first:mt-0">
             {b.text}
           </h3>,
         );
@@ -125,8 +125,8 @@ export function ScriptDocument({ markdown, names, className }: { markdown: strin
       case "beat":
         out.push(
           <div key={i} className="mt-5 flex items-center gap-2">
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground/80">{b.code}</span>
-            {b.duration && <span className="font-mono text-[10px] text-muted-foreground">{b.duration}</span>}
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground/80">{b.code}</span>
+            {b.duration && <span className="font-mono text-[11px] text-muted-foreground">{b.duration}</span>}
             <span className="h-px flex-1 bg-border/60" />
           </div>,
         );
@@ -178,7 +178,7 @@ export function ScriptDocument({ markdown, names, className }: { markdown: strin
         break;
       default:
         out.push(
-          <p key={i} className="mt-1.5 text-[13.5px] leading-relaxed text-foreground/90">
+          <p key={i} className="mt-1.5 text-sm leading-relaxed text-foreground/90">
             <Inline text={b.text} names={names} />
           </p>,
         );

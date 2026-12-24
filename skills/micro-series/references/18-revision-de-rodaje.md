@@ -1,15 +1,33 @@
 # Revisión de rodaje
 
-Tras generar cada clip, el Director PUEDE revisarlo con `review_take` (tool opcional, solo cuando el usuario lo pida o cuando haya dudas sobre el resultado). No obligatorio en cada clip.
+**Cada clip se revisa SOLO al terminar de generarse** (desde el 24-12-2026), antes de dar su trabajo por
+terminado: comprobaciones fijas (movimiento, voz cortada al final) y el modelo de visión frente al guion
+(~0,14 $ por clip). Se ajusta con `production_settings.auto_take_review`: `"vision"` (por defecto), `"free"`
+(solo las fijas, gratis) u `"off"`. La revisión queda en el plano (`take_reviews`) y la ves en el estado.
+
+**La escena se para con un «retake».** Los planos de una misma escena se generan en orden (las escenas
+distintas, en paralelo). Si la toma de un plano pide rehacerse, el siguiente de su escena NO se envía:
+su trabajo falla con «Escena parada: el plano N no pasó la revisión de toma (…)». No se genera encima de un
+plano malo. Qué haces:
+- Cuéntale al usuario los hallazgos y propón el arreglo en el guion del plano (update_shot) y su regeneración
+  con su coste. Nunca regeneres por tu cuenta.
+- Si el usuario da la toma por buena, apruébala (`approve_shots`): la aprobación desbloquea la escena. Luego
+  vuelve a generar los planos que se pararon.
+
+`review_take` sigue disponible para revisar a mano un clip (por ejemplo, uno anterior a esta revisión automática).
 
 ## Proceso
 
 1. **Extracción de fotogramas:** inicio, cada tramo de la timeline (from), final.
-2. **Detección de defectos de movimiento** (port de `detectar-defectos-movimiento.py`):
+2. **Voz cortada al final** (gratis): si en el último tercio de segundo sigue sonando la banda de voz y el
+   clip tiene frases, la última se corta con el final (blocker `speech_cut`). Arreglo: un último tramo sin
+   habla de al menos 1 s y el tramo de la frase del tamaño de la frase. Si el tramo de habla es mucho más
+   largo que la frase, el modelo la estira hasta llenarlo.
+3. **Detección de defectos de movimiento** (port de `detectar-defectos-movimiento.py`):
    - Saltos aislados (un fotograma cambia mucho más que sus vecinos)
    - Saltos periódicos cada N fotogramas (cost uras del generador entre bloques)
    - Tramos congelados (fotogramas idénticos ≥ 0,4 s)
-3. **Revisión con modelo de visión:** fotogramas + guion → hallazgos:
+4. **Revisión con modelo de visión:** fotogramas + guion → hallazgos:
    - Identidad de personajes (cara, pelo, ropa) vs. hojas de referencia
    - Acción del guion vs. lo que se ve en cada fotograma
    - Estados de continuidad (coronas puestas, armas envainadas…)
@@ -19,7 +37,8 @@ Tras generar cada clip, el Director PUEDE revisarlo con `review_take` (tool opci
 ## Veredicto
 
 - **ok:** todo bien, montar el episodio.
-- **retake:** hay bloqueadores, regenerar (máx. 3 intentos por plano).
+- **retake:** hay bloqueadores, regenerar (máx. 3 intentos por plano). Si el clip está **aprobado** por el
+  usuario, no lo rehagas: cuéntale lo que has visto y pregúntale (rehacerlo le quita la aprobación).
 - **accept_with_notes:** usable pero con advertencias menores.
 
 ## Límites

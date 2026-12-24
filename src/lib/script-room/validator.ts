@@ -7,6 +7,7 @@
  * - Aliases de personajes existentes.
  * - location_id válido.
  */
+import { VOICE_FX_LABEL } from "@/lib/voice-fx";
 import type { EpisodeScript, Character, SeriesLocation } from "@/lib/types";
 import { createHash } from "crypto";
 
@@ -279,7 +280,8 @@ export function renderScript(script: EpisodeScript, characters: Character[]): st
           const speaker = name(d.speaker);
           const delivery = d.delivery ? ` *(${d.delivery})*` : "";
           const onScreen = d.on_screen ? "" : " *(voz en off)*";
-          lines.push(`- **${speaker}${onScreen}${delivery}:** "${d.text}"`);
+          const fx = d.voice_fx ? ` *(${VOICE_FX_LABEL[d.voice_fx].toLowerCase()})*` : "";
+          lines.push(`- **${speaker}${onScreen}${fx}${delivery}:** "${d.text}"`);
         }
       }
       if (beat.purpose) {

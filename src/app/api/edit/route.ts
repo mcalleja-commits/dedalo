@@ -99,10 +99,17 @@ async function dispatch(
     case "shot":
       if (op === "create" && sid) return repo.createShot({ ...data, series_id: sid, node_id: data.node_id as string });
       if (op === "update" && id) {
+        // Estado previo, para saber si una frontera cambia DE VERDAD: el editor del clip reenvía todos sus
+        // ajustes (transición incluida) en cada guardado, y antes eso marcaba el clip a regenerar sin motivo.
+        const before = sid ? (await repo.listShots(sid)).find((s) => s.id === id) : undefined;
         let updated = await repo.updateShot(id, data);
         // Editar una frontera (fotograma inicial/final) o la transición rompe la continuidad.
         // Fronteras: el inicio (`start_frame_url`), el último fotograma, la transición y la imagen final.
-        const touchesBoundary = ["start_frame_url", "last_frame_url", "transition", "end_frame_url"].some((k) => k in data);
+        const BOUNDARY = ["start_frame_url", "last_frame_url", "transition", "end_frame_url"] as const;
+        const norm = (k: (typeof BOUNDARY)[number], v: unknown) => (k === "transition" ? (v ?? "continue") : (v ?? null));
+        const touchesBoundary = BOUNDARY.some(
+          (k) => k in data && (!before || norm(k, before[k]) !== norm(k, data[k])),
+        );
         if (touchesBoundary) {
           // Si el plano ya tenía clip, su frontera cambió → a regenerar.
           if (updated.clip_video_url && !updated.clip_stale && !("clip_stale" in data)) {

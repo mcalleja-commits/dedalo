@@ -1,91 +1,79 @@
 "use client";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
-import type { Shot } from "@/lib/types";
+import { formatUsd } from "@/lib/ui-copy";
+import { Badge, type Tone } from "@/components/ui/primitives";
+import type { Shot, TakeReview } from "@/lib/types";
 
-interface ShotContinuityPanelProps {
-  shot: Shot;
-}
+const overline = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground";
+
+const VERDICT: Record<TakeReview["verdict"], { label: string; tone: Tone; icon: React.ReactNode }> = {
+  ok: { label: "Aprobada", tone: "success", icon: <CheckCircle2 /> },
+  retake: { label: "Rechazada", tone: "danger", icon: <XCircle /> },
+  accept_with_notes: { label: "Aceptable con advertencias", tone: "warning", icon: <AlertTriangle /> },
+};
 
 /**
- * Panel pequeño y localizado que muestra:
- * - Los continuity_states del plano (estados iniciales).
- * - La última TakeReview (si existe): veredicto, número de toma, hallazgos con su segundo y diagnóstico.
+ * Continuidad y revisión del clip (Avanzado): cortes escondidos en el clip actual, los estados de
+ * continuidad con los que empieza el plano y la última revisión de toma (veredicto, hallazgos con su
+ * segundo y diagnóstico). No pinta nada si no hay ninguno.
  */
-export function ShotContinuityPanel({ shot }: ShotContinuityPanelProps) {
+export function ShotContinuityPanel({ shot }: { shot: Shot }) {
   const { continuity_states, take_reviews, clip_cut_check } = shot;
   const lastReview = take_reviews?.length ? take_reviews[take_reviews.length - 1] : null;
   // Cortes escondidos del clip ACTUAL (la comprobación de un clip anterior no cuenta).
   const cuts = clip_cut_check && clip_cut_check.clip_url === shot.clip_video_url ? clip_cut_check.cuts_at : [];
 
-  // Si no hay ni estados ni revisión ni cortes, no mostramos nada.
   if (!continuity_states?.length && !lastReview && cuts.length === 0) return null;
+  const v = lastReview ? VERDICT[lastReview.verdict] : null;
 
   return (
-    <div className="space-y-2 border-t border-border/40 pt-2 text-[10px]">
+    <div className="space-y-5 border-t border-border pt-5 text-sm">
       {cuts.length > 0 && (
-        <div className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-amber-300">
-          <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-          <div>
-            <div className="font-semibold">
-              Posible corte escondido a los {cuts.map((c) => `${c.toFixed(1)} s`).join(", ")}
-            </div>
-            <div className="text-muted-foreground">
+        <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="min-w-0">
+            <div className="font-medium">Posible corte escondido a los {cuts.map((c) => `${c.toFixed(1).replace(".", ",")} s`).join(", ")}</div>
+            <p className="mt-1 text-xs text-muted-foreground">
               La imagen salta de golpe en un solo fotograma: el modelo pudo cortar y recomponer la escena. Revísalo; si es un corte, recorta el clip en el montaje o rehazlo.
-            </div>
+            </p>
           </div>
         </div>
       )}
-      {/* Estados de continuidad */}
+
       {continuity_states && continuity_states.length > 0 && (
-        <div className="rounded-md border border-border/60 bg-card/40 p-2">
-          <div className="mb-1 font-semibold text-foreground/80">Estados de continuidad</div>
-          <div className="space-y-0.5 text-muted-foreground">
+        <section className="space-y-2">
+          <span className={overline}>Estado al empezar</span>
+          <dl className="space-y-1.5">
             {continuity_states.map((s, i) => (
-              <div key={i} className="flex gap-1.5">
-                <span className="shrink-0 font-mono text-primary">@{s.ref}:</span>
-                <span>{s.state}</span>
+              <div key={i} className="grid grid-cols-[120px_minmax(0,1fr)] gap-3">
+                <dt className="truncate font-mono text-xs text-primary" title={`@${s.ref}`}>
+                  @{s.ref}
+                </dt>
+                <dd className="text-muted-foreground">{s.state}</dd>
               </div>
             ))}
-          </div>
-        </div>
+          </dl>
+        </section>
       )}
 
-      {/* Última TakeReview */}
-      {lastReview && (
-        <div className={`rounded-md border p-2 ${
-          lastReview.verdict === "ok" ? "border-emerald-500/40 bg-emerald-500/5"
-          : lastReview.verdict === "retake" ? "border-red-500/40 bg-red-500/5"
-          : "border-amber-500/40 bg-amber-500/5"
-        }`}>
-          <div className="mb-1 flex items-center gap-2">
-            {lastReview.verdict === "ok" && <CheckCircle2 className="size-3.5 text-emerald-400" />}
-            {lastReview.verdict === "retake" && <XCircle className="size-3.5 text-red-400" />}
-            {lastReview.verdict === "accept_with_notes" && <AlertTriangle className="size-3.5 text-amber-400" />}
-            <span className="font-semibold text-foreground/80">
-              Revisión de toma {lastReview.attempt} de 3
-            </span>
-          </div>
-          <div className="mb-1 text-muted-foreground">
-            Veredicto: <span className={
-              lastReview.verdict === "ok" ? "text-emerald-400"
-              : lastReview.verdict === "retake" ? "text-red-400"
-              : "text-amber-400"
-            }>
-              {lastReview.verdict === "ok" ? "aprobada" : lastReview.verdict === "retake" ? "rechazada" : "aceptable con advertencias"}
-            </span>
+      {lastReview && v && (
+        <section className="space-y-3 rounded-lg border border-border bg-surface-2/60 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Revisión de la toma {lastReview.attempt} de 3</span>
+            <Badge tone={v.tone}>
+              {v.icon}
+              {v.label}
+            </Badge>
           </div>
 
-          {lastReview.findings && lastReview.findings.length > 0 && (
-            <div className="mt-1.5 space-y-1">
-              <div className="font-semibold text-foreground/80">Hallazgos:</div>
+          {lastReview.findings?.length > 0 && (
+            <div className="space-y-1.5">
               {lastReview.findings.map((f, i) => (
-                <div key={i} className={`flex items-start gap-1.5 rounded px-1.5 py-1 ${
-                  f.severity === "blocker" ? "bg-red-500/10 text-red-300" : "bg-amber-500/10 text-amber-300"
-                }`}>
-                  <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                  <div className="flex-1">
-                    <div>{f.message}</div>
-                    {f.at_seconds != null && <div className="text-[9px] text-muted-foreground">a los {f.at_seconds.toFixed(1)} s</div>}
+                <div key={i} className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs ${f.severity === "blocker" ? "border-danger/30 bg-danger/10" : "border-warning/30 bg-warning/10"}`}>
+                  <AlertTriangle className={`mt-0.5 size-3.5 shrink-0 ${f.severity === "blocker" ? "text-danger" : "text-warning"}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-foreground">{f.message}</div>
+                    {f.at_seconds != null && <div className="mt-0.5 tabular-nums text-muted-foreground">A los {f.at_seconds.toFixed(1).replace(".", ",")} s</div>}
                   </div>
                 </div>
               ))}
@@ -93,17 +81,17 @@ export function ShotContinuityPanel({ shot }: ShotContinuityPanelProps) {
           )}
 
           {lastReview.diagnosis && (
-            <div className="mt-1.5 rounded border border-red-500/40 bg-red-500/10 p-1.5 text-red-300">
-              <div className="mb-0.5 font-semibold">Diagnóstico (3.º intento fallido):</div>
-              <div className="text-[9px]">{lastReview.diagnosis}</div>
+            <div className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs">
+              <div className="font-medium text-foreground">Diagnóstico (3.º intento fallido)</div>
+              <p className="mt-1 text-muted-foreground">{lastReview.diagnosis}</p>
             </div>
           )}
 
-          <div className="mt-1.5 text-[9px] text-muted-foreground">
+          <div className="text-xs tabular-nums text-muted-foreground">
             Revisado el {new Date(lastReview.checked_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}
-            {lastReview.cost_usd != null && ` · ${lastReview.cost_usd.toFixed(3)} $`}
+            {lastReview.cost_usd != null && ` · ${formatUsd(lastReview.cost_usd)}`}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

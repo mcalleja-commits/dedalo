@@ -58,7 +58,12 @@ export interface ChatLine {
   retryText?: string;
 }
 
-export type StudioView = "graph" | "script" | "characters" | "locations" | "props" | "player" | "music";
+/**
+ * Secciones del estudio, en el orden del proceso: Historia → Reparto → Mundo → Música → Episodios → Ver.
+ * Los ids coinciden con `FocusView` (src/lib/director/studio-focus.ts), que el Director usa para
+ * enfocar sola la sección en la que trabaja.
+ */
+export type StudioView = "story" | "cast" | "world" | "music" | "episodes" | "watch";
 
 
 export type EditEntity = "series" | "season" | "node" | "choice" | "character" | "location" | "variable" | "shot" | "line" | "job";
@@ -79,11 +84,22 @@ interface StudioState {
   // para recorrerlo con flechas ‹ › dentro del modal.
   lightbox: { src: string; caption?: string; items?: { src: string; caption?: string }[]; index?: number } | null;
   nodeModalOpen: boolean;
+  /**
+   * Texto sugerido para el chat del Director (p. ej. el botón «Siguiente paso» de la barra de etapas):
+   * el Composer lo copia en su caja de texto y lo limpia con `setComposerDraft(null)`. No se envía solo.
+   */
+  composerDraft: string | null;
+  /**
+   * Chat del Director plegado (queda un carril estrecho para volver a abrirlo). Preferencia del
+   * usuario: se guarda en localStorage (`dedalo-chat-collapsed`) y NO se limpia en `resetStudio`.
+   */
+  chatCollapsed: boolean;
   jobs: Job[]; // cola de producción del proyecto activo (se refresca con el polling de /jobs/changes)
   /** Sube cuando una tool de la UI encola jobs: el polling de jobs sondea en el acto (`useJobsPolling`). */
   jobsNudge: number;
   batches: JobBatch[]; // lotes de producción del proyecto activo (mismo polling)
-  confirmState: { title?: string; message: string; confirmLabel?: string; resolve: (v: boolean) => void } | null;
+  /** `tone: "danger"` pinta la acción en rojo (borrar…); si falta, se deduce de `confirmLabel` («Borrar», «Eliminar»). */
+  confirmState: { title?: string; message: string; confirmLabel?: string; tone?: "default" | "danger"; resolve: (v: boolean) => void } | null;
   // Diálogo de confirmación de una tool con coste/avisos/varias opciones (ver `runTool`/`ToolOutcome`).
   toolConfirmState: (ToolOptionsRequest & { resolve: (optionId: string | null) => void }) | null;
   // Controlador para abortar el stream SSE del Director en curso (al navegar/reset). Abortar el
@@ -92,10 +108,12 @@ interface StudioState {
 
   setSeries: (id: string | null) => void;
   setNodeModal: (open: boolean) => void;
+  setComposerDraft: (text: string | null) => void;
+  setChatCollapsed: (collapsed: boolean) => void;
   setJobs: (jobs: Job[]) => void;
   /** Aplica un delta de /jobs/changes: upsert por id (no reemplaza la lista entera). */
   applyJobsDelta: (jobs: Job[], batches: JobBatch[]) => void;
-  askConfirm: (opts: { title?: string; message: string; confirmLabel?: string }) => Promise<boolean>;
+  askConfirm: (opts: { title?: string; message: string; confirmLabel?: string; tone?: "default" | "danger" }) => Promise<boolean>;
   resolveConfirm: (v: boolean) => void;
   askToolOptions: (req: ToolOptionsRequest) => Promise<string | null>;
   resolveToolOptions: (optionId: string | null) => void;
@@ -117,6 +135,9 @@ interface StudioState {
   // Al volver a un proyecto, reengancha el stream si el Director sigue trabajando (muestra "Trabajando").
   resumeIfActive: () => Promise<void>;
 }
+
+/** Clave de localStorage de `chatCollapsed` (la lee `StudioClient` al montar, para no romper la hidratación). */
+export const CHAT_COLLAPSED_KEY = "dedalo-chat-collapsed";
 
 let uid = 0;
 const nid = () => `l${Date.now()}_${uid++}`;
@@ -163,9 +184,11 @@ export const useStudio = create<StudioState>((set, get) => ({
   streaming: false,
   cost: 0,
   selectedNodeId: null,
-  view: "graph",
+  view: "episodes",
   lightbox: null,
   nodeModalOpen: false,
+  composerDraft: null,
+  chatCollapsed: false,
   jobs: [],
   jobsNudge: 0,
   batches: [],
@@ -175,6 +198,21 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   setSeries: (id) => set({ seriesId: id, selectedNodeId: null }),
   setNodeModal: (open) => set({ nodeModalOpen: open }),
+  // Dejar un texto en el chat implica que el usuario tiene que verlo: cierra la página del episodio
+  // (que tapa el chat) y despliega el chat si estaba plegado. Limpiar (null) no toca nada más.
+  setComposerDraft: (text) => {
+    if (text == null) return set({ composerDraft: null });
+    set({ composerDraft: text, nodeModalOpen: false });
+    if (get().chatCollapsed) get().setChatCollapsed(false);
+  },
+  setChatCollapsed: (collapsed) => {
+    set({ chatCollapsed: collapsed });
+    try {
+      window.localStorage.setItem(CHAT_COLLAPSED_KEY, collapsed ? "1" : "0");
+    } catch {
+      /* sin localStorage (modo privado): la preferencia dura lo que la pestaña */
+    }
+  },
   setJobs: (jobs) => set({ jobs }),
   applyJobsDelta: (jobsDelta, batchesDelta) => {
     if (jobsDelta.length === 0 && batchesDelta.length === 0) return;
@@ -222,7 +260,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       chat: [],
       cost: 0,
       selectedNodeId: null,
-      view: "graph",
+      view: "episodes",
       nodeModalOpen: false,
       jobs: [],
       batches: [],

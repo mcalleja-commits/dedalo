@@ -50,6 +50,31 @@ export function validateVoiceSampleText(text: string): { ok: true } | { ok: fals
   return { ok: true };
 }
 
+/**
+ * La muestra elegida es la voz del personaje en TODA la serie: tiene que ser una voz natural y limpia.
+ * Voice Design reproduce también la calidad de grabación que sugiere la descripción, y en personajes de
+ * época salían voces «de radio» (filtradas, con ruido, enlatadas). Palabras que lo provocan:
+ */
+const AUDIO_EFFECT_RE =
+  /\b(radio|walkie[- ]?talkie|telephone|phone(?:[- ]call)?|over the phone|intercom|megaphone|loudspeaker|pa system|broadcast(?:er|ing)?|announcer|newsreel|news ?reader|vintage|old[- ]time|old[- ]fashioned recording|old recording|archival|archive footage|gramophone|phonograph|vinyl|crackl\w*|static|hiss\w*|lo[- ]?fi|muffled|tinny|distorted|filtered|band[- ]?limited|reverb\w*|echo\w*|cockpit comms?|headset)\b/gi;
+
+/** Palabras de la descripción que harían que la voz suene grabada con efecto (radio, teléfono, vintage…). */
+export function findAudioEffectWords(prompt: string): string[] {
+  return [...new Set((prompt.match(AUDIO_EFFECT_RE) ?? []).map((w) => w.toLowerCase()))];
+}
+
+const CLEAN_RECORDING =
+  " Clean, studio-quality close-mic recording of a natural, full-range voice: no radio, telephone, vintage or lo-fi effect, no reverb, no background noise.";
+const CLEAN_RECORDING_SHORT = " Clean studio recording, natural voice, no radio or vintage effect.";
+
+/** Añade al final de `voice_prompt` la petición de grabación limpia (cabiendo en el máximo de caracteres). */
+export function withCleanRecording(prompt: string): string {
+  const p = prompt.trim().replace(/\.?$/, ".");
+  if (p.length + CLEAN_RECORDING.length <= VOICE_PROMPT_MAX_CHARS) return p + CLEAN_RECORDING;
+  if (p.length + CLEAN_RECORDING_SHORT.length <= VOICE_PROMPT_MAX_CHARS) return p + CLEAN_RECORDING_SHORT;
+  return p.slice(0, VOICE_PROMPT_MAX_CHARS - CLEAN_RECORDING_SHORT.length) + CLEAN_RECORDING_SHORT;
+}
+
 export interface VoiceDesignPreview {
   generated_voice_id: string;
   url: string;

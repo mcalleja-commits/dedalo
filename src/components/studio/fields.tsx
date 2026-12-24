@@ -74,7 +74,7 @@ export function EditableArea({
 }
 
 export function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{children}</div>;
+  return <div className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">{children}</div>;
 }
 
 /**
@@ -140,7 +140,7 @@ export function Section({
         )}
         <Icon className={`size-4 shrink-0 ${iconClass}`} />
         <span className="text-xs font-semibold uppercase tracking-wider text-foreground/90">{title}</span>
-        {count != null && <span className="text-[10px] text-muted-foreground">({count})</span>}
+        {count != null && <span className="text-[11px] text-muted-foreground">({count})</span>}
         {summary != null && (
           <span title={collapsible ? (open ? "Ocultar desglose" : "Ver desglose") : undefined} className="ml-auto shrink-0">
             {summary}

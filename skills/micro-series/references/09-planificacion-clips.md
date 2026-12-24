@@ -252,6 +252,12 @@ hereda ninguna imagen: arranca desde las **referencias** (hojas de personajes, l
 la luz escritos igual en la descripción, así que el lugar, la ropa y la luz siguen siendo los mismos. (Con un
 modelo sin referencias, se compone antes un fotograma desde esas hojas.)
 
+**En prueba (24-12-2026): el último fotograma del anterior como referencia.** Con
+`production_settings.continuity_frame: "cuts"` (o solo para los planos de `continuity_frame_shot_ids`), el
+último fotograma REAL del plano anterior de la escena viaja como la última imagen de referencia, etiquetada
+como «solo para continuidad: decorado, objetos, vestuario, luz y quién está a qué lado; no es el primer
+fotograma ni el encuadre». Va con lo que el verificador vio en él. Obliga a generar la escena en orden.
+
 Úsalo para:
 
 - El **primer plano de una réplica o una reacción con peso dramático** (no cada réplica: la conversación
@@ -498,6 +504,18 @@ Para que no hable quien no debe ni se crucen las voces:
 - **Cada hablante en un sitio fijo y distinto del encuadre**, escrito en la descripción: *"@dani a la
   izquierda, de pie; @lucia a la derecha, inclinada sobre la mesa"*. Mantén esas posiciones de un clip
   encadenado al siguiente.
+- **El lado, siempre explícito y el mismo en toda la escena** (regla de los 180°). Con dos o más
+  personajes, di quién está a la izquierda de quién, en la descripción y en el «así termina»: *"a la
+  izquierda @elian; a su derecha, entre él y la puerta, @oren"*. Nunca «a su lado», «junto a él» ni «los
+  dos en el centro»: el modelo de vídeo elige un orden cualquiera, y tras el corte el plano siguiente los
+  pone al revés. Un corte cambia el encuadre, no el lado de cada uno; solo cambia si la cámara pasa al
+  otro lado o alguien cruza a la vista, y eso se escribe.
+- **Corte en movimiento.** El plano que sigue a un corte en la misma escena arranca donde y como acaba
+  el anterior: mismo sitio del decorado y misma energía. Una acción brusca que cambia a alguien de sitio
+  (un empujón contra la pared, una caída) no puede aparecer ya hecha al empezar: o la empieza el plano
+  anterior en su último segundo y este la continúa, o este la muestra entera desde la posición del
+  «así termina», con un primer tramo de 2-3 s. Si el anterior debe acabar en tensión («forcejeando»),
+  que su último tramo lo haga visible, no solo el «así termina».
 - **Como mucho 2 hablantes** en una conversación importante; 3 solo en planos de conjunto. Nunca dos
   personajes muy parecidos (mismo sexo, pelo y ropa) hablando en el mismo clip.
 - Para que se sepa quién dice cada frase en un plano de dos: cada uno en su lado del cuadro, de perfil o

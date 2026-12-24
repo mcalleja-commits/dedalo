@@ -14,6 +14,7 @@
  * `"${Name} from ${tag}"` la primera vez y el nombre solo después; 7) diálogo/voz en off, idioma,
  * turnos y restricción de habla extra; 8) cierre de consistencia y estilo + banda sonora.
  */
+import { voiceFxPhrase } from "@/lib/voice-fx";
 import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
 import { buildShotActionText, HOLD_POSE_SENTENCE, resolveEffectiveProduction, videoStyleForShot } from "@/lib/production";
@@ -130,6 +131,21 @@ const NO_EXTRA_SPEECH_SENTENCE = "No other speech.";
 const ALREADY_IN_PLACE_SENTENCE = "Everyone there is already in place: nobody walks in, sits down again or appears twice unless the action below says so.";
 /** Ritmo de habla para repartir los turnos (el mismo presupuesto que usa el skill: ~2,5 palabras/s). */
 const WORDS_PER_SECOND = 2.5;
+/**
+ * Silencio al final del clip tras la última frase (s). Sin él, una voz algo más lenta que ~2,5 palabras/s
+ * acaba en el último fotograma y se corta: E1 de «El arca de los creadores» (24-12-2026), «Procedo a
+ * detener» y «…el Arconte VOSS, viene» de Oren se cortaban con el final de sus clips de 8 s.
+ */
+export const SPEECH_TAIL_S = 1;
+
+/** Qué es el fotograma del plano anterior en las referencias de un corte (y qué NO es). */
+export function cutFrameReferenceSentence(tag: string): string {
+  return (
+    `${tag} is the LAST FRAME OF THE PREVIOUS SHOT, right before a camera cut. Use it ONLY for continuity: the set and where things are, ` +
+    "the props and their state, the wardrobe and how it is worn, the light, and who stands where (keep the left-to-right order of the people). " +
+    "It is NOT the first frame of this clip and NOT its framing or camera angle: do not copy its composition, and do not bring into this clip anyone from it who is not in this clip's scene."
+  );
+}
 const LIP_SYNC_SENTENCE = "Accurate lip synchronization for the spoken dialogue.";
 /** El clip SIEMPRE lleva efectos de sonido al fotograma y el ambiente del lugar; nunca música (va en el
  *  montaje). Sin esto, un plano sin diálogo podía llegar mudo y el golpe del martillo no sonaba (E1). */
@@ -284,12 +300,12 @@ function lineSentence(
   const when = ctx?.timing ? `From ${ctx.timing.start} s to ${ctx.timing.end} s, ` : "";
   if (isNarration) {
     const voice = character && ctx?.voiceTag.get(character.id) ? ` with the voice of ${ctx.voiceTag.get(character.id)}` : "";
-    return `${when}narration (voice-over${voice}): "${line.text}"`;
+    return `${when}narration (voice-over${voice}${voiceFxPhrase(line.voice_fx)}): "${line.text}"`;
   }
   const speaker = character?.name ?? line.speaker ?? "Someone";
   const face = character && ctx?.imageTag.get(character.id) ? ` (the person from ${ctx.imageTag.get(character.id)})` : "";
   const voice = character && ctx?.voiceTag.get(character.id) ? `, with the voice of ${ctx.voiceTag.get(character.id)},` : "";
-  return `${when}${speaker}${face}${voice} says: "${line.text}"`;
+  return `${when}${speaker}${face}${voice} says${voiceFxPhrase(line.voice_fx)}: "${line.text}"`;
 }
 
 /**
@@ -363,6 +379,12 @@ export function compileShot(opts: {
    * prompt para que el modelo no vuelva a «traer» a quien ya está en cuadro (personaje duplicado).
    */
   startState?: StartState | null;
+  /**
+   * Corte dentro de la misma escena con el último fotograma REAL del plano anterior como referencia de
+   * continuidad (no como primer fotograma): decorado, objetos, vestuario y quién está a qué lado. `observed`
+   * es lo que el verificador vio en él. Ver `cutContinuityFrame` en continuity-check.ts (prueba A/B, 24-12-2026).
+   */
+  cutFrame?: { url: string; observed?: string | null } | null;
 }): CompiledShot {
   const { graph, shot, lines, modelId, previousShotLastFrameUrl, startState } = opts;
   const firstLast = opts.firstLast === true;
@@ -420,6 +442,18 @@ export function compileShot(opts: {
   const aliasMap: Record<string, string> = {};
   for (const r of refs) if (r.alias && r.tag) aliasMap[r.alias] = r.tag;
 
+  // Fotograma del plano anterior (corte en la misma escena): última imagen, con su etiqueta.
+  const cutFrameWarnings: string[] = [];
+  let cutFrame: { url: string; tag: string; observed: string | null } | null = null;
+  if (!firstLast && opts.cutFrame?.url && (shot.transition ?? "continue") !== "continue") {
+    const used = refs.filter((r) => r.tag && r.url).length;
+    if (imageRule.max && used + 1 > imageRule.max) {
+      cutFrameWarnings.push(`No cabe el fotograma del plano anterior como referencia de continuidad: el modelo admite ${imageRule.max} imágenes y ya van ${used}.`);
+    } else {
+      cutFrame = { url: opts.cutFrame.url, tag: imageRule.template.replace("{n}", String(tagStart + used)), observed: opts.cutFrame.observed?.trim() || null };
+    }
+  }
+
   // Quien habla en el plano, en orden de primera intervención: diálogo Y narración con personaje
   // asignado (el narrador es un personaje con su propia voz). El orden fija la etiqueta de audio
   // (<AUDIO_0>, [Audio 1]…) y debe coincidir con el orden del array del payload.
@@ -473,14 +507,15 @@ export function compileShot(opts: {
 
   const { prompt, warnings: promptWarnings, timings } = buildPrompt({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
-    hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null),
+    hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
   });
+  promptWarnings.push(...cutFrameWarnings);
   // Ratio y resolución EFECTIVOS (plano → ajustes de producción → serie), como el job y el coste. Sin
   // esto, un plano sin ratio propio cogía el primero de la lista del modelo: en Grok, «1:1» (vídeo
   // cuadrado en una serie 9:16; visto el 15-12-2026 con «Guardianes del Santuario»).
   const effective = resolveEffectiveProduction(shot, graph.series);
   const payloadShot = { ...shot, resolution: effective.resolution, aspect_ratio: effective.aspect_ratio };
-  const payload = buildPayload({ model, shot: payloadShot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null });
+  const payload = buildPayload({ model, shot: payloadShot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null, extraImageUrl: cutFrame?.url ?? null });
 
   return {
     prompt,
@@ -596,7 +631,9 @@ export function alignLineTimings(
       start = Math.max(cursor, beats[best].from + 0.2);
       beatIdx = best;
     }
-    start = Math.min(start, Math.max(cursor, duration - span));
+    // Sin pasar del final menos el silencio de cola (si cabe; si no, hasta el final y lo avisa el compilador).
+    const limit = duration - SPEECH_TAIL_S >= cursor + span ? duration - SPEECH_TAIL_S : duration;
+    start = Math.min(start, Math.max(cursor, limit - span));
     const end = Math.min(duration, start + span);
     cursor = end + 0.3;
     return { start: round(start), end: round(end) };
@@ -625,8 +662,9 @@ function buildPrompt(opts: {
   /** El plano encadenado lleva de verdad el último fotograma del anterior como imagen de inicio. */
   hasInputFrame?: boolean;
   startState?: StartState | null;
+  cutFrame?: { url: string; tag: string; observed: string | null } | null;
 }): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
-  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState } = opts;
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
   const warnings: string[] = [];
   const sections: string[] = [];
   const add = (title: string, body: (string | null | undefined | false)[], sep = " ") => {
@@ -669,6 +707,7 @@ function buildPrompt(opts: {
     speakers.forEach((s, idx) => refLines.push(`${s.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
   }
   if (taggedRefs.length > 0) refLines.push(SHEET_LAYOUT_SENTENCE);
+  if (cutFrame) refLines.push(cutFrameReferenceSentence(cutFrame.tag));
   add("REFERENCES", refLines, "\n");
 
   // VISUAL STYLE: el MISMO en todos los clips y pronto en el prompt (sin él, un plano sin personajes sale
@@ -710,6 +749,12 @@ function buildPrompt(opts: {
       return `${name}: ${cs.state}`;
     }).join("; ");
     continuityParts.push(`Initial states at the start of the clip: ${states}.`);
+  }
+  if (cutFrame?.observed && !continues) {
+    continuityParts.push(
+      `Right before this camera cut (the moment shown in ${cutFrame.tag}): ${ensureSentence(namesForAliases(cutFrame.observed, graph))} ` +
+        "This clip continues that same moment from a new camera angle: same places in the set, same left-to-right order of the people, same props, wardrobe and light, unless this clip changes them on screen.",
+    );
   }
   add("START STATE", continuityParts);
 
@@ -782,6 +827,19 @@ function buildPrompt(opts: {
     }
     const body: string[] = linesForClip.map((l, k) => endLine(lineSentence(l, graph, { imageTag: tagByCharacter, voiceTag: voiceTagByCharacter, timing: timings?.[k] ?? null })));
     const rules: string[] = [`Natural dialogue in ${languagePhraseForCode(graph.series.language)}.`, ...turnTakingSentences(linesForClip, graph, onScreen), NO_EXTRA_SPEECH_SENTENCE];
+    // Cola en silencio: que la última frase termine entera antes del final del clip.
+    const lastEnd = timings?.length ? timings[timings.length - 1].end : null;
+    if (lastEnd !== null && shot.duration_seconds) {
+      if (lastEnd <= shot.duration_seconds - SPEECH_TAIL_S + 0.05) {
+        rules.push(`All speech is finished by ${secs(lastEnd)} s, with the last word complete; from then to the end of the clip nobody speaks.`);
+      } else {
+        const last = linesForClip[linesForClip.length - 1];
+        warnings.push(
+          `La última frase («${last.text.slice(0, 40)}${last.text.length > 40 ? "…" : ""}») acaba en ${secs(lastEnd)} s de un clip de ${secs(shot.duration_seconds)} s: ` +
+            `sin ${secs(SPEECH_TAIL_S)} s de silencio al final, la voz suele cortarse con el último fotograma. Alarga el clip, adelanta su tramo o acorta la frase.`,
+        );
+      }
+    }
     if (!useVoiceRefs) {
       for (const c of speakers) {
         const desc = voiceDescriptionFor(c);
@@ -823,12 +881,15 @@ function buildPayload(opts: {
   speakers: Character[];
   useVoiceRefs: boolean;
   previousShotLastFrameUrl: string | null;
+  /** Fotograma del plano anterior como referencia de continuidad tras un corte: va el ÚLTIMO. */
+  extraImageUrl?: string | null;
 }): Record<string, unknown> {
   const { model, shot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl } = opts;
   const payload: Record<string, unknown> = { ...(model.defaults ?? {}), prompt };
 
   const imageUrls = refs.filter((r) => r.tag && r.url).map((r) => r.url as string);
   if (previousShotLastFrameUrl) imageUrls.unshift(previousShotLastFrameUrl);
+  if (opts.extraImageUrl) imageUrls.push(opts.extraImageUrl);
   if (model.image && imageUrls.length > 0) {
     payload[model.image.field] =
       model.image.format === "url_object" ? imageUrls.map((u) => ({ url: u })) : imageUrls;

@@ -117,7 +117,14 @@ async function processMontageJob(
   try {
     const outputPath = path.join(workDir, `episode-${node.code}.mp4`);
 
-    const result = await renderMontage(montage, clips, {
+    // El efecto de voz de cada frase (por radio, teléfono…) se lee de la línea AHORA: si el usuario lo
+    // cambió después de construir el montaje, el render usa el valor actual (src/lib/voice-fx.ts).
+    const lineFx = new Map((await repo.listLines(job.series_id)).map((l) => [l.id, l.voice_fx ?? null]));
+    const montageNow = {
+      ...montage,
+      narration: montage.narration.map((n) => (n.line_id && lineFx.has(n.line_id) ? { ...n, voice_fx: lineFx.get(n.line_id) } : n)),
+    };
+    const result = await renderMontage(montageNow, clips, {
       mode,
       canvas: { width, height },
       workDir,

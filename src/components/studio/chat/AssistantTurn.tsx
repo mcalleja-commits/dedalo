@@ -24,7 +24,7 @@ function groupParts(parts: ChatLivePart[]): Block[] {
       blocks.push({ kind: "options", part: p });
     } else if (p.kind === "jobs") {
       blocks.push({ kind: "jobs", part: p });
-    } else {
+    } else if (p.text.trim()) {
       blocks.push({ kind: "text", text: p.text });
     }
   }
@@ -34,9 +34,10 @@ function groupParts(parts: ChatLivePart[]): Block[] {
 /**
  * Turno del asistente: columna de ancho completo (sin burbuja), partes en el mismo orden en que
  * llegaron (texto → paso → texto → opciones…). Memoizado: una línea que no cambia de referencia
- * no se vuelve a renderizar aunque el resto del chat sí lo haga.
+ * no se vuelve a renderizar aunque el resto del chat sí lo haga. `answer`: lo que respondió el
+ * usuario después (para marcar la opción elegida en tarjetas antiguas).
  */
-function AssistantTurnImpl({ line, isLast }: { line: ChatLine; isLast: boolean }) {
+function AssistantTurnImpl({ line, isLast, answer }: { line: ChatLine; isLast: boolean; answer?: string }) {
   const parts = line.parts ?? [];
   const blocks = groupParts(parts);
   const showThinking = !!line.active && line.status === "thinking";
@@ -46,26 +47,27 @@ function AssistantTurnImpl({ line, isLast }: { line: ChatLine; isLast: boolean }
   if (blocks.length === 0 && !showThinking && !line.cancelled) return null;
 
   return (
-    <div className="space-y-1" aria-live={line.active ? "polite" : "off"}>
+    <div className="flex min-w-0 flex-col gap-2" aria-live={line.active ? "polite" : "off"}>
       {blocks.map((b, i) => {
         if (b.kind === "text") {
           return (
-            <span key={i} className="block">
+            <div key={i} className="min-w-0">
               <Markdown text={b.text} />
               {showCaret && i === blocks.length - 1 && <span className="caret" aria-hidden="true" />}
-            </span>
+            </div>
           );
         }
         if (b.kind === "stepgroup") return <StepGroup key={i} steps={b.steps} />;
         if (b.kind === "jobs") return <JobsCard key={i} part={b.part} />;
-        return <OptionsCard key={i} part={b.part} disabled={!isLast} />;
+        return <OptionsCard key={i} part={b.part} disabled={!isLast} answer={answer} />;
       })}
       {showThinking && (
-        <div className="py-1 text-[12.5px]">
+        <div className="flex items-center gap-2 py-0.5 text-sm">
+          <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />
           <span className="shimmer-text">Pensando…</span>
         </div>
       )}
-      {line.cancelled && <div className="text-[11px] text-muted-foreground/70">Detenido por el usuario.</div>}
+      {line.cancelled && <div className="text-xs text-muted-foreground">Has detenido al Director.</div>}
     </div>
   );
 }

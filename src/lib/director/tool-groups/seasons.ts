@@ -27,12 +27,12 @@ export const SEASON_TOOLS: ToolDef[] = [
       "música son de la serie y se reutilizan: no los dupliques. En un film interactivo NO hay temporadas: " +
       "los actos solo agrupan episodios para orientarse en el grafo. Si no pasas `number`, usa el siguiente.",
     schema: z.object({
-      number: z.number().int().positive().optional().describe("Número de temporada/acto; por defecto, el siguiente"),
+      number: z.number().int().min(1).optional().describe("Número de temporada/acto; por defecto, el siguiente"),
       title: z.string().optional(),
       logline: z.string().optional().describe("De qué va la temporada en una frase"),
       arc: z.string().optional().describe("Arco: punto de partida, escalada, clímax y cómo queda todo al final"),
       finale_hook: z.string().optional().describe("Gancho del último episodio hacia la siguiente temporada"),
-      episode_count: z.number().int().positive().optional().describe("Episodios planificados en la temporada"),
+      episode_count: z.number().int().min(1).optional().describe("Episodios planificados en la temporada"),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
@@ -65,13 +65,13 @@ export const SEASON_TOOLS: ToolDef[] = [
       "Actualiza una temporada/acto: título, logline, arco, gancho final, episodios planificados o estado. " +
       "Identifícala por `season` (número) o `season_id`.",
     schema: z.object({
-      season: z.number().int().positive().optional().describe("Número de la temporada/acto"),
+      season: z.number().int().min(1).optional().describe("Número de la temporada/acto"),
       season_id: z.string().optional(),
       title: z.string().optional(),
       logline: z.string().optional(),
       arc: z.string().optional(),
       finale_hook: z.string().optional(),
-      episode_count: z.number().int().positive().optional(),
+      episode_count: z.number().int().min(1).optional(),
       status: z.enum(STATUSES).optional(),
     }),
     async run(i, ctx) {
@@ -96,7 +96,7 @@ export const SEASON_TOOLS: ToolDef[] = [
       "Elimina una temporada/acto. Sus episodios NO se borran: quedan sin agrupar (para borrarlos, " +
       "delete_episode uno a uno). Pide confirmación al usuario antes.",
     schema: z.object({
-      season: z.number().int().positive().optional(),
+      season: z.number().int().min(1).optional(),
       season_id: z.string().optional(),
     }),
     async run(i, ctx) {

@@ -88,6 +88,18 @@ async function postProcessVideo(repo: Repo, deps: PersistDeps, job: Job, url: st
     await repo.updateShot(job.shot_id, { clip_cut_check: { clip_url: url, cuts_at: cuts, checked_at: nowIso() } }).catch(() => {});
     if (cuts.length > 0) console.warn(`[jobs] ${job.label ?? job.id}: posible corte escondido en ${cuts.map((c) => `${c} s`).join(", ")}`);
   }
+  // Revisión automática de la toma ANTES de dar el job por terminado: así el plano siguiente de la escena
+  // (que depende de este job) ya ve el veredicto al enviarse. Tarda 30-60 s: se renueva el lease mientras.
+  if (deps.autoReviewTake) {
+    const beat = setInterval(() => void repo.updateJob(job.id, { locked_until: leaseUntil(WORK_LEASE_MS) }).catch(() => {}), 10_000);
+    try {
+      await deps.autoReviewTake(repo, job.series_id, job.shot_id);
+    } catch (e) {
+      console.warn(`[jobs] ${job.label ?? job.id}: revisión automática de la toma fallida: ${(e as Error).message}`);
+    } finally {
+      clearInterval(beat);
+    }
+  }
   const shots = await repo.listShots(job.series_id);
   const shot = shots.find((s) => s.id === job.shot_id);
   if (shot) await deps.applyContinuity(repo, job.series_id, shot.node_id);

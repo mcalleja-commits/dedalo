@@ -17,6 +17,17 @@ La música sigue al guion. No es "un tema con variantes de intensidad": es una *
 1. **Identidad sonora**: género musical, época, orquestación base (1-2 frases). Ejemplo: "Épica fantástica medieval: orquesta sinfónica con coro, tambores de guerra, cuerdas y vientos de madera".
 
 2. **Tema principal**: melodía reconocible que identifica la serie (carácter, intervalo, forma) e instrumentación. Se puede usar como `reference_id` en Eleven Music para que todos los episodios suenen a la misma serie.
+   - **Tiene que ser MELÓDICO: una melodía que se pueda tararear**, no una atmósfera. Un instrumento solista
+     (piano, violín, trompa, voz, guitarra, sintetizador lead…) la canta desde los primeros segundos, clara y
+     al frente; se repite al menos una vez y se desarrolla (sube de registro, entra la orquesta). Pads, drones,
+     pulsos y percusión van DEBAJO, como acompañamiento.
+   - Describe la melodía en concreto: instrumento que la lleva, cuántas notas tiene el motivo, si sube o baja,
+     intervalo clave, ritmo y tonalidad o modo (p. ej. «lead piano states a 6-note rising motif in D minor, a
+     leap of a sixth, then repeats it an octave higher with strings»).
+   - Evita que la descripción la dominen palabras de atmósfera («contención», «suspensión», «zumbido», «pulso
+     que crece», «ambient», «drone»): el generador se queda con la textura y se olvida de la melodía (le pasó
+     a «La promesa», 24-12-2026: solo sonaba un pulso de sintetizador creciendo). Si la serie es contenida,
+     la melodía puede ser sencilla y suave, pero tiene que estar.
 
 3. **Leitmotivs**: motivos musicales asociados a personajes principales, pueblos, lugares o ideas. Cada uno con:
    - `owner`: { kind: "character" | "location" | "people" | "idea", name: "nombre" }

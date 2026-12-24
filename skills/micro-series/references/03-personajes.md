@@ -132,6 +132,15 @@ complétala primero, preguntando si hace falta).
    ritmo, energía, emoción de base e idioma + acento/variedad regional SIEMPRE (p. ej. "a middle-aged
    woman with a strong Galician accent from Galicia, Spain, speaking Spanish, warm and calm tone,
    slightly hoarse, speaking at a measured pace"). 30-1000 caracteres.
+   **Describe a la PERSONA, nunca la grabación.** La muestra elegida es su voz en TODA la serie: tiene que
+   ser natural y limpia, de estudio. Nada de radio, teléfono, walkie, locutor/announcer, noticiario,
+   vintage, crackle, estática, lo-fi, reverb ni eco: Voice Design reproduce también el sonido que sugiere la
+   descripción y salen voces «de radio» (le pasaba a los personajes de época). La época va en la FORMA DE
+   HABLAR ("old-fashioned, formal mid-century American diction"), no en el sonido. La tool rechaza esas
+   palabras y añade sola la petición de grabación limpia. Solo si el usuario pide expresamente que un
+   personaje suene SIEMPRE con efecto (una IA que solo habla por radio), usa `allow_audio_effect: true`.
+   Si un clip concreto necesita que se oiga por radio o teléfono, eso es de ese clip (sonido del plano o
+   montaje), no de la voz del personaje.
 3. Escribe un `sample_text` NUEVO cada vez (100-1000 caracteres, **en personaje**, en `series.language`,
    nunca el mismo texto que la vez anterior), **sin etiquetas v3 entre corchetes** (Voice Design no las
    interpreta, las leería en voz alta tal cual).

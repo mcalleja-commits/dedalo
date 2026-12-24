@@ -395,7 +395,7 @@ export const CORE_TOOLS: ToolDef[] = [
         },
         produccion: g.series.production_settings ? "ajustes guardados" : "pendiente",
         planos: {
-          total: shotsTotal, con_clip: shotsDone, pendientes: shotsTotal - shotsDone, desfasados: shotsStale,
+          total: shotsTotal, con_clip: shotsDone, pendientes: shotsTotal - shotsDone, desfasados: shotsStale, aprobados: g.shots.filter((s) => s.approved_at && s.clip_video_url).length,
           cadenas_largas: longChains, vestuario_sin_hoja: shotsLookNoSheet, voz_sin_referencia: shotsVoiceNoRef,
         },
         portada: g.series.cover_url ? "generada" : "pendiente",

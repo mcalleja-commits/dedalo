@@ -1,7 +1,9 @@
 "use client";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { FieldLabel } from "../fields";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/primitives";
+import { areaCls, inputCls, Label } from "../cast/shared";
 
 export interface WardrobeVariantInput {
   name: string;
@@ -12,15 +14,22 @@ export interface WardrobeVariantInput {
  * Lista editable de vestuarios alternativos (nombre + descripción), con añadir/quitar.
  * `onChange` se llama al AÑADIR/QUITAR (inmediato) y al salir de un campo de texto (blur), nunca en
  * cada tecla: así, usada sobre un personaje ya creado, no dispara `update_character` por cada letra.
+ * `onRemove` (opcional) se llama al quitar uno con su nombre: en una ficha ya guardada hay que pedir el
+ * borrado explícito (`remove_wardrobe_variants`), porque `update_character` fusiona por nombre y no
+ * borra los que faltan. Si devuelve `false`, no se quita.
  * Mantiene su propio buffer mientras se edita; si el padre necesita refrescarlo desde fuera (p. ej.
  * tras aplicar una propuesta de "Mejorar con IA"), debe remontar el componente con un `key` distinto.
  */
 export function WardrobeVariantsEditor({
   value,
   onChange,
+  onRemove,
+  label = "Otros vestuarios",
 }: {
   value: WardrobeVariantInput[];
   onChange: (v: WardrobeVariantInput[]) => void;
+  onRemove?: (name: string) => boolean | Promise<boolean>;
+  label?: string;
 }) {
   const [rows, setRows] = useState<WardrobeVariantInput[]>(value);
   const [draftName, setDraftName] = useState("");
@@ -41,51 +50,55 @@ export function WardrobeVariantsEditor({
 
   const commit = () => onChange(rows);
 
-  const remove = (idx: number) => {
+  const remove = async (idx: number) => {
+    const name = rows[idx]?.name ?? "";
+    if (onRemove && !(await onRemove(name))) return;
     const next = rows.filter((_, i) => i !== idx);
     setRows(next);
-    onChange(next);
+    if (!onRemove) onChange(next);
   };
 
   return (
     <div>
-      <FieldLabel>Vestuarios alternativos</FieldLabel>
+      <Label>{label}</Label>
       <div className="space-y-2">
         {rows.map((v, i) => (
-          <div key={i} className="flex gap-1.5 rounded-md border border-border bg-background/40 p-1.5">
-            <div className="w-24 shrink-0">
+          <div key={i} className="flex gap-2 rounded-lg border border-border bg-card/40 p-2">
+            <div className="w-40 shrink-0">
               <input
                 value={v.name}
                 onChange={(e) => edit(i, { name: e.target.value })}
                 onBlur={commit}
                 placeholder="Armadura"
-                className="w-full rounded border border-border bg-transparent px-1.5 py-1 text-xs font-medium outline-none focus:border-primary"
+                aria-label="Nombre del vestuario"
+                className={`${inputCls} font-medium`}
               />
             </div>
             <textarea
               value={v.wardrobe}
               onChange={(e) => edit(i, { wardrobe: e.target.value })}
               onBlur={commit}
-              rows={2}
+              rows={3}
               placeholder="Prenda por prenda, con tejidos y colores…"
-              className="min-w-0 flex-1 resize-none rounded border border-border bg-transparent px-1.5 py-1 text-xs outline-none focus:border-primary"
+              aria-label={`Descripción del vestuario ${v.name}`}
+              className={`${areaCls} min-w-0 flex-1 text-xs`}
             />
-            <button onClick={() => remove(i)} title="Quitar vestuario" className="shrink-0 self-start text-muted-foreground hover:text-red-400">
-              <Trash2 className="size-3.5" />
-            </button>
+            <IconButton label="Quitar vestuario" tone="danger" onClick={() => void remove(i)} className="self-start">
+              <Trash2 />
+            </IconButton>
           </div>
         ))}
-        <div className="flex gap-1.5">
+        <div className="flex gap-2">
           <input
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
             placeholder="Nombre del nuevo vestuario (p. ej. Gala)"
-            className="min-w-0 flex-1 rounded border border-border bg-transparent px-1.5 py-1 text-xs outline-none focus:border-primary"
+            className={`${inputCls} min-w-0 flex-1`}
           />
-          <button onClick={add} className="flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] hover:border-primary hover:text-primary">
-            <Plus className="size-3" /> Añadir
-          </button>
+          <Button variant="outline" size="sm" className="h-9 px-3 text-sm" onClick={add} disabled={!draftName.trim()}>
+            <Plus /> Añadir
+          </Button>
         </div>
       </div>
     </div>

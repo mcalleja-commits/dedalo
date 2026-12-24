@@ -1,720 +1,397 @@
 "use client";
 /**
- * Vista del montaje de un episodio: línea de tiempo visual con edición inline, controles de mezcla
- * y botones para las tools del Director. Acción principal: «Montar episodio» (assemble_episode: montaje → audio
- * pendiente → render final); el resto (reconstruir, animático, render o audio sueltos) va en «Más opciones».
+ * Montaje del episodio. Arriba, el resultado: el último vídeo montado, grande, con su duración y fecha,
+ * y la acción principal «Montar episodio» / «Volver a montar» (assemble_episode: montaje → sonido
+ * pendiente → vídeo final; el coste se confirma en el diálogo de la tool). Debajo, la línea de tiempo
+ * (solo lectura, con cabezal sincronizado con el vídeo) y los avisos del último montaje en castellano.
+ *
+ * Sencillo: clips, voces y música con nombres humanos; avisos técnicos ocultos.
+ * Avanzado: las seis pistas, edición de rótulos y subtítulos, pistas de audio con su descripción exacta,
+ * ajustes de mezcla, avisos crudos del render y acciones sueltas (animático, render, audio, reconstruir).
  */
-
-import { useState } from "react";
-import { isActiveJobStatus, type Job, type StoryNode, type MontageTitle, type MontageSubtitle, type AudioAsset } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { Clapperboard, Film, MessageSquarePlus, TriangleAlert } from "lucide-react";
+import { isActiveJobStatus, type EpisodeMontage, type StoryNode } from "@/lib/types";
 import { useStudio } from "@/lib/store";
-import { Film, Play, FileText, MessageSquare, Mic, Volume2, Music, Settings, Sparkles, Check, X, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
-import { EditableText, Section, FieldLabel } from "./fields";
-import { VideoPreview } from "./VideoPreview";
+import { useAdvanced } from "@/lib/ui-mode";
+import { formatSeconds } from "@/lib/ui-copy";
+import { Button } from "@/components/ui/button";
+import { Badge, Card, StatusDot } from "@/components/ui/primitives";
+import { AssemblePanel } from "./montage/AssemblePanel";
+import { AdvancedPanels, type AdvancedTab } from "./montage/AdvancedPanels";
+import { Timeline, type TimelineBlock, type TimelineLane } from "./montage/Timeline";
+import { clock, clockRange, describeAmbience, describeMusic, describeNarration, episodeLabel, humanDate, humanWarnings, speakerName } from "./montage/labels";
 
 interface MontageViewProps {
   node: StoryNode;
+  /**
+   * Enseña el vídeo del último montaje junto a la acción (por defecto, sí). Ponlo a false si la página ya
+   * lo muestra arriba: la línea de tiempo se queda sin cabezal y la acción ocupa todo el ancho.
+   */
+  showPlayer?: boolean;
 }
 
-/** Color y etiqueta de cada pista del timeline. */
-const TRACK_STYLES = {
-  clips: { color: "bg-rose-500/80", label: "Clips", icon: Film },
-  titles: { color: "bg-sky-500/80", label: "Rótulos", icon: FileText },
-  subtitles: { color: "bg-emerald-500/80", label: "Subtítulos", icon: MessageSquare },
-  narration: { color: "bg-amber-500/80", label: "Narración", icon: Mic },
-  ambience: { color: "bg-violet-500/80", label: "Ambiente", icon: Volume2 },
-  music: { color: "bg-fuchsia-500/80", label: "Música", icon: Music },
-};
-
-/** Renderiza un item de la timeline (bloque proporcional a from/to). */
-function TimelineItem({
-  from,
-  to,
-  totalDuration,
-  color,
-  label,
-  hasAsset,
-  onClick,
-}: {
-  from: number;
-  to: number;
-  totalDuration: number;
-  color: string;
-  label: string;
-  hasAsset?: boolean;
-  onClick?: () => void;
-}) {
-  const left = (from / totalDuration) * 100;
-  const width = ((to - from) / totalDuration) * 100;
-
-  return (
-    <div
-      onClick={onClick}
-      className={`absolute top-0 h-full rounded border border-border/40 ${color} ${onClick ? "cursor-pointer hover:brightness-110" : ""}`}
-      style={{ left: `${left}%`, width: `${width}%` }}
-      title={`${from.toFixed(1)}s - ${to.toFixed(1)}s · ${label}`}
-    >
-      <div className="flex h-full items-center justify-between gap-1 px-1 text-[8px] font-medium text-white">
-        <span className="truncate">{label}</span>
-        {hasAsset !== undefined && (
-          <span className={hasAsset ? "text-emerald-200" : "text-red-200"}>
-            {hasAsset ? "✓" : "✗"}
-          </span>
-        )}
-      </div>
-    </div>
-  );
+/** Sincroniza el cabezal con el vídeo (fluido mientras reproduce). */
+function usePlayhead(video: React.RefObject<HTMLVideoElement | null>, src: string | undefined) {
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    let raf = 0;
+    const tick = () => {
+      setTime(v.currentTime);
+      if (!v.paused) raf = requestAnimationFrame(tick);
+    };
+    const onPlay = () => {
+      setPlaying(true);
+      raf = requestAnimationFrame(tick);
+    };
+    const onPause = () => {
+      setPlaying(false);
+      cancelAnimationFrame(raf);
+      setTime(v.currentTime);
+    };
+    const onSeek = () => setTime(v.currentTime);
+    v.addEventListener("play", onPlay);
+    v.addEventListener("pause", onPause);
+    v.addEventListener("seeking", onSeek);
+    v.addEventListener("seeked", onSeek);
+    v.addEventListener("timeupdate", onSeek);
+    return () => {
+      cancelAnimationFrame(raf);
+      v.removeEventListener("play", onPlay);
+      v.removeEventListener("pause", onPause);
+      v.removeEventListener("seeking", onSeek);
+      v.removeEventListener("seeked", onSeek);
+      v.removeEventListener("timeupdate", onSeek);
+    };
+  }, [video, src]);
+  return { time, playing };
 }
 
-/** Pista del timeline: cabecera + bloques de items. */
-function Track({
-  label,
-  icon: Icon,
-  color,
-  items,
-  totalDuration,
-}: {
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-  items: { from: number; to: number; label: string; hasAsset?: boolean; onClick?: () => void }[];
-  totalDuration: number;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <div className="flex w-24 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <Icon className="size-3.5" />
-        <span>{label}</span>
-        <span className="ml-auto text-[10px]">({items.length})</span>
-      </div>
-      <div className="relative h-7 flex-1 rounded-md border border-border/40 bg-background/20">
-        {items.map((item, i) => (
-          <TimelineItem key={i} {...item} totalDuration={totalDuration} color={color} />
-        ))}
-      </div>
-    </div>
-  );
+function montageDuration(m: EpisodeMontage): number {
+  const clips = m.clips.reduce((sum, c) => sum + (c.out - c.in) / (c.speed || 1), 0);
+  const items = [...m.titles, ...m.subtitles, ...m.narration, ...m.ambience, ...m.music].reduce((mx, x) => Math.max(mx, x.to), 0);
+  return Math.max(clips, items, m.output?.duration_seconds ?? 0);
 }
 
-/** Editor inline de un rótulo (texto, from, to). */
-function TitleEditor({ title, onSave }: { title: MontageTitle; onSave: (t: Partial<MontageTitle>) => void }) {
-  return (
-    <div className="space-y-2 rounded-lg border border-border bg-card/40 p-3">
-      <div className="flex gap-2">
-        <div className="flex-1">
-          <FieldLabel>Texto</FieldLabel>
-          <EditableText value={title.text} onSave={(text) => onSave({ text })} placeholder="Texto del rótulo" />
-        </div>
-        <div className="w-16">
-          <FieldLabel>Desde</FieldLabel>
-          <EditableText
-            value={title.from.toString()}
-            onSave={(v) => onSave({ from: parseFloat(v) || 0 })}
-            mono
-            className="text-xs"
-          />
-        </div>
-        <div className="w-16">
-          <FieldLabel>Hasta</FieldLabel>
-          <EditableText
-            value={title.to.toString()}
-            onSave={(v) => onSave({ to: parseFloat(v) || 0 })}
-            mono
-            className="text-xs"
-          />
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <select
-          value={title.kind}
-          onChange={(e) => onSave({ kind: e.target.value as MontageTitle["kind"] })}
-          className="rounded border border-border bg-background px-2 py-1 text-xs"
-        >
-          <option value="place_time">Lugar/época</option>
-          <option value="title">Título</option>
-          <option value="chapter">Capítulo</option>
-          <option value="end">Fin</option>
-        </select>
-        <select
-          value={title.position ?? "center"}
-          onChange={(e) => onSave({ position: e.target.value as MontageTitle["position"] })}
-          className="rounded border border-border bg-background px-2 py-1 text-xs"
-        >
-          <option value="top">Arriba</option>
-          <option value="center">Centro</option>
-          <option value="bottom">Abajo</option>
-        </select>
-      </div>
-    </div>
-  );
-}
-
-/** Editor inline de un subtítulo (texto, from, to). */
-function SubtitleEditor({ subtitle, onSave }: { subtitle: MontageSubtitle; onSave: (s: Partial<MontageSubtitle>) => void }) {
-  return (
-    <div className="space-y-2 rounded-lg border border-border bg-card/40 p-3">
-      <div className="flex gap-2">
-        <div className="w-32 shrink-0">
-          <FieldLabel>Hablante</FieldLabel>
-          <EditableText value={subtitle.speaker ?? ""} onSave={(speaker) => onSave({ speaker })} placeholder="Nombre" />
-        </div>
-        <div className="flex-1">
-          <FieldLabel>Texto</FieldLabel>
-          <EditableText value={subtitle.text} onSave={(text) => onSave({ text })} placeholder="Texto del subtítulo" />
-        </div>
-        <div className="w-16">
-          <FieldLabel>Desde</FieldLabel>
-          <EditableText
-            value={subtitle.from.toString()}
-            onSave={(v) => onSave({ from: parseFloat(v) || 0 })}
-            mono
-            className="text-xs"
-          />
-        </div>
-        <div className="w-16">
-          <FieldLabel>Hasta</FieldLabel>
-          <EditableText
-            value={subtitle.to.toString()}
-            onSave={(v) => onSave({ to: parseFloat(v) || 0 })}
-            mono
-            className="text-xs"
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Un tramo de audio del montaje con su reproductor (o «sin audio» si aún no se ha generado). */
-function AudioRow({ from, to, text, asset }: { from: number; to: number; text: string; asset?: AudioAsset | null }) {
-  return (
-    <div className="flex items-center gap-3 rounded-md border border-border/40 bg-background/20 px-2 py-1.5">
-      <span className="w-24 shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-        {from.toFixed(1)}–{to.toFixed(1)} s
-      </span>
-      <span className="min-w-0 flex-1 truncate text-xs" title={text}>
-        {text}
-      </span>
-      {asset?.url ? (
-        <audio controls preload="metadata" src={asset.url} className="h-7 w-56 shrink-0" />
-      ) : (
-        <span className="w-56 shrink-0 text-right text-[11px] text-red-300">sin audio (se genera al montar)</span>
-      )}
-    </div>
-  );
-}
-
-/** Una condición para montar: ✓ cumplida o ✗ con lo que falta (y su acción, si la hay). */
-function Requirement({ ok, label, detail, action }: { ok: boolean; label: string; detail?: string; action?: React.ReactNode }) {
-  return (
-    <li className="flex items-center gap-2 text-sm">
-      {ok ? <Check className="size-4 shrink-0 text-emerald-400" /> : <X className="size-4 shrink-0 text-red-400" />}
-      <span className={ok ? "" : "text-red-200"}>{label}</span>
-      {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
-      {action}
-    </li>
-  );
-}
-
-/**
- * «Montar episodio»: comprueba lo necesario (clips, kit musical aprobado) y lanza assemble_episode, que
- * monta, encarga el audio pendiente (pide el coste en el diálogo) y deja el render final encadenado.
- */
-function AssemblePanel({ node }: { node: StoryNode }) {
+export function MontageView({ node, showPlayer = true }: MontageViewProps) {
+  const advanced = useAdvanced();
   const graph = useStudio((s) => s.graph)!;
-  const runTool = useStudio((s) => s.runTool);
-  const setView = useStudio((s) => s.setView);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const shots = graph.shots.filter((s) => s.node_id === node.id);
-  const withClip = shots.filter((s) => s.clip_video_url).length;
-  const kit = graph.series.music_spec;
-  const montage = node.montage;
-  const pendingAudio = montage ? [...montage.narration, ...montage.ambience, ...montage.music].filter((x) => !x.asset).length : null;
   const jobs = useStudio((s) => s.jobs);
-  // Clips en cola, enviándose o generándose: montar ahora cogería el vídeo viejo (o ninguno).
-  const shotNo = new Map([...shots].sort((a, b) => a.order_index - b.order_index).map((s, k) => [s.id, k + 1]));
-  const generatingNums = Array.from(
-    new Set(
-      jobs
-        .filter((j) => (j.kind === "video" || j.kind === "image") && !!j.shot_id && shotNo.has(j.shot_id) && isActiveJobStatus(j.status))
-        .map((j) => shotNo.get(j.shot_id!)!),
-    ),
-  ).sort((a, b) => a - b);
-  const clipsOk = shots.length > 0 && withClip === shots.length && generatingNums.length === 0;
-  const kitOk = !!kit?.approved_at;
-  const ready = clipsOk && kitOk;
+  const setComposerDraft = useStudio((s) => s.setComposerDraft);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [focusClip, setFocusClip] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<AdvancedTab>("audio");
 
-  // Progreso del montaje en curso (o el último terminado): el render final y los audios de los que
-  // depende. Lo mantiene al día el polling de jobs del store.
-  const renders = jobs
-    .filter((j) => j.node_id === node.id && j.kind === "merge" && (j.payload as { mode?: string } | null)?.mode === "final")
-    .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
-  const render = renders[0];
-  const renderActive = !!render && isActiveJobStatus(render.status);
-  const deps = render ? (render.depends_on_job_ids ?? []).map((id) => jobs.find((j) => j.id === id)).filter((j): j is Job => !!j) : [];
-  const depsDone = deps.filter((j) => j.status === "done").length;
-  const depsFailed = deps.filter((j) => j.status === "failed" || j.status === "canceled").length;
+  const montage = node.montage ?? null;
+  const output = montage?.output ?? null;
+  const kit = graph.series.music_spec;
+  const { time } = usePlayhead(videoRef, output?.url);
+  const episode = episodeLabel(node.code);
 
-  const assemble = async () => {
-    setBusy(true);
-    setNotice(null);
-    const out = await runTool("assemble_episode", { node_id: node.id });
-    setBusy(false);
-    if (out.code === "cancelled") return;
-    setNotice({ ok: out.status === "ok", text: out.message });
+  const shots = graph.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+  const shotById = new Map(shots.map((s) => [s.id, s]));
+  // Numeración de los clips = orden en el montaje (la de los avisos del render).
+  const clipNo = new Map<string, number>((montage?.clips ?? shots.map((s) => ({ shot_id: s.id }))).map((c, i) => [c.shot_id, i + 1]));
+
+  const renderActive = jobs.some(
+    (j) => j.node_id === node.id && j.kind === "merge" && (j.payload as { mode?: string } | null)?.mode === "final" && isActiveJobStatus(j.status),
+  );
+  const stale = !!montage && !!output && new Date(montage.updated_at).getTime() - new Date(output.built_at).getTime() > 5000;
+  const human = humanWarnings(output, episode);
+  const flaggedClips = new Set(human.items.map((w) => w.clip).filter((n): n is number => n != null));
+
+  // ── Pistas ──
+  const lanes: TimelineLane[] = [];
+  let clipStarts: number[] = [];
+  let duration = 0;
+  if (montage) {
+    duration = montageDuration(montage);
+    let acc = 0;
+    clipStarts = [];
+    const clipBlocks: TimelineBlock[] = montage.clips.map((c, i) => {
+      const shot = shotById.get(c.shot_id);
+      const len = (c.out - c.in) / (c.speed || 1);
+      const from = acc;
+      acc += len;
+      clipStarts.push(from);
+      const n = i + 1;
+      return {
+        id: `${c.shot_id}-${i}`,
+        from,
+        to: acc,
+        num: n,
+        label: `Clip ${n}`,
+        thumb: shot?.start_frame_url || shot?.last_frame_url || null,
+        missing: !shot?.clip_video_url,
+        flagged: flaggedClips.has(n),
+        selected: focusClip === n,
+        tooltip:
+          `Clip ${n} · ${clockRange(from, acc)}` +
+          (advanced ? ` · in ${c.in} s, out ${c.out} s, ×${c.speed ?? 1}${c.gain_db ? `, ${c.gain_db} dB` : ""}` : "") +
+          (!shot?.clip_video_url ? " · sin generar" : ""),
+      };
+    });
+    lanes.push({ track: "clips", blocks: clipBlocks, showCount: advanced });
+
+    const musicBlocks: TimelineBlock[] = montage.music.map((m) => {
+      const d = describeMusic(m, node, kit);
+      return {
+        id: m.id,
+        from: m.from,
+        to: m.to,
+        label: d.name,
+        missing: advanced && !m.asset,
+        tooltip: `Música · ${d.name}${d.mood ? ` — ${d.mood}` : ""} · ${clockRange(m.from, m.to)}${advanced ? `\ncue ${m.cue_id ?? "auto"}${m.asset ? "" : " · sin audio"}\n${m.prompt}` : ""}`,
+        selected: selectedId === m.id,
+        onSelect: advanced
+          ? () => {
+              setTab("audio");
+              setSelectedId(m.id);
+            }
+          : undefined,
+      };
+    });
+    const ambienceBlocks: TimelineBlock[] = montage.ambience.map((a) => {
+      const name = describeAmbience(a, node, clipNo);
+      return {
+        id: a.id,
+        from: a.from,
+        to: a.to,
+        label: name,
+        missing: !a.asset,
+        tooltip: `${a.kind === "shot_sfx" ? "Efectos" : "Ambiente"} · ${name} · ${clockRange(a.from, a.to)}${a.asset ? "" : " · sin audio"}\n${a.prompt}`,
+        selected: selectedId === a.id,
+        onSelect: () => {
+          setTab("audio");
+          setSelectedId(a.id);
+        },
+      };
+    });
+
+    if (advanced) {
+      const titleBlocks: TimelineBlock[] = montage.titles.map((t) => ({
+        id: t.id,
+        from: t.from,
+        to: t.to,
+        label: t.text,
+        tooltip: `Rótulo · ${t.text} · ${clockRange(t.from, t.to)} · ${t.kind}, ${t.position ?? "center"}`,
+        selected: selectedId === t.id,
+        onSelect: () => {
+          setTab("texts");
+          setSelectedId(t.id);
+        },
+      }));
+      const subBlocks: TimelineBlock[] = montage.subtitles.map((s) => ({
+        id: s.id,
+        from: s.from,
+        to: s.to,
+        label: `${speakerName(s.speaker)}: ${s.text}`,
+        tooltip: `${speakerName(s.speaker, true)} · «${s.text}» · ${clockRange(s.from, s.to)}${s.shot_id ? ` · clip ${clipNo.get(s.shot_id) ?? "?"}` : ""}`,
+        selected: selectedId === s.id,
+        onSelect: () => {
+          setTab("texts");
+          setSelectedId(s.id);
+        },
+      }));
+      const narrBlocks: TimelineBlock[] = montage.narration.map((n) => ({
+        id: n.id,
+        from: n.from,
+        to: n.to,
+        label: n.text,
+        missing: !n.asset,
+        tooltip: `${describeNarration(n)} · «${n.text}» · ${clockRange(n.from, n.to)}${n.asset ? "" : " · sin audio"}`,
+        selected: selectedId === n.id,
+        onSelect: () => {
+          setTab("audio");
+          setSelectedId(n.id);
+        },
+      }));
+      lanes.push(
+        { track: "titles", blocks: titleBlocks, showCount: true, emptyText: "Sin rótulos" },
+        { track: "subtitles", blocks: subBlocks, showCount: true, emptyText: "Sin subtítulos" },
+        { track: "narration", blocks: narrBlocks, showCount: true, emptyText: "Sin narración" },
+        { track: "ambience", blocks: ambienceBlocks, showCount: true, emptyText: "Sin ambiente" },
+        { track: "music", blocks: musicBlocks, showCount: true, emptyText: "Sin música" },
+      );
+    } else {
+      // Sencillo: quién habla (subtítulos + narrador) y la música.
+      const voices: TimelineBlock[] = [
+        ...montage.subtitles.map((s) => ({
+          id: s.id,
+          from: s.from,
+          to: s.to,
+          label: speakerName(s.speaker),
+          tooltip: `${speakerName(s.speaker, true)} · «${s.text}» · ${clockRange(s.from, s.to)}`,
+        })),
+        ...montage.narration.map((n) => ({
+          id: n.id,
+          from: n.from,
+          to: n.to,
+          label: describeNarration(n),
+          tooltip: `${describeNarration(n)} · «${n.text}» · ${clockRange(n.from, n.to)}`,
+        })),
+      ];
+      if (voices.length) lanes.push({ track: "voices", blocks: voices });
+      if (musicBlocks.length) lanes.push({ track: "music", blocks: musicBlocks });
+    }
+  }
+
+  const seek = (t: number) => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = Math.min(t, Number.isFinite(v.duration) ? v.duration : t);
+  };
+  const goToClip = (n: number) => {
+    setFocusClip(n);
+    if (clipStarts[n - 1] != null) seek(clipStarts[n - 1] + 0.05);
   };
 
+  // Portada del reproductor: el primer clip (el primer fotograma del vídeo suele ser negro).
+  const firstShot = montage?.clips[0] ? shotById.get(montage.clips[0].shot_id) : shots[0];
+  const poster = firstShot?.start_frame_url || firstShot?.last_frame_url || undefined;
+
+  // Sin vídeo ni montaje en marcha, el hueco vacío del reproductor no aporta: la acción ocupa todo el ancho.
+  const withPlayer = showPlayer && (!!output || renderActive);
+
+  const title = !output ? "Aún sin montar" : output.mode === "animatic" ? "Borrador sin clips" : "Episodio montado";
+
   return (
-    <div className="space-y-3">
-      <ul className="space-y-1.5">
-        <Requirement
-          ok={clipsOk}
-          label={generatingNums.length ? "Clips generándose" : "Clips generados"}
-          detail={
-            generatingNums.length
-              ? `${generatingNums.length} en curso (${generatingNums.map((n) => `#${n}`).join(", ")}): espera a que terminen`
-              : `${withClip}/${shots.length}`
-          }
-        />
-        <Requirement
-          ok={kitOk}
-          label={!kit ? "Kit musical sin crear" : kitOk ? "Kit musical aprobado" : "Kit musical pendiente de aprobar"}
-          action={
-            !kitOk ? (
-              <button onClick={() => setView("music")} className="text-xs text-primary underline-offset-2 hover:underline">
-                {kit ? "Escuchar y aprobar" : "Ir a Música"}
-              </button>
-            ) : (
-              <button onClick={() => setView("music")} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
-                ver kit
-              </button>
-            )
-          }
-        />
-        {pendingAudio !== null && (
-          <li className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Music className="size-4 shrink-0" />
-            {pendingAudio === 0 ? "Todo el audio está generado" : `${pendingAudio} tramo(s) de audio por generar (de pago: verás el coste antes)`}
-          </li>
-        )}
-      </ul>
-      {render && (renderActive || render.status === "done" || render.status === "failed" || render.status === "canceled") && (
-        <div
-          className={`rounded-md border px-3 py-2 text-xs ${
-            render.status === "failed" || render.status === "canceled" ? "border-red-500/40 bg-red-500/10 text-red-200" : "border-primary/30 bg-primary/5"
-          }`}
-        >
-          {renderActive ? (
-            <div className="flex items-center gap-2">
-              <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-              <span>
-                {deps.length && depsDone + depsFailed < deps.length
-                  ? `Generando el audio: ${depsDone} de ${deps.length} listos. El render final arranca solo al terminar.`
-                  : render.status === "queued"
-                    ? "Render final en cola…"
-                    : "Renderizando el episodio final…"}
-              </span>
-            </div>
-          ) : render.status === "done" ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Check className="size-3.5 shrink-0 text-emerald-500" />
-              <span>Episodio final listo.</span>
-              {render.result_url && (
-                <a href={render.result_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
-                  Abrir el vídeo
-                </a>
+    <div className="@container space-y-6">
+      {/* ── Resultado + acción ── */}
+      <div className={withPlayer ? "grid gap-6 @[46rem]:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]" : ""}>
+        {withPlayer && (
+          <div className="mx-auto w-full max-w-[300px] @[46rem]:mx-0">
+            <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-border bg-surface-2">
+              {output ? (
+                <video
+                  key={output.url}
+                  ref={videoRef}
+                  src={output.url}
+                  poster={poster}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="absolute inset-0 size-full bg-background object-contain"
+                />
+              ) : (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                  <div className="flex size-11 items-center justify-center rounded-full bg-muted/60 text-muted-foreground">
+                    {renderActive ? <StatusDot tone="primary" pulse /> : <Film className="size-5" />}
+                  </div>
+                  <div className="text-sm font-semibold text-foreground">{renderActive ? "Montando el episodio…" : "Aún no hay vídeo"}</div>
+                  <p className="text-xs text-muted-foreground">Cuando montes el episodio, aquí verás el vídeo final.</p>
+                </div>
               )}
             </div>
-          ) : (
-            <div>
-              El último montaje no terminó: {render.error ?? "sin motivo"}
+          </div>
+        )}
+
+        <div className="min-w-0 space-y-6">
+          <div>
+            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Vídeo del episodio</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-foreground">{title}</h2>
+              {output && renderActive && <Badge tone="primary">Montando una versión nueva</Badge>}
+              {stale && !renderActive && <Badge tone="warning">Hay cambios sin montar</Badge>}
+            </div>
+            {output && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                <span className="tabular-nums text-foreground/90">{formatSeconds(output.duration_seconds)}</span>
+                <span className="mx-1.5 text-muted-foreground/50">·</span>
+                Montado {humanDate(output.built_at)}
+              </p>
+            )}
+            {advanced && output && (
+              <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
+                {output.mode} · {output.duration_seconds.toFixed(1)} s · {output.built_at} ·{" "}
+                <a href={output.url} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">
+                  abrir el archivo
+                </a>
+              </p>
+            )}
+          </div>
+
+          <AssemblePanel node={node} />
+
+          {output && (
+            <div className="space-y-2">
+              {human.items.length > 0 ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <TriangleAlert className="size-4 text-warning" />
+                    <span className="text-sm font-semibold">Revisa antes de publicar</span>
+                    <span className="text-xs tabular-nums text-muted-foreground">{human.items.length}</span>
+                  </div>
+                  <ul className="divide-y divide-border overflow-hidden rounded-lg border border-warning/25 bg-warning/5">
+                    {human.items.map((w) => (
+                      <li key={w.text} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm text-foreground">{w.text}</div>
+                          {w.hint && <div className="text-xs text-muted-foreground">{w.hint}</div>}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {w.clip != null && clipStarts[w.clip - 1] != null && (
+                            <Button variant="ghost" size="sm" onClick={() => goToClip(w.clip!)}>
+                              <Clapperboard /> Ver clip {w.clip}
+                            </Button>
+                          )}
+                          {w.ask && (
+                            <Button variant="ghost" size="sm" onClick={() => setComposerDraft(w.ask!)} title="Escribe la petición en el chat del Director">
+                              <MessageSquarePlus /> Pedírselo al Director
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <StatusDot tone="success" label="Todo en orden en el último montaje." />
+              )}
             </div>
           )}
         </div>
-      )}
-      <button
-        onClick={assemble}
-        disabled={!ready || busy || renderActive}
-        className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-      >
-        <Play className="h-4 w-4" />
-        {busy ? "Preparando…" : renderActive ? "Montando…" : "Montar episodio"}
-      </button>
-      <p className="text-[11px] text-muted-foreground">
-        Monta el episodio, genera el audio que falte (narración, ambiente y música; te pide confirmar el coste) y renderiza el
-        episodio final cuando el audio esté listo.
-      </p>
-      {notice && (
-        <p className={`whitespace-pre-line rounded-md border px-3 py-2 text-xs ${notice.ok ? "border-emerald-500/40 bg-emerald-500/10" : "border-red-500/40 bg-red-500/10 text-red-200"}`}>
-          {notice.text}
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function MontageView({ node }: MontageViewProps) {
-  const graph = useStudio((s) => s.graph)!;
-  const runTool = useStudio((s) => s.runTool);
-  const askConfirm = useStudio((s) => s.askConfirm);
-
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [editingTitles, setEditingTitles] = useState(false);
-  const [editingSubtitles, setEditingSubtitles] = useState(false);
-
-  const montage = node.montage;
-  const shots = graph.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
-
-  // Sin montaje: «Montar episodio» también lo construye.
-  if (!montage) {
-    return (
-      <div className="rounded-lg border border-border/40 bg-card/30 p-6">
-        <div className="mb-4 flex items-center gap-2">
-          <Film className="h-5 w-5 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Este episodio no tiene montaje todavía.</p>
-        </div>
-        <AssemblePanel node={node} />
       </div>
-    );
-  }
 
-  // Duración total del montaje (suma de clips tras recortes)
-  const totalDuration = montage.clips.reduce((sum, c) => {
-    const shot = shots.find((s) => s.id === c.shot_id);
-    if (!shot) return sum;
-    const clipDur = (c.out - c.in) / (c.speed ?? 1);
-    return sum + clipDur;
-  }, 0);
-
-  // Items de cada pista para el timeline visual
-  const clipItems = montage.clips.reduce<{ from: number; to: number; label: string; hasAsset: boolean }[]>((acc, c, i) => {
-    const shot = shots.find((s) => s.id === c.shot_id);
-    if (!shot) return acc;
-    const clipDur = (c.out - c.in) / (c.speed ?? 1);
-    const prevEnd = acc.length > 0 ? acc[acc.length - 1].to : 0;
-    acc.push({
-      from: prevEnd,
-      to: prevEnd + clipDur,
-      label: `Clip ${i + 1}`,
-      hasAsset: !!shot.clip_video_url,
-    });
-    return acc;
-  }, []);
-
-  const titleItems = montage.titles.map((t) => ({
-    from: t.from,
-    to: t.to,
-    label: t.text.substring(0, 20),
-    onClick: () => setEditingTitles(true),
-  }));
-
-  const subtitleItems = montage.subtitles.map((s) => ({
-    from: s.from,
-    to: s.to,
-    label: `${s.speaker ?? "?"}: ${s.text.substring(0, 15)}`,
-    onClick: () => setEditingSubtitles(true),
-  }));
-
-  const narrationItems = montage.narration.map((n) => ({
-    from: n.from,
-    to: n.to,
-    label: n.text.substring(0, 20),
-    hasAsset: !!n.asset,
-  }));
-
-  const ambienceItems = montage.ambience.map((a) => ({
-    from: a.from,
-    to: a.to,
-    label: a.prompt.substring(0, 20),
-    hasAsset: !!a.asset,
-  }));
-
-  const musicItems = montage.music.map((m) => ({
-    from: m.from,
-    to: m.to,
-    label: m.prompt.substring(0, 20),
-    hasAsset: !!m.asset,
-  }));
-
-  // Guardar cambios de un rótulo
-  const saveTitleChanges = async (index: number, changes: Partial<MontageTitle>) => {
-    const updated = [...montage.titles];
-    updated[index] = { ...updated[index], ...changes };
-    await runTool("update_montage", { node_id: node.id, titles: updated });
-  };
-
-  // Guardar cambios de un subtítulo
-  const saveSubtitleChanges = async (index: number, changes: Partial<MontageSubtitle>) => {
-    const updated = [...montage.subtitles];
-    updated[index] = { ...updated[index], ...changes };
-    await runTool("update_montage", { node_id: node.id, subtitles: updated });
-  };
-
-  // Reconstruir montaje
-  const rebuild = async () => {
-    const ok = await askConfirm({
-      title: "Reconstruir montaje",
-      message: "¿Reconstruir el montaje desde el guion? Se conservan recortes, velocidades y audios ya generados; se pierden los rótulos y subtítulos editados a mano.",
-      confirmLabel: "Reconstruir",
-    });
-    if (!ok) return;
-    await runTool("build_montage", { node_id: node.id, rebuild: true });
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Timeline visual */}
-      <Section
-        icon={Film}
-        title="Línea de tiempo"
-        summary={<span className="text-xs font-semibold tabular-nums text-primary">{totalDuration.toFixed(1)} s</span>}
-        accent="border-l-primary"
-        iconClass="text-primary"
-        collapsible
-      >
-        <div className="space-y-1.5">
-          <Track label="Clips" icon={TRACK_STYLES.clips.icon} color={TRACK_STYLES.clips.color} items={clipItems} totalDuration={totalDuration} />
-          <Track label="Rótulos" icon={TRACK_STYLES.titles.icon} color={TRACK_STYLES.titles.color} items={titleItems} totalDuration={totalDuration} />
-          <Track label="Subtítulos" icon={TRACK_STYLES.subtitles.icon} color={TRACK_STYLES.subtitles.color} items={subtitleItems} totalDuration={totalDuration} />
-          <Track label="Narración" icon={TRACK_STYLES.narration.icon} color={TRACK_STYLES.narration.color} items={narrationItems} totalDuration={totalDuration} />
-          <Track label="Ambiente" icon={TRACK_STYLES.ambience.icon} color={TRACK_STYLES.ambience.color} items={ambienceItems} totalDuration={totalDuration} />
-          <Track label="Música" icon={TRACK_STYLES.music.icon} color={TRACK_STYLES.music.color} items={musicItems} totalDuration={totalDuration} />
+      {/* ── Línea de tiempo ── */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-3">
+          <div className="text-sm font-semibold">Línea de tiempo</div>
+          {montage && (
+            <span className="text-xs text-muted-foreground">
+              {montage.clips.length} clips
+              {!advanced && montage.music.length > 0 && ` · ${montage.music.length} tramos de música`}
+            </span>
+          )}
+          {montage && (
+            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+              {output && showPlayer ? <span className="text-foreground">{clock(time)}</span> : null}
+              {output && showPlayer ? " / " : ""}
+              {clock(Math.round(duration))}
+            </span>
+          )}
         </div>
-
-        {/* Escala de tiempo */}
-        <div className="relative ml-24 mt-2 h-6 border-t border-border/40">
-          {Array.from({ length: Math.ceil(totalDuration / 5) + 1 }, (_, i) => i * 5).map((sec) => (
-            <div
-              key={sec}
-              className="absolute top-0 text-[9px] text-muted-foreground"
-              style={{ left: `${(sec / totalDuration) * 100}%` }}
-            >
-              <div className="h-1.5 w-px bg-border/60" />
-              <span className="-translate-x-1/2 transform">{sec}s</span>
-            </div>
-          ))}
-        </div>
-      </Section>
-
-      {/* Pistas de audio: escuchar cada tramo de narración, ambiente y música */}
-      {(montage.narration.length > 0 || montage.ambience.length > 0 || montage.music.length > 0) && (
-        <Section
-          icon={Music}
-          title="Pistas de audio"
-          count={montage.narration.length + montage.ambience.length + montage.music.length}
-          accent="border-l-fuchsia-500"
-          iconClass="text-fuchsia-400"
-          collapsible
-        >
-          <div className="space-y-3">
-            {([
-              ["Música", Music, montage.music.map((m) => ({ id: m.id, from: m.from, to: m.to, text: m.prompt, asset: m.asset }))],
-              ["Narración", Mic, montage.narration.map((n) => ({ id: n.id, from: n.from, to: n.to, text: n.text, asset: n.asset }))],
-              ["Ambiente", Volume2, montage.ambience.map((a) => ({ id: a.id, from: a.from, to: a.to, text: a.prompt, asset: a.asset }))],
-            ] as const).map(([label, Icon, rows]) =>
-              rows.length ? (
-                <div key={label} className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                    <Icon className="size-3.5" />
-                    {label} ({rows.filter((r) => r.asset?.url).length}/{rows.length})
-                  </div>
-                  {rows.map((r) => (
-                    <AudioRow key={r.id} from={r.from} to={r.to} text={r.text} asset={r.asset} />
-                  ))}
-                </div>
-              ) : null,
-            )}
-          </div>
-        </Section>
-      )}
-
-      {/* Editor de rótulos */}
-      {editingTitles && montage.titles.length > 0 && (
-        <Section
-          icon={FileText}
-          title="Editar rótulos"
-          count={montage.titles.length}
-          accent="border-l-sky-500"
-          iconClass="text-sky-400"
-          collapsible
-          action={
-            <button
-              onClick={() => setEditingTitles(false)}
-              className="text-xs text-muted-foreground hover:text-foreground"
-            >
-              Cerrar
-            </button>
-          }
-        >
-          <div className="space-y-2">
-            {montage.titles.map((title, i) => (
-              <TitleEditor key={title.id} title={title} onSave={(changes) => void saveTitleChanges(i, changes)} />
-            ))}
-          </div>
-        </Section>
-      )}
-
-      {/* Editor de subtítulos */}
-      {editingSubtitles && montage.subtitles.length > 0 && (
-        <Section
-          icon={MessageSquare}
-          title="Editar subtítulos"
-          count={montage.subtitles.length}
-          accent="border-l-emerald-500"
-          iconClass="text-emerald-400"
-          collapsible
-          action={
-            <button
-              onClick={() => setEditingSubtitles(false)}
-              className="text-xs text-muted-foreground hover:text-foreground"
-            >
-              Cerrar
-            </button>
-          }
-        >
-          <div className="space-y-2">
-            {montage.subtitles.map((subtitle, i) => (
-              <SubtitleEditor key={subtitle.id} subtitle={subtitle} onSave={(changes) => void saveSubtitleChanges(i, changes)} />
-            ))}
-          </div>
-        </Section>
-      )}
-
-      {/* Ajustes de mezcla */}
-      <Section
-        icon={Settings}
-        title="Ajustes de mezcla"
-        accent="border-l-violet-500"
-        iconClass="text-violet-400"
-        collapsible
-        defaultCollapsed
-      >
-        <div className="space-y-3">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={montage.mix?.ducking ?? true}
-              onChange={(e) => void runTool("update_montage", { node_id: node.id, mix: { ducking: e.target.checked } })}
-              className="rounded border-border"
-            />
-            <span className="text-sm">Ducking (bajar música bajo la voz)</span>
-          </label>
-
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={montage.mix?.burn_subtitles ?? true}
-              onChange={(e) => void runTool("update_montage", { node_id: node.id, mix: { burn_subtitles: e.target.checked } })}
-              className="rounded border-border"
-            />
-            <span className="text-sm">Quemar subtítulos en la imagen</span>
-          </label>
-
-          <div>
-            <FieldLabel>Sonoridad final (LUFS)</FieldLabel>
-            <input
-              type="number"
-              value={montage.mix?.loudness_lufs ?? -14}
-              onChange={(e) => void runTool("update_montage", { node_id: node.id, mix: { loudness_lufs: parseFloat(e.target.value) } })}
-              className="w-24 rounded border border-border bg-background px-2 py-1 text-sm"
-              step="0.1"
-            />
-            <span className="ml-2 text-xs text-muted-foreground">(por defecto −14 LUFS)</span>
-          </div>
-        </div>
-      </Section>
-
-      {/* Acciones */}
-      <Section
-        icon={Sparkles}
-        title="Montar episodio"
-        accent="border-l-emerald-500"
-        iconClass="text-emerald-400"
-        collapsible
-      >
-        <AssemblePanel node={node} />
-
-        <button
-          onClick={() => setMoreOpen((v) => !v)}
-          className="mt-4 flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-        >
-          {moreOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          Más opciones
-        </button>
-        {moreOpen && (
-          <div className="mt-2 space-y-2">
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={async () => await runTool("render_montage", { node_id: node.id, mode: "animatic" })}
-                className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Render animático
-              </button>
-              <button
-                onClick={async () => await runTool("render_montage", { node_id: node.id, mode: "final" })}
-                className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Solo render final
-              </button>
-              {(montage.narration.length > 0 || montage.ambience.length > 0 || montage.music.length > 0) && (
-                <button
-                  onClick={async () => await runTool("generate_montage_audio", { node_id: node.id })}
-                  className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Solo generar audio
-                </button>
-              )}
-              <button
-                onClick={rebuild}
-                className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent"
-              >
-                Reconstruir desde cero
-              </button>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              <strong>Render animático:</strong> borrador sin clips (fotograma o cartón de cada plano) con el audio montado, para juzgar
-              el ritmo antes de generar los clips (gratis). <strong>Solo render final:</strong> renderiza tal cual, sin generar el audio
-              que falte. <strong>Reconstruir:</strong> rehace la línea de tiempo desde el guion (conserva recortes y audios; se pierden
-              rótulos y subtítulos editados a mano).
+        {montage ? (
+          <Timeline lanes={lanes} duration={duration} time={output && showPlayer ? time : null} onSeek={output && showPlayer ? seek : undefined} />
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-6 py-8 text-center">
+            <Film className="mb-2 size-5 text-muted-foreground" />
+            <div className="text-sm font-medium text-foreground">La línea de tiempo aparece al montar</div>
+            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+              {shots.length ? `Colocará los ${shots.length} clips, las voces, la música y los rótulos en orden.` : "Primero hacen falta los clips del episodio."}
             </p>
           </div>
         )}
-      </Section>
+      </Card>
 
-      {/* Reproductor del output */}
-      {montage.output && (
-        <Section
-          icon={Play}
-          title={`Último render (${montage.output.mode === "animatic" ? "animático" : "final"})`}
-          accent="border-l-primary"
-          iconClass="text-primary"
-          collapsible
-        >
-          <VideoPreview
-            src={montage.output.url}
-            title={`${node.code} · ${node.title || "Montaje"}`}
-            className="mx-auto aspect-[9/16] w-full max-w-xs"
-          />
-          <p className="mt-2 text-center text-xs text-muted-foreground">
-            Duración: {montage.output.duration_seconds.toFixed(1)}s · {new Date(montage.output.built_at).toLocaleString()}
-          </p>
-          {[...(montage.output.voice_conflicts ?? []), ...(montage.output.warnings ?? [])].length > 0 && (
-            <ul className="mt-3 space-y-1 rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-200">
-              {(montage.output.voice_conflicts ?? []).map((w, i) => (
-                <li key={`c${i}`}>⚠️ {w}</li>
-              ))}
-              {(montage.output.warnings ?? []).map((w, i) => (
-                <li key={`w${i}`}>• {w}</li>
-              ))}
-            </ul>
-          )}
-        </Section>
+      {advanced && montage && (
+        <AdvancedPanels node={node} montage={montage} kit={kit} clipNo={clipNo} tab={tab} onTab={setTab} selectedId={selectedId} />
       )}
     </div>
   );
 }
+

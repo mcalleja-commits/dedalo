@@ -1,7 +1,10 @@
 "use client";
 import { memo, useState } from "react";
-import { ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { ChevronDown, FileText } from "lucide-react";
 import { parseAttachedScript } from "@/lib/script-import";
+import { cn } from "@/lib/utils";
+
+const BUBBLE = "max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-border bg-surface-2 px-3.5 py-2 text-sm leading-relaxed text-foreground";
 
 /** Mensaje del usuario. Si trae un guion adjunto, se ve como una ficha plegable y no como un muro de texto. */
 export const UserBubble = memo(function UserBubble({ text }: { text: string }) {
@@ -10,37 +13,37 @@ export const UserBubble = memo(function UserBubble({ text }: { text: string }) {
   if (!attached) {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary px-3.5 py-2 text-[13.5px] text-primary-foreground">
-          {text}
-        </div>
+        <div className={BUBBLE}>{text}</div>
       </div>
     );
   }
   const { note, script } = attached;
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="w-full max-w-[85%] rounded-xl border border-primary/30 bg-primary/5 text-[12px]">
-        <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left">
-          <FileText className="size-4 shrink-0 text-primary" />
+      <div className="w-full max-w-[88%] overflow-hidden rounded-xl border border-border bg-card">
+        <button
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <FileText className="size-4" />
+          </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{script.name}</span>
-            <span className="text-[10.5px] text-muted-foreground">
+            <span className="block truncate text-sm font-medium">{script.name}</span>
+            <span className="block text-xs tabular-nums text-muted-foreground">
               Guion adjunto · {script.text.length.toLocaleString("es-ES")} caracteres
             </span>
           </span>
-          {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+          <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
         </button>
         {open && (
-          <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap border-t border-primary/20 px-3 py-2 font-sans text-[11.5px] text-foreground/80">
+          <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap border-t border-border px-3 py-2.5 font-sans text-xs leading-relaxed text-foreground/80">
             {script.text}
           </pre>
         )}
       </div>
-      {note && (
-        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary px-3.5 py-2 text-[13.5px] text-primary-foreground">
-          {note}
-        </div>
-      )}
+      {note && <div className={BUBBLE}>{note}</div>}
     </div>
   );
 });

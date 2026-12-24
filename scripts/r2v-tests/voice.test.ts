@@ -155,3 +155,17 @@ const { buildVoiceDesignBody } = await import("@/lib/providers/vulcano");
 }
 
 console.log("voice: todos los tests OK");
+
+// ── Voces limpias: sin efecto de radio/vintage (24-12-2026) ──
+{
+  const VD = await import("@/lib/voice-design");
+  assert.deepEqual(VD.findAudioEffectWords("A 1940s radio announcer voice, vintage crackle"), ["radio", "announcer", "vintage", "crackle"]);
+  assert.deepEqual(VD.findAudioEffectWords("a young American man in his twenties, warm baritone, old-fashioned formal diction"), []);
+  const out = VD.withCleanRecording("a young man, warm baritone");
+  assert.match(out, /studio-quality close-mic recording/);
+  assert.ok(out.length <= VD.VOICE_PROMPT_MAX_CHARS);
+  const long = VD.withCleanRecording("x".repeat(995));
+  assert.ok(long.length <= VD.VOICE_PROMPT_MAX_CHARS, "no se pasa del máximo");
+  assert.match(long, /no radio or vintage effect/);
+  console.log("✓ voces limpias: rechaza palabras de efecto y pide grabación de estudio");
+}

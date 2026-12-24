@@ -14,6 +14,7 @@
  * src/components/studio/PlayerView.tsx (initVars / applyEffect / evalCondition y el flujo de planos→
  * decisión→rama). Si cambias esa lógica en el player de React, refléjalo aquí.
  */
+import { episodePlayback } from "../playback";
 import type { SeriesGraph } from "@/lib/types";
 
 /** Payload mínimo que consume el reproductor estático. */
@@ -83,10 +84,8 @@ export function buildShareHtml(graph: SeriesGraph): ShareBuildResult {
 
   for (const n of graph.nodes) {
     if (!reach.has(n.id)) continue; // solo lo alcanzable desde el inicio
-    const shots = graph.shots
-      .filter((s) => s.node_id === n.id)
-      .sort((a, b) => a.order_index - b.order_index)
-      .map((s) => ({ v: s.clip_video_url ?? null, p: s.start_frame_url ?? null }));
+    // Montaje final del episodio si existe (voces, música y rótulos dentro); si no, sus clips sueltos.
+    const shots = episodePlayback(n, graph.shots).segments.map((s) => ({ v: s.clip_video_url, p: s.start_frame_url }));
     const choices = graph.choices
       .filter((c) => c.from_node_id === n.id)
       .sort((a, b) => a.order_index - b.order_index)

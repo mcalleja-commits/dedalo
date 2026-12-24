@@ -172,15 +172,39 @@ export interface ProposeMusicKitInput {
 }
 
 /** Schema del kit que devuelve el LLM (sin demos, solo la estructura). */
+/** Normaliza una clave de leitmotiv para compararla («Tema de Jack» ≈ «tema_de_jack»). */
+function normKey(k: string): string {
+  return k
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/** Extrae el JSON del kit del texto del modelo (con o sin ```json). Lanza si no es JSON válido. */
+export function parseKitJson(text: string): z.infer<typeof MUSIC_KIT_SCHEMA> {
+  let json = text.trim();
+  if (json.startsWith("```json")) json = json.slice(7);
+  if (json.startsWith("```")) json = json.slice(3);
+  if (json.endsWith("```")) json = json.slice(0, -3);
+  json = json.trim();
+  const first = json.indexOf("{");
+  const last = json.lastIndexOf("}");
+  if (first > 0 || (last >= 0 && last < json.length - 1)) json = json.slice(Math.max(0, first), last + 1);
+  return JSON.parse(json) as z.infer<typeof MUSIC_KIT_SCHEMA>;
+}
+
 const MUSIC_KIT_SCHEMA = z.object({
   identity: z.string().describe("Identidad sonora de la serie en una frase: género, época, orquestación base."),
   main_theme: z.object({
-    description: z.string().describe("Melodía reconocible del tema principal (carácter, intervalo, forma)."),
+    description: z.string().describe("Melodía tarareable del tema principal EN INGLÉS: instrumento solista al frente, motivo concreto (notas, dirección, intervalo, ritmo, modo), repetición y desarrollo; el acompañamiento (pads, pulsos) debajo."),
     instruments: z.string().describe("Instrumentación del tema principal (en inglés)."),
   }),
   leitmotifs: z
     .array(
       z.object({
+        key: z.string().optional().describe("Clave corta y única del leitmotiv (p. ej. 'jack', 'aurora'); los cues la citan en leitmotif_ids."),
         owner: z.object({
           kind: z.enum(["character", "location", "people", "idea"]),
           id: z.string().optional(),
@@ -201,7 +225,7 @@ const MUSIC_KIT_SCHEMA = z.object({
         instruments: z.string().describe("Instrumentación del cue (en inglés)."),
         tempo_bpm: z.number().optional().describe("Tempo en bpm (40-220), si es relevante para esta función."),
         intensity: z.number().int().min(1).max(5).describe("Intensidad: 1 (muy suave) a 5 (máxima tensión/épica)."),
-        leitmotif_ids: z.array(z.string()).optional().describe("IDs de los leitmotivs que suenan en este cue."),
+        leitmotif_ids: z.array(z.string()).optional().describe("Claves (`key`) de los leitmotivs que suenan en este cue."),
       }),
     )
     .describe("Paleta de cues por función dramática (calma, batalla, tensión, revelación, emoción, acción…)."),
@@ -275,8 +299,15 @@ Si el género lo pide (superhéroes, acción moderna), añade **rock** con guita
 
 **Instrucciones:**
 1. **Identidad sonora**: género musical, época, orquestación base (1-2 frases).
-2. **Tema principal**: melodía reconocible (carácter, intervalo, forma) e instrumentación.
+2. **Tema principal**: tiene que ser MELÓDICO, una melodía que se pueda tararear, NO una atmósfera. En la
+   description (EN INGLÉS) di: qué instrumento solista la canta al frente desde los primeros segundos, el motivo
+   en concreto (nº de notas, si sube o baja, intervalo clave, ritmo, tonalidad o modo), que se repite y se
+   desarrolla (otro registro, entra la orquesta), y que pads, drones, pulsos y percusión van DEBAJO como
+   acompañamiento. No dejes que la dominen palabras de atmósfera (contención, suspensión, drone, pulso que
+   crece, ambient): el generador se queda con la textura y pierde la melodía. Aunque la serie sea contenida, la
+   melodía puede ser suave, pero tiene que estar.
 3. **Leitmotivs** (2-5): por personaje principal, pueblo, lugar o idea. Cada uno con:
+   - key: clave corta y única (p. ej. "jack", "aurora"); es la que citan los cues en leitmotif_ids
    - owner: { kind: "character" | "location" | "people" | "idea", name: "nombre" }
    - label: nombre del leitmotiv (p. ej. "Tema de Aeron", "Motivo del destino")
    - description: cómo suena (melodía, intervalo, carácter) EN INGLÉS
@@ -288,7 +319,7 @@ Si el género lo pide (superhéroes, acción moderna), añade **rock** con guita
    - instruments: instrumentación EN INGLÉS
    - tempo_bpm: tempo en bpm (40-220), si es relevante
    - intensity: 1 (muy suave) a 5 (máxima tensión/épica)
-   - leitmotif_ids: IDs de los leitmotivs que suenan en este cue (opcional)
+   - leitmotif_ids: las \`key\` de los leitmotivs que suenan en este cue (opcional; solo claves que existan)
 5. **source_music_notes** (opcional): música diegética (la que suena DENTRO de la escena: un bardo, una radio).
 
 **PROHIBIDO:**
@@ -296,31 +327,57 @@ Si el género lo pide (superhéroes, acción moderna), añade **rock** con guita
 - Nombrar compositores (John Williams, Hans Zimmer, Howard Shore…).
 - Usar "como en X" o "al estilo de X" citando obras reales.
 
-Devuelve el kit completo.
+Devuelve el kit completo, con textos CONCISOS (1-2 frases por campo): el JSON tiene que caber entero en la respuesta.
 ${input.brief?.trim() ? `\n**ENCARGO DEL SHOWRUNNER (obligatorio: el kit debe cumplir TODO esto; si choca con lo anterior, manda esto):**\n${input.brief.trim()}\n` : ""}`.trim();
 
   const systemPrompt = `${prompt}\n\nDevuelve SOLO un JSON válido con este schema (sin markdown, sin explicaciones):
 ${JSON.stringify(MUSIC_KIT_SCHEMA.shape, null, 2)}`;
 
-  const result = await runOneShot({
-    system: systemPrompt,
-    content: [{ type: "text", text: "Genera el kit musical completo en JSON." }],
-    maxTokens: 8000,
-    effort: "medium",
-  });
-
-  if (!result) {
-    throw new Error("No se pudo generar el kit musical (modo demo sin LLM).");
+  // El razonamiento (siempre activo en Opus 5.5) gasta del mismo `max_tokens` que la respuesta: con 8000
+  // y una biblia larga, el JSON salía cortado («Unterminated string in JSON», 24-12-2026). 20000 es el
+  // máximo que admite una petición sin streaming en el SDK sin avisar de timeout. Si aun así se corta,
+  // se reintenta una vez pidiendo un kit más corto.
+  let parsed: z.infer<typeof MUSIC_KIT_SCHEMA> | null = null;
+  let lastError = "";
+  for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+    const result = await runOneShot({
+      system: systemPrompt,
+      content: [
+        {
+          type: "text",
+          text:
+            attempt === 0
+              ? "Genera el kit musical completo en JSON."
+              : "Genera el kit musical completo en JSON. La vez anterior no cupo: sé MUY breve (una frase por campo, máximo 4 leitmotivs y 10 cues).",
+        },
+      ],
+      maxTokens: 20000,
+      effort: "medium",
+    });
+    if (!result) throw new Error("No se pudo generar el kit musical (modo demo sin LLM).");
+    if (result.stopReason === "max_tokens") {
+      lastError = "la respuesta del modelo no cupo entera";
+      continue;
+    }
+    try {
+      parsed = parseKitJson(result.text);
+    } catch (e) {
+      lastError = (e as Error).message;
+    }
   }
+  if (!parsed) throw new Error(`No se pudo componer el kit musical: ${lastError}. Vuelve a intentarlo.`);
 
-  // Parsea el JSON del texto (quita markdown si lo hay).
-  let json = result.text.trim();
-  if (json.startsWith("```json")) json = json.slice(7);
-  if (json.startsWith("```")) json = json.slice(3);
-  if (json.endsWith("```")) json = json.slice(0, -3);
-  json = json.trim();
-
-  const parsed = JSON.parse(json) as z.infer<typeof MUSIC_KIT_SCHEMA>;
+  // Los cues citan los leitmotivs por su `key` (o, si el modelo se equivoca, por su nombre): se traducen a
+  // los ids internos lm_1…lm_N. Las referencias a leitmotivs que no existen se descartan.
+  const keyToId = new Map<string, string>();
+  (parsed.leitmotifs ?? []).forEach((lm, i) => {
+    const id = `lm_${i + 1}`;
+    for (const k of [lm.key, lm.label, lm.owner?.name, lm.owner?.id]) if (k) keyToId.set(normKey(k), id);
+  });
+  const mapLeitmotifIds = (ids: string[] | undefined): string[] | null => {
+    const out = [...new Set((ids ?? []).map((k) => keyToId.get(normKey(k)) ?? keyToId.get(normKey(k.replace(/^lm_/, "")))).filter((x): x is string => !!x))];
+    return out.length ? out : null;
+  };
 
   // Convierte la respuesta del LLM al tipo MusicKit completo.
   const now = new Date().toISOString();
@@ -340,7 +397,7 @@ ${JSON.stringify(MUSIC_KIT_SCHEMA.shape, null, 2)}`;
     instruments: cue.instruments,
     tempo_bpm: cue.tempo_bpm ?? null,
     intensity: cue.intensity as 1 | 2 | 3 | 4 | 5,
-    leitmotif_ids: cue.leitmotif_ids ?? null,
+    leitmotif_ids: mapLeitmotifIds(cue.leitmotif_ids),
     demo: null,
   }));
 

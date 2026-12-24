@@ -141,4 +141,12 @@ const job = (payload: JobPayload) => ({ id: "job_1", series_id: "series_1", kind
   assert.deepEqual(parseJsonObject('{"observed_state": "ok", "conflicts": []}'), { observed_state: "ok", conflicts: [] });
 }
 
+// Reglas del verificador tras un corte (v2 = orden izquierda-derecha, 180°): la firma cambia, así que las
+// comprobaciones guardadas con las reglas viejas no se reutilizan.
+{
+  const { CUT_RULES_VERSION } = await import("@/lib/continuity-check");
+  const g = graphWith({ transition: "cut" });
+  assert.notEqual(scriptHash(shotB(g), [], shotA), scriptHash(shotB(g), [], shotA, CUT_RULES_VERSION));
+}
+
 console.log("continuity-check.test.ts OK");

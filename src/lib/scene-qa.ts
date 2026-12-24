@@ -19,7 +19,7 @@ import { runOneShot } from "@/lib/director/llm";
 import { compileShot } from "@/lib/r2v/compiler";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { buildShotActionText, resolveEffectiveProduction } from "@/lib/production";
-import { parseJsonObject, previousForStateAfterCut, previousShotInNode, startStateFor } from "@/lib/continuity-check";
+import { cutContinuityFrame, parseJsonObject, previousForStateAfterCut, previousShotInNode, startStateFor } from "@/lib/continuity-check";
 import { readSkillReference, skillIdForSeries } from "@/lib/skills/loader";
 
 export interface ShotQA {
@@ -78,6 +78,11 @@ export function compileForQA(graph: SeriesGraph, shot: Shot, lines: DialogueLine
     previousShotLastFrameUrl: prev?.last_frame_url ?? null,
     firstLast,
     startState: firstLast ? null : startStateFor(shot, graph),
+    // El revisor ve el mismo prompt que se enviará (con la referencia del fotograma anterior, si va).
+    cutFrame: firstLast ? null : (() => {
+      const c = cutContinuityFrame(shot, graph);
+      return c ? { url: c.url, observed: shot.continuity_check?.frame_url === c.url ? shot.continuity_check.observed_state : null } : null;
+    })(),
   });
   const blockers = [...compiled.blockers];
   if (firstLast) {
@@ -159,7 +164,19 @@ export async function reviewScene(opts: { graph: SeriesGraph; shot: Shot; lines:
           `da por hecho algo que el anterior no muestra al terminar (un cráter, un muro roto, una herida), nadie lo ha visto pasar. ` +
           `El arreglo va en el clip ANTERIOR: que su timeline lo cree a la vista y su END STATE lo muestre; o, si no, que este clip lo ` +
           `cree en su timeline.` +
-          (prevR.newScene ? ` Solo no aplica si el guion deja claro que ha pasado tiempo (otra hora del día, «días después»).` : "")
+          (prevR.newScene
+            ? ` Solo no aplica si el guion deja claro que ha pasado tiempo (otra hora del día, «días después»).`
+            : ` Dentro de la misma escena tampoco cambia QUIÉN ESTÁ A QUÉ LADO (regla de los 180°): si dos personajes salen en ` +
+              `los dos clips, su orden de izquierda a derecha es el mismo. Si este clip los pone al revés que el «así termina» ` +
+              `del anterior sin que la cámara pase al otro lado ni nadie cruce a la vista, es un BLOCKER. Si el «así termina» ` +
+              `del anterior no dice el lado de cada uno («a su lado», «juntos en el centro-izquierda») y este clip sí lo fija, ` +
+              `es un WARNING: el modelo de vídeo pudo ponerlos en cualquier orden; que el END STATE del anterior diga quién ` +
+              `está a la izquierda de quién. Y CORTE EN MOVIMIENTO: este clip empieza donde y como terminó el anterior, con ` +
+              `cada uno en el mismo sitio del decorado (junto al banco, contra la estantería, en la puerta) y con la misma ` +
+              `energía. Si lo pone en otro sitio sin que se vea cómo llega, es un BLOCKER. Si su primer tramo arranca con una ` +
+              `acción brusca (empujón, golpe, caída, carrera, grito) que el «así termina» del anterior no prepara (acaba quieto ` +
+              `o en calma), es un WARNING de salto brusco: o el anterior termina empezándola, o este clip la muestra entera ` +
+              `desde la posición en que quedó todo, con el primer tramo de al menos 2 s.`)
         : "Es el primer clip de la escena (o el primero tras un cambio de escena y de lugar): no hereda estado.",
     lines.length
       ? `Frases del clip, en orden:\n${lines.map((l) => `- ${name(l.character_id) ?? l.speaker ?? "Narrador"}${l.kind === "narration" ? " (voz en off)" : ""}: «${l.text}»`).join("\n")}`

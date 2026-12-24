@@ -27,6 +27,11 @@ export interface ClipAudioAnalysis {
    * no se transcribió: entonces se usa solo la envolvente. Ver `speech-transcribe.ts`.
    */
   texts?: string[];
+  /**
+   * Ventanas de voz SIN unir (la envolvente fina), para situar cada palabra de un tramo transcrito en los
+   * momentos con voz y no en sus silencios. Ausente: se reparte el tramo entero.
+   */
+  voiced?: [number, number][];
 }
 
 export interface VoiceSyncResult {
@@ -82,17 +87,105 @@ function absoluteSpeech(montage: EpisodeMontage, span: ClipSpan, a: ClipAudioAna
 }
 
 /** Como `absoluteSpeech`, pero conservando el texto transcrito de cada ventana. */
-function absoluteTagged(montage: EpisodeMontage, span: ClipSpan, a: ClipAudioAnalysis): { s: number; e: number; text: string }[] {
+function absoluteTagged(montage: EpisodeMontage, span: ClipSpan, a: ClipAudioAnalysis): TaggedWindow[] {
   const c = montage.clips[span.index];
   const speed = c.speed && c.speed > 0 ? c.speed : 1;
-  const out: { s: number; e: number; text: string }[] = [];
+  const abs = (t: number) => span.from + (t - c.in) / speed;
+  const out: TaggedWindow[] = [];
   a.speech.forEach(([s, e], k) => {
     const cs = Math.max(s, c.in);
     const ce = Math.min(e, c.out);
     if (ce - cs < 0.05) return;
-    out.push({ s: span.from + (cs - c.in) / speed, e: span.from + (ce - c.in) / speed, text: a.texts?.[k] ?? "" });
+    const voiced = (a.voiced ?? [])
+      .map(([vs, ve]) => [Math.max(vs, cs), Math.min(ve, ce)] as [number, number])
+      .filter(([vs, ve]) => ve - vs > 0.03)
+      .map(([vs, ve]) => [abs(vs), abs(ve)] as [number, number]);
+    out.push({ s: abs(cs), e: abs(ce), text: a.texts?.[k] ?? "", voiced: voiced.length ? voiced : undefined });
   });
   return out;
+}
+
+export interface TaggedWindow {
+  s: number;
+  e: number;
+  text: string;
+  /** Tramos con voz dentro de [s, e] (tiempo del episodio). */
+  voiced?: [number, number][];
+}
+
+/** Dos palabras normalizadas «son la misma» (igual, o prefijo de ≥ 4 letras: «arconte»/«arcontes»). */
+function sameWord(a: string, b: string): boolean {
+  return a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+}
+
+/**
+ * Sitúa cada frase del clip en el audio, PALABRA A PALABRA (24-12-2026). Un tramo transcrito puede traer
+ * varias frases («¡Baila! Ha vuelto a bailar. Ni una palabra del guante…»): asignar el tramo entero a la
+ * frase que más se le parece dejaba la otra «sin reconocer» y su subtítulo, estimado, acababa aplastado.
+ * Aquí cada palabra oída tiene un momento (su posición en el texto del tramo repartida sobre los tramos
+ * con voz, sin contar silencios) y se alinean en orden las palabras del guion con las oídas (subsecuencia
+ * común más larga). Cada frase va de su primera a su última palabra encontrada; las que no se encuentran,
+ * a los tramos con voz que quedan libres entre la anterior y la siguiente (o null si no hay ninguno).
+ */
+export function alignLinesToWords(windows: TaggedWindow[], texts: string[]): ([number, number] | null)[] {
+  // Palabras oídas con su momento.
+  const heard: { w: string; s: number; e: number }[] = [];
+  for (const win of windows) {
+    const ws = words(win.text);
+    if (!ws.length) continue;
+    const parts = win.voiced?.length ? win.voiced : [[win.s, win.e] as [number, number]];
+    const voicedTotal = parts.reduce((n, [a, b]) => n + (b - a), 0) || win.e - win.s;
+    const at = (f: number) => {
+      // f = fracción (0..1) del tiempo con voz → segundo del episodio.
+      let left = f * voicedTotal;
+      for (const [a, b] of parts) {
+        if (left <= b - a + 1e-9) return a + left;
+        left -= b - a;
+      }
+      return parts[parts.length - 1][1];
+    };
+    const chars = ws.reduce((n, w) => n + w.length + 1, 0);
+    let acc = 0;
+    for (const w of ws) {
+      const f0 = acc / chars;
+      acc += w.length + 1;
+      heard.push({ w, s: at(f0), e: at(acc / chars) });
+    }
+  }
+  const script: { w: string; line: number }[] = [];
+  texts.forEach((t, line) => words(t).forEach((w) => script.push({ w, line })));
+  // Subsecuencia común más larga (en orden).
+  const n = script.length, m = heard.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = sameWord(script[i].w, heard[j].w) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const hits: { w: string; s: number; e: number }[][] = texts.map(() => []);
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (sameWord(script[i].w, heard[j].w) && dp[i][j] === dp[i + 1][j + 1] + 1) { hits[script[i].line].push(heard[j]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  // Una frase cuenta como encontrada con 2 palabras, o con 1 que no sea un monosílabo suelto («a», «de»).
+  const groups: ([number, number] | null)[] = hits.map((h) =>
+    h.length >= 2 || h.some((x) => x.w.length >= 3) ? [h[0].s, h[h.length - 1].e] : null,
+  );
+  // Las no encontradas: tramos con voz libres entre la anterior y la siguiente encontradas.
+  const voicedAll = windows.flatMap((w) => (w.voiced?.length ? w.voiced : [[w.s, w.e] as [number, number]]));
+  const lo = windows.length ? windows[0].s : 0;
+  const hi = windows.length ? windows[windows.length - 1].e : 0;
+  for (let k = 0; k < groups.length; k++) {
+    if (groups[k]) continue;
+    let prevEnd = lo;
+    for (let p = k - 1; p >= 0; p--) if (groups[p]) { prevEnd = groups[p]![1]; break; }
+    let nextStart = hi;
+    for (let q = k + 1; q < groups.length; q++) if (groups[q]) { nextStart = groups[q]![0]; break; }
+    const free = voicedAll
+      .map(([a, b]) => [Math.max(a, prevEnd + 0.05), Math.min(b, nextStart - 0.05)] as [number, number])
+      .filter(([a, b]) => b - a >= 0.25);
+    groups[k] = free.length ? [free[0][0], free[free.length - 1][1]] : null;
+  }
+  return groups;
 }
 
 /** Palabras normalizadas (minúsculas, sin tildes ni signos). */
@@ -239,27 +332,47 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
     // devuelve a veces vacío con exclamaciones cortas como «¡Ha vuelto!»).
     if (a.texts) {
       // Cualquier letra cuenta (el transcriptor a veces devuelve un nombre corto en otro alfabeto).
-      const spoken = absoluteTagged(montage, span, a).filter((w) => /\p{L}/u.test(w.text));
-      const groups = spoken.length ? assignByText(spoken, ordered.map((s) => s.text)) : [];
-      if (groups.some(Boolean)) {
+      const tagged = absoluteTagged(montage, span, a);
+      const spoken = tagged.filter((w) => /\p{L}/u.test(w.text));
+      const texts = ordered.map((s) => s.text);
+      const hitAny = spoken.length ? alignLinesToWords(spoken, texts).some(Boolean) : false;
+      if (hitAny) {
+        // Con las ventanas sin palabras también: una exclamación que el transcriptor deja vacía
+        // («¡Ha vuelto!») ocupa su hueco de voz entre las frases encontradas.
+        const groups = alignLinesToWords(tagged, texts);
         dialogueWindows.push(...mergeWindows(spoken.map((w) => [w.s, w.e] as [number, number]), 0.45));
+        const placed: { s: MontageSubtitle; from: number; to: number; speechEnd: number }[] = [];
         let prevEnd = span.from;
         ordered.forEach((s, k) => {
           const g = groups[k];
           if (!g) {
-            // No se reconoce en el audio: va detrás de la frase anterior con su duración estimada.
+            // Ni se oye ni queda voz libre (una voz muy baja, p. ej. por un altavoz): centrada en el hueco
+            // entre la anterior y la siguiente encontradas, con su duración estimada.
             const est = 0.8 + s.text.length / 15;
-            const from = Math.min(prevEnd + 0.1, Math.max(span.from, span.to - 1));
+            const nextG = groups.slice(k + 1).find(Boolean);
+            const gapEnd = nextG ? nextG[0] : span.to;
+            const centered = prevEnd + 0.1 + Math.max(0, (gapEnd - prevEnd - 0.1 - est) / 2);
+            const from = Math.min(nextG ? centered : prevEnd + 0.1, Math.max(span.from, span.to - 1));
             const to = Math.min(span.to, from + est);
             warnings.push(`Clip ${i + 1}: no se reconoce «${s.text.slice(0, 40)}» en su audio; el subtítulo va estimado.`);
-            subtitles.push({ ...s, from: round(from), to: round(to) });
+            placed.push({ s, from, to, speechEnd: to });
             prevEnd = to;
             return;
           }
           const from = Math.max(span.from, g[0] - 0.1);
-          const to = Math.min(span.to, Math.max(g[1] + 0.35, from + 1.0));
-          subtitles.push({ ...s, from: round(from), to: round(to) });
+          placed.push({ s, from, to: Math.min(span.to, Math.max(g[1] + 0.35, from + 1.0)), speechEnd: g[1] });
           prevEnd = g[1];
+        });
+        // En una conversación cada subtítulo se quita cuando empieza el siguiente (nunca dos a la vez),
+        // pero nunca antes de que acabe su propia voz.
+        placed.forEach((p, k) => {
+          const next = placed[k + 1];
+          // Tiempo mínimo de lectura (palabras × 0,4 s + 1 s, mín. 2 s; skill video-motion): se alarga si hay
+          // hueco, sin pasar del clip ni del siguiente subtítulo.
+          const read = Math.max(2, words(p.s.text).length * 0.4 + 1);
+          const want = Math.min(span.to, Math.max(p.to, p.from + read));
+          const to = next ? Math.max(Math.min(want, next.from - 0.04), Math.min(p.speechEnd, next.from)) : want;
+          subtitles.push({ ...p.s, from: round(p.from), to: round(Math.max(to, p.from + 0.3)) });
         });
         continue;
       }

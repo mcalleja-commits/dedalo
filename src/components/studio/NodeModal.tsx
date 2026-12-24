@@ -1,14 +1,13 @@
 "use client";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { NodeEditor } from "./NodeEditor";
-import { X } from "lucide-react";
-import { episodeLabel, seasonLabel } from "@/lib/seasons";
 
 /**
- * Vista ampliada (modal) de un nodo: el mismo NodeEditor pero a pantalla casi completa,
- * con los planos en rejilla. Se abre desde el botón "Expandir" del inspector.
- * Se cierra con la X, la tecla Esc o pulsando el fondo.
+ * Página del episodio a pantalla completa (capa sobre el estudio, con cabecera propia). Se abre desde
+ * el mapa de episodios (`selectedNodeId` + `setNodeModal(true)`) y se cierra con «Episodios» o Esc.
+ * Esc no la cierra si hay algo encima (el panel de un clip, un diálogo, la imagen ampliada) ni si
+ * estás escribiendo en un campo.
  */
 export function NodeModal() {
   const graph = useStudio((s) => s.graph);
@@ -17,47 +16,45 @@ export function NodeModal() {
   const setNodeModal = useStudio((s) => s.setNodeModal);
 
   const node = graph?.nodes.find((n) => n.id === selectedNodeId) ?? null;
+  const close = useCallback(() => setNodeModal(false), [setNodeModal]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setNodeModal(false);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const st = useStudio.getState();
+      if (st.confirmState || st.toolConfirmState || st.lightbox) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      // Otro panel por encima de la página (p. ej. el detalle de un clip): Esc es suyo.
+      if (document.querySelector('[aria-modal="true"]:not([data-episode-page])')) return;
+      close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setNodeModal]);
+  }, [open, close]);
+
+  // Sin scroll del estudio por debajo mientras la página está abierta.
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
 
   if (!open || !node) return null;
-  const seasons = graph?.seasons ?? [];
-  const season = node.season_id ? seasons.find((x) => x.id === node.season_id) : undefined;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 backdrop-blur-sm sm:p-8"
-      onClick={() => setNodeModal(false)}
+      role="dialog"
+      aria-modal="true"
+      aria-label={node.title || "Episodio"}
+      data-episode-page
+      className="fixed inset-0 z-40 flex flex-col bg-background animate-in fade-in duration-150"
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
-          <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-primary">
-            {episodeLabel(node, seasons)}{node.is_start ? " · inicio" : node.is_ending ? " · final" : ""}
-          </span>
-          {season && <span className="shrink-0 text-xs text-muted-foreground">{seasonLabel(season)}</span>}
-          <h2 className="truncate font-semibold">{node.title || node.ending_label || "Escena"}</h2>
-          <button
-            onClick={() => setNodeModal(false)}
-            className="ml-auto rounded-md p-1 text-muted-foreground hover:bg-card hover:text-foreground"
-            title="Cerrar (Esc)"
-          >
-            <X className="size-5" />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <NodeEditor node={node} wide />
-        </div>
-      </div>
+      <NodeEditor key={node.id} node={node} onClose={close} />
     </div>
   );
 }

@@ -34,6 +34,13 @@
   --ring: oklch(0.78 0.11 85 / 60%);
 
   --sidebar: oklch(0.155 0.013 285);
+
+  /* estados (ver docs/ui/design-system.md) */
+  --success: oklch(0.74 0.14 155);
+  --warning: oklch(0.8 0.13 75);
+  --info: oklch(0.72 0.11 240);
+  --danger: oklch(0.68 0.19 25);
+  --surface-2: oklch(0.21 0.015 285);
 }
 
 @theme inline {
@@ -57,6 +64,11 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-danger: var(--danger);
+  --color-surface-2: var(--surface-2);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -66,8 +78,13 @@
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-* {
-  border-color: var(--border);
+/* En @layer base: fuera de capa pisaría todas las utilidades border-* (border-primary/30, border-transparent…). */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
 }
 
 html {
@@ -103,6 +120,22 @@ body {
 
 /* React Flow en oscuro */
 .react-flow__attribution { display: none; }
+.react-flow__controls {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.react-flow__controls-button {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  fill: var(--muted-foreground);
+  width: 28px;
+  height: 28px;
+}
+.react-flow__controls-button:hover { background: var(--accent); color: var(--foreground); fill: var(--foreground); }
+.react-flow__controls-button svg { fill: currentColor; }
 
 /* ── Chat del Director ──────────────────────────────────────────────────── */
 /* Caret sutil al final del texto que se está escribiendo. */

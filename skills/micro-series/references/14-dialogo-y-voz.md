@@ -103,7 +103,14 @@ El presupuesto de palabras por segundo está fijado en el `manifest.json` de la 
 | `max_chain_length` | 4 clips encadenados como máximo seguidos |
 | `episode_duration_tolerance` | ±15 % sobre la duración acordada del episodio |
 
-Con esto, un clip de 8 s admite ≈20 palabras de diálogo o ≈16 de voz en off. Si un parlamento no cabe,
+**El último segundo del clip va sin habla.** El compilador cierra la última frase 1 s antes del final y
+se lo pide así al modelo de vídeo. Si la frase no cabe con ese margen, avisa: alarga el clip, adelanta el
+tramo o acorta la frase. Una voz pausada (un robot, alguien con miedo, un susurro) habla más despacio que
+2,5 palabras/s: dale holgura. Caso real: E1 de «El arca de los creadores», «Procedo a detener» y «…el
+Arconte VOSS, viene» de Oren se cortaban con el final de sus clips de 8 s, porque acababan en el último
+fotograma. Que el último tramo del clip sea una reacción en silencio.
+
+Con esto, un clip de 8 s admite ≈17 palabras de diálogo (7 s hablados) o ≈14 de voz en off. Si un parlamento no cabe,
 **no lo recortes**: añade más clips del mismo personaje (otro ángulo, o encadenado). Recortar el texto
 es el último recurso, nunca el primero.
 
@@ -147,6 +154,31 @@ Un personaje `narrator`:
   más (no tiene hojas).
 
 Si la serie no lleva voz en off, no hace falta crear ningún narrador.
+
+## 5b. Frases por radio, teléfono, walkie… (`voice_fx`)
+
+La voz del personaje (su muestra) es **siempre limpia**, de estudio: es su voz en toda la serie. Pero si en
+una escena una frase se oye **a través de un aparato o de una pared**, márcala con `voice_fx` en esa frase
+(en el guion, `dialogue[].voice_fx`, y en `lines[].voice_fx` de `plan_shots`/`update_shot`):
+
+| `voice_fx` | Cuándo |
+|---|---|
+| `radio` | radio de dos vías, torre de control, cabina de un avión |
+| `phone` | llamada de teléfono (se oye a la otra persona) |
+| `walkie` | walkie-talkie |
+| `megaphone` | megáfono, altavoz de un estadio, megafonía |
+| `intercom` | interfono, portero automático |
+| `muffled` | se oye a través de una pared o una puerta cerrada |
+
+- Es de la **frase**, no del personaje: Jack habla normal en cabina y, cuando la torre le contesta por
+  radio, SOLO esas frases de la torre llevan `voice_fx: "radio"`.
+- Quien habla en cuadro por el aparato suele sonar normal (se le oye en la habitación); lo filtrado es la
+  voz del otro lado. Si el que vemos es el que escucha, la frase del otro va con efecto.
+- En el **clip**, el compilador pide ese sonido solo para esa frase. En la **voz en off** del montaje, el
+  render aplica un filtro de radio/teléfono a esa pista al montar.
+- Nunca pongas el efecto en la ficha ni en `voice_prompt` del personaje (ver `03-personajes.md`).
+- El usuario también puede cambiarlo en el detalle del clip («Cómo se oye»). En una frase del clip, el
+  clip queda para rehacer; en una voz en off, basta con volver a montar.
 
 ## 6. La voz vive solo en la ficha del personaje
 

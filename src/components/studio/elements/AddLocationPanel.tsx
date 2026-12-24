@@ -1,9 +1,12 @@
 "use client";
 import { useState } from "react";
-import { Sparkles, Loader2, X, ChevronDown } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Loader2, Sparkles } from "lucide-react";
 import { useStudio } from "@/lib/store";
+import { useAdvanced } from "@/lib/ui-mode";
+import { Button } from "@/components/ui/button";
+import { Drawer } from "@/components/ui/primitives";
 import { completeElement } from "@/lib/elements-client";
-import { FieldLabel } from "../fields";
+import { areaCls, Field, inputCls, guardedClose } from "../cast/shared";
 
 interface LocationForm {
   name: string;
@@ -24,12 +27,14 @@ function deriveName(freeText: string): string {
 }
 
 /**
- * Panel de alta de una localización: texto libre → "Completar con IA" (rellena el formulario para
- * revisar) o "Guardar tal cual". Mismas tools que el Director (`create_location`).
+ * Panel lateral de alta de una localización: texto libre → «Completar con IA» (rellena la ficha para
+ * revisarla) o «Guardar tal cual». Mismas tools que el Director (`create_location`). Alias y prompt
+ * bloqueado, solo en Avanzado.
  */
 export function AddLocationPanel({ onClose }: { onClose: () => void }) {
   const seriesId = useStudio((s) => s.seriesId)!;
   const runTool = useStudio((s) => s.runTool);
+  const advanced = useAdvanced();
 
   const [step, setStep] = useState<"intro" | "review">("intro");
   const [freeText, setFreeText] = useState("");
@@ -37,8 +42,6 @@ export function AddLocationPanel({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  // Alias: común a los dos caminos (guardar tal cual / revisar con IA), no forma parte del formulario.
   const [alias, setAlias] = useState("");
 
   const set = <K extends keyof LocationForm>(key: K, v: LocationForm[K]) => setForm((f) => ({ ...f, [key]: v }));
@@ -50,7 +53,7 @@ export function AddLocationPanel({ onClose }: { onClose: () => void }) {
     try {
       const { proposal, error: err } = await completeElement(seriesId, "location", freeText);
       if (err || !proposal) {
-        setError(err ?? "El Director no pudo completar la ficha.");
+        setError(err ?? "El Director no ha podido completar la ficha. Prueba otra vez o guárdala tal cual.");
         return;
       }
       setForm({
@@ -64,8 +67,8 @@ export function AddLocationPanel({ onClose }: { onClose: () => void }) {
         locked_prompt: String(proposal.locked_prompt ?? ""),
       });
       setStep("review");
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      setError("No hemos podido conectar con el Director. Prueba otra vez.");
     } finally {
       setLoading(false);
     }
@@ -79,7 +82,7 @@ export function AddLocationPanel({ onClose }: { onClose: () => void }) {
         description: freeText.trim() || undefined,
         alias: alias.trim() || undefined,
       });
-      if (outcome.status === "error") alert(outcome.message);
+      if (outcome.status === "error") setError(outcome.message);
       else onClose();
     } finally {
       setSaving(false);
@@ -100,105 +103,94 @@ export function AddLocationPanel({ onClose }: { onClose: () => void }) {
         fixed_elements: form.fixed_elements || undefined,
         locked_prompt: form.locked_prompt || undefined,
       });
-      if (outcome.status === "error") alert(outcome.message);
+      if (outcome.status === "error") setError(outcome.message);
       else onClose();
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <div className="space-y-3 rounded-xl border border-primary/40 bg-card/60 p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">Nueva localización</h3>
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
+  const footer =
+    step === "intro" ? (
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="outline" className="h-9" onClick={() => void saveAsIs()} disabled={saving || loading || !freeText.trim()}>
+          {saving && <Loader2 className="animate-spin" />} Guardar tal cual
+        </Button>
+        <Button className="h-9" onClick={() => void completeWithAi()} disabled={loading || saving || !freeText.trim()}>
+          {loading ? <Loader2 className="animate-spin" /> : <Sparkles />}
+          {loading ? "Completando…" : "Completar con IA"}
+        </Button>
       </div>
+    ) : (
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" className="h-9" onClick={() => setStep("intro")}>
+          <ArrowLeft /> Atrás
+        </Button>
+        <Button className="ml-auto h-9" onClick={() => void saveReview()} disabled={saving}>
+          {saving && <Loader2 className="animate-spin" />}
+          {saving ? "Guardando…" : "Guardar localización"}
+        </Button>
+      </div>
+    );
 
-      <Labeled label="Alias (@mención, opcional)">
-        <input
-          value={alias}
-          onChange={(e) => setAlias(e.target.value)}
-          placeholder="se genera solo si lo dejas en blanco"
-          className={inputCls}
-        />
-      </Labeled>
-
-      {step === "intro" ? (
-        <>
-          <textarea
-            value={freeText}
-            onChange={(e) => setFreeText(e.target.value)}
-            rows={3}
-            placeholder="El taller del relojero: sótano abarrotado, estanterías de madera oscura, luz de flexo…"
-            className="w-full resize-none rounded-lg border border-border bg-background/50 px-3 py-2 text-sm outline-none focus:border-primary"
-          />
-          {error && <div className="text-xs text-red-400">⚠️ {error}</div>}
-          <div className="flex gap-2">
-            <button
-              onClick={() => void completeWithAi()}
-              disabled={loading || !freeText.trim()}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-primary bg-primary/15 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/25 disabled:opacity-50"
-            >
-              {loading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Completar con IA
-            </button>
-            <button
-              onClick={() => void saveAsIs()}
-              disabled={saving || !freeText.trim()}
-              className="flex-1 rounded-lg border border-border px-3 py-2 text-sm hover:border-primary hover:text-primary disabled:opacity-50"
-            >
-              Guardar tal cual
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <Labeled label="Nombre"><input value={form.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Labeled>
-            <div>
-              <FieldLabel>Tipo</FieldLabel>
-              <select value={form.kind} onChange={(e) => set("kind", e.target.value as LocationForm["kind"])} className={inputCls}>
-                <option value="">— sin definir —</option>
-                <option value="interior">Interior</option>
-                <option value="exterior">Exterior</option>
-              </select>
-            </div>
-          </div>
-          <Labeled label="Descripción"><textarea value={form.description} onChange={(e) => set("description", e.target.value)} rows={3} className={areaCls} /></Labeled>
-          <Labeled label="Época y estado"><textarea value={form.era_state} onChange={(e) => set("era_state", e.target.value)} rows={2} className={areaCls} /></Labeled>
-          <div className="grid grid-cols-2 gap-2">
-            <Labeled label="Luz por defecto"><textarea value={form.default_light} onChange={(e) => set("default_light", e.target.value)} rows={2} className={areaCls} /></Labeled>
-            <Labeled label="Atmósfera"><textarea value={form.atmosphere} onChange={(e) => set("atmosphere", e.target.value)} rows={2} className={areaCls} /></Labeled>
-          </div>
-          <Labeled label="Elementos fijos"><textarea value={form.fixed_elements} onChange={(e) => set("fixed_elements", e.target.value)} rows={2} className={areaCls} /></Labeled>
-
-          <button onClick={() => setShowAdvanced((s) => !s)} className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
-            <ChevronDown className={`size-3 transition-transform ${showAdvanced ? "" : "-rotate-90"}`} /> Avanzado: prompt bloqueado
-          </button>
-          {showAdvanced && (
-            <Labeled label="Prompt bloqueado (inglés)"><textarea value={form.locked_prompt} onChange={(e) => set("locked_prompt", e.target.value)} rows={4} className={`${areaCls} font-mono`} /></Labeled>
-          )}
-
-          {error && <div className="text-xs text-red-400">⚠️ {error}</div>}
-          <div className="flex gap-2">
-            <button onClick={() => void saveReview()} disabled={saving} className="flex-1 rounded-lg border border-primary bg-primary/15 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/25 disabled:opacity-50">
-              {saving ? "Guardando…" : "Guardar"}
-            </button>
-            <button onClick={() => setStep("intro")} className="rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-card">Atrás</button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-const inputCls = "w-full rounded-md border border-border bg-background/50 px-2 py-1.5 text-sm outline-none focus:border-primary";
-const areaCls = "w-full resize-none rounded-md border border-border bg-background/50 px-2 py-1.5 text-sm outline-none focus:border-primary";
-
-function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
-      <FieldLabel>{label}</FieldLabel>
-      {children}
-    </div>
+    <Drawer
+      open
+      onClose={guardedClose(onClose)}
+      width={560}
+      title="Nueva localización"
+      subtitle={step === "intro" ? "Descríbela con tus palabras; la IA completa la ficha y tú la revisas." : "Revisa la ficha antes de guardarla."}
+      footer={footer}
+    >
+      <div className="space-y-4">
+        {step === "intro" ? (
+          <Field label="¿Cómo es este sitio?" hint="Qué es, cómo se ve, qué hay, de qué época es y cómo es la luz.">
+            <textarea
+              autoFocus
+              value={freeText}
+              onChange={(e) => setFreeText(e.target.value)}
+              rows={5}
+              placeholder="El taller del relojero: sótano abarrotado, estanterías de madera oscura, luz de flexo…"
+              className={areaCls}
+            />
+          </Field>
+        ) : (
+          <>
+            <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+              <Field label="Nombre"><input value={form.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
+              <Field label="Tipo">
+                <select value={form.kind} onChange={(e) => set("kind", e.target.value as LocationForm["kind"])} className={`${inputCls} cursor-pointer`}>
+                  <option value="">Sin indicar</option>
+                  <option value="interior">Interior</option>
+                  <option value="exterior">Exterior</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Descripción"><textarea value={form.description} onChange={(e) => set("description", e.target.value)} rows={3} className={areaCls} /></Field>
+            <Field label="Época y estado"><textarea value={form.era_state} onChange={(e) => set("era_state", e.target.value)} rows={2} className={areaCls} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Luz"><textarea value={form.default_light} onChange={(e) => set("default_light", e.target.value)} rows={2} className={areaCls} /></Field>
+              <Field label="Atmósfera"><textarea value={form.atmosphere} onChange={(e) => set("atmosphere", e.target.value)} rows={2} className={areaCls} /></Field>
+            </div>
+            <Field label="Elementos fijos"><textarea value={form.fixed_elements} onChange={(e) => set("fixed_elements", e.target.value)} rows={2} className={areaCls} /></Field>
+            {advanced && (
+              <Field label="Prompt bloqueado (inglés)"><textarea value={form.locked_prompt} onChange={(e) => set("locked_prompt", e.target.value)} rows={4} className={`${areaCls} font-mono text-xs`} /></Field>
+            )}
+          </>
+        )}
+
+        {advanced && (
+          <Field label="Alias (@mención en el guion, opcional)" hint="Se genera solo si lo dejas en blanco.">
+            <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="taller" className={`${inputCls} font-mono text-xs`} />
+          </Field>
+        )}
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {error}
+          </div>
+        )}
+      </div>
+    </Drawer>
   );
 }

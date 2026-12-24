@@ -1,3 +1,4 @@
+import type { VoiceFx } from "./voice-fx";
 // Modelo de dominio de DEDALO (espejo de db/migrations/0001_init.sql)
 
 export type SeriesFormat = "interactive" | "linear";
@@ -188,6 +189,18 @@ export interface ProductionSettings {
    * clip no la lleva; "clip" = dentro del clip como hasta ahora (series antiguas).
    */
   narration_mode?: "montage" | "clip" | null;
+  /**
+   * Revisión automática de cada toma al terminar (ver `autoTakeReviewMode` en clip-qa.ts): "vision" (por
+   * defecto), "free" (solo comprobaciones fijas, gratis) u "off". Con "retake", la escena se para.
+   */
+  auto_take_review?: "vision" | "free" | "off" | null;
+  /**
+   * Último fotograma real del plano anterior como REFERENCIA en un corte dentro de la misma escena (no como
+   * primer fotograma): "cuts" = en todos; "off"/null = en ninguno salvo los de `continuity_frame_shot_ids`
+   * (prueba A/B, 24-12-2026). En un "continue" ya viaja siempre, como primer fotograma.
+   */
+  continuity_frame?: "cuts" | "off" | null;
+  continuity_frame_shot_ids?: string[] | null;
 }
 
 /** Pasos del asistente de creación de una micro-serie. */
@@ -463,6 +476,8 @@ export interface StoryNode {
   script_doc?: EpisodeScript | null;
   /** Línea de tiempo de montaje y sonido del episodio (montador). */
   montage?: EpisodeMontage | null;
+  /** Hojas de continuidad por escena (ver `src/lib/scene-continuity.ts`); caché por firma del guion. */
+  continuity_sheets?: ContinuitySheet[] | null;
   pos_x: number;
   pos_y: number;
   created_by?: string | null;
@@ -486,6 +501,8 @@ export interface ScriptDialogue {
    * montaje como pista aparte (TTS), no en el clip.
    */
   on_screen: boolean;
+  /** Se oye por radio, teléfono, walkie… (solo esta frase; ver src/lib/voice-fx.ts). */
+  voice_fx?: VoiceFx | null;
 }
 
 /** Un beat: la unidad mínima de acción del guion (≈ 2-6 s de pantalla). */
@@ -668,6 +685,8 @@ export interface MontageNarration extends MontageItemBase {
   text: string;
   /** Voz (Character.alias, normalmente "narrador"). */
   speaker: string;
+  /** Efecto de la frase (radio, teléfono…): el render lo aplica con FFmpeg (src/lib/voice-fx.ts). */
+  voice_fx?: VoiceFx | null;
   asset?: AudioAsset | null;
   gain_db?: number | null;
 }
@@ -686,6 +705,8 @@ export interface MontageAmbience extends MontageItemBase, AnchoredItem {
   prompt: string;
   asset?: AudioAsset | null;
   gain_db?: number | null;
+  /** Añadido a mano (update_montage.add_sfx), no sale de las escenas: se conserva al reconstruir el montaje. */
+  manual?: boolean | null;
 }
 
 export interface MontageMusic extends MontageItemBase, AnchoredItem {
@@ -700,6 +721,24 @@ export interface MontageMusic extends MontageItemBase, AnchoredItem {
 }
 
 /** Línea de tiempo de montaje y sonido del episodio (`StoryNode.montage`). */
+/**
+ * Hoja de continuidad de UNA escena (planificación, antes de generar): estado tras cada plano (quién está
+ * dónde, vestuario, objetos, luz, sonidos que siguen) + fallos del guion entre planos + sonidos que deben
+ * cruzar el corte (van al montaje con update_montage.add_sfx). Punto 3 del plan del 24-12-2026.
+ */
+export interface ContinuitySheet {
+  scene_id: string;
+  hash: string;
+  rows: { after_order: number; blocking: string; wardrobe?: string | null; props?: string | null; light?: string | null; sounds?: string | null }[];
+  findings: { order: number; severity: "blocker" | "warning"; where?: string | null; message: string; fix?: string | null }[];
+  carry_sounds: { from_order: number; to_order: number; sound: string; prompt: string }[];
+  /** El usuario decidió generar igualmente: sus bloqueos pasan a avisos (como `SceneReview.ignored`). */
+  ignored?: boolean | null;
+  model?: string | null;
+  cost_usd?: number | null;
+  checked_at: string;
+}
+
 export interface EpisodeMontage {
   version: number;
   clips: MontageClip[];
@@ -878,6 +917,13 @@ export interface Shot {
    * envainada, capa rota…). Lo fija el planificador a partir de `ScriptScene.states_*`.
    */
   continuity_states?: ContinuityState[] | null;
+  /**
+   * Aprobación del CLIP actual por el usuario («está bien, no se toca»). Caduca sola si el clip cambia
+   * (ver `src/lib/shot-approval.ts`). El Director no rehace un clip aprobado sin petición expresa.
+   */
+  approved_at?: string | null;
+  /** Quién aprobó el clip (login). */
+  approved_by?: string | null;
   /** Revisiones del clip GENERADO (revisión de rodaje), una por toma, la última al final. */
   take_reviews?: TakeReview[] | null;
   /**
@@ -990,6 +1036,8 @@ export interface DialogueLine {
   voice_id?: string | null;
   /** Dirección de interpretación / tono (opcional, guía para el TTS). */
   direction?: string | null;
+  /** Efecto de ESTA frase (se oye por radio, teléfono…; ver src/lib/voice-fx.ts). La voz del personaje sigue limpia. */
+  voice_fx?: VoiceFx | null;
   audio_url?: string | null;
   status: "pending" | "done" | "failed";
   cost_usd: number;

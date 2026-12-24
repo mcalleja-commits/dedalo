@@ -14,6 +14,8 @@ import { buildVoiceReference } from "@/lib/voice-reference";
 import {
   validateVoicePrompt,
   validateVoiceSampleText,
+  findAudioEffectWords,
+  withCleanRecording,
   mapVoiceDesignPreviews,
   mergeVoiceDesign,
   mergeVoiceChoice,
@@ -32,7 +34,16 @@ const DESIGN_VOICE_SCHEMA = z.object({
       "Descripción de la voz EN INGLÉS, lo más detallada posible, a partir de la ficha estructurada del personaje (voice.description): " +
         "sexo, edad aparente, timbre, ritmo, energía, emoción de base, e idioma + acento/variedad regional SIEMPRE " +
         '(p. ej. "a middle-aged woman with a strong Galician accent from Galicia, Spain, speaking Spanish, warm and calm tone, ' +
-        'slightly hoarse, speaking at a measured pace"). 30-1000 caracteres.',
+        'slightly hoarse, speaking at a measured pace"). 30-1000 caracteres. Describe a la PERSONA, nunca la grabación: ' +
+        "sin radio, teléfono, walkie, locutor, vintage, crackle, reverb… (la voz suena así en TODA la serie). La época va en la " +
+        'forma de hablar ("old-fashioned, formal mid-century diction"), no en el sonido.',
+    ),
+  allow_audio_effect: z
+    .boolean()
+    .optional()
+    .describe(
+      "Solo si el USUARIO pide expresamente que este personaje suene SIEMPRE con efecto (p. ej. una IA que solo habla por radio). " +
+        "Por defecto la voz se pide limpia, de estudio.",
     ),
   sample_text: z
     .string()
@@ -54,6 +65,19 @@ async function runDesignCharacterVoice(
 
   const promptCheck = validateVoicePrompt(i.voice_prompt);
   if (!promptCheck.ok) return { status: "error", message: promptCheck.error };
+  // La muestra elegida es la voz del personaje en TODA la serie: nada de voces «de radio» (24-12-2026).
+  const effectWords = i.allow_audio_effect ? [] : findAudioEffectWords(i.voice_prompt);
+  if (effectWords.length) {
+    return {
+      status: "error",
+      message:
+        `voice_prompt describe una grabación con efecto (${effectWords.join(", ")}): la voz saldría como de radio o ` +
+        "antigua y así sonaría el personaje en toda la serie. Reescríbelo describiendo solo a la persona (sexo, edad, " +
+        "timbre, ritmo, acento); la época va en la forma de hablar, no en el sonido. Solo si el usuario pide expresamente " +
+        "que suene siempre con ese efecto, usa allow_audio_effect:true.",
+    };
+  }
+  const designPrompt = i.allow_audio_effect ? i.voice_prompt : withCleanRecording(i.voice_prompt);
   const textCheck = validateVoiceSampleText(i.sample_text);
   if (!textCheck.ok) return { status: "error", message: textCheck.error };
 
@@ -71,7 +95,7 @@ async function runDesignCharacterVoice(
   const { designVoice } = await import("@/lib/providers/vulcano");
   let result;
   try {
-    result = await designVoice({ prompt: i.voice_prompt, text: i.sample_text });
+    result = await designVoice({ prompt: designPrompt, text: i.sample_text });
   } catch (e) {
     return { status: "error", message: `Vulcano no pudo diseñar la voz: ${(e as Error).message}` };
   }

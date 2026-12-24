@@ -48,8 +48,14 @@ export function previousForStateAfterCut(shot: Shot, graph: Pick<SeriesGraph, "s
  * Firma de lo que se comprueba (descripción, línea de tiempo y líneas del plano, y el «así termina» del
  * anterior, que es contra lo que el verificador compara): si cambia, la comprobación guardada ya no vale.
  */
-export function scriptHash(shot: Shot, lines: DialogueLine[], prev?: Pick<Shot, "last_frame_context"> | null): string {
+export function scriptHash(
+  shot: Shot,
+  lines: DialogueLine[],
+  prev?: Pick<Shot, "last_frame_context"> | null,
+  rulesVersion?: string,
+): string {
   const text = [
+    ...(rulesVersion ? [`rules:${rulesVersion}`] : []),
     shot.description ?? "",
     ...(shot.timeline ?? []).map((b) => `${b.from}-${b.to}:${b.action}`),
     ...lines.map((l) => `${l.character_id ?? l.speaker ?? ""}:${l.text}`),
@@ -57,6 +63,12 @@ export function scriptHash(shot: Shot, lines: DialogueLine[], prev?: Pick<Shot, 
   ].join("\n");
   return createHash("sha1").update(text).digest("hex").slice(0, 16);
 }
+
+/**
+ * Versión de las reglas del verificador tras un corte. Entra en la firma: al cambiarla, las comprobaciones
+ * guardadas con las reglas viejas dejan de valer y se repiten al generar. v2 = orden izquierda-derecha (180°); v3 = sitio en el decorado (nadie salta de sitio con el corte); v4 = el fondo según el ángulo de cámara no cuenta como cambio de sitio.
+ */
+export const CUT_RULES_VERSION = "cut-v4";
 
 export interface StartState {
   text: string;
@@ -89,14 +101,26 @@ Answer ONLY with one JSON object, no prose, no code fences:
 - observed_state (English, 2-5 short sentences): who is visible, by name, where in the frame (left / centre / right, foreground / background), posture (standing, sitting, lying), what each one holds, the objects that matter to the script with exact counts when the script depends on a quantity, and which characters of the next clip are NOT in the frame. ALSO the exact position of every removable accessory or garment piece a visible character wears or carries: goggles, glasses, masks, helmets, hats, hoods, scarves, gloves, jackets (e.g. "goggles pushed up on the forehead / on the helmet", "goggles down over the eyes", "goggles hanging at the neck", "mask hanging at the side", "no helmet"). Look closely at the eyes: if you can see the eyes and eyebrows uncovered, the goggles are NOT over the eyes. Describe ONLY what the image shows; the planned ending of the previous clip is what the script expected, NOT a description of the image — it may be wrong, never copy it.
 - conflicts (Spanish, one short sentence each): only real contradictions between the frame and what the next clip asks for or takes for granted AS ITS STARTING POINT. Examples: the script makes someone enter, walk in or sit down who is already seated in the frame; the dialogue says "the last apple" while the frame shows a full plate; a character the script needs in shot is missing and is not said to enter; a character is in a different place or posture than the action assumes at its start; an accessory or garment is in a different state than the clip assumes at its start (the script has someone push up goggles that are already up on the forehead, take off a helmet they are not wearing, or starts with "goggles over the eyes" when they are up). Changes that happen DURING the clip are fine (someone seated may stand up). Return [] when there are none. Do not report style, lighting or camera differences.`;
 
-/** Variante para un CORTE: otro encuadre, mismo momento. Solo el estado, nunca la pose ni la cámara. */
-const SYSTEM_CUT = `You check STATE continuity across a camera cut in a vertical live-action micro-drama.
-The next clip starts with a CUT: new framing and camera position, but the SAME moment and the SAME place, right after the previous clip ends (unless the script clearly says time has passed).
+/**
+ * Variante para un CORTE: otro encuadre, mismo momento. El estado sí; la pose y la cámara no. Dentro de
+ * la MISMA escena, además, el orden izquierda-derecha de los personajes (regla de los 180°): un corte no
+ * los cambia de lado. Caso real: E1 de «El arca de los creadores» (24-12-2026), el clip 12 acababa con
+ * Oren a la izquierda de Elian y el 13, tras un corte, los ponía al revés; el verificador lo vio y no lo
+ * marcó porque tenía prohibido hablar de posiciones.
+ */
+function systemCut(sameScene: boolean): string {
+  return `You check STATE continuity across a camera cut in a vertical live-action micro-drama.
+The next clip starts with a CUT: new framing and camera position, but the SAME moment and the SAME place, right after the previous clip ends (unless the script clearly says time has passed).${sameScene ? " Both clips belong to the SAME scene." : ""}
 You receive the character reference sheets (to recognise who is who), the LAST FRAME of the previous clip, and the script of the next clip.
 Answer ONLY with one JSON object, no prose, no code fences:
 {"observed_state": string, "conflicts": string[]}
-- observed_state (English, 2-5 short sentences): the STATE of the place and of the characters in that frame. The set: damage, craters, cracks, holes, broken, fallen or moved things, debris, fire, smoke, water, what is lit or open. The objects that matter to the script, with exact counts when the script depends on a quantity. For each visible character: what they hold, their clothing and the position of removable accessories (goggles up / over the eyes / at the neck, helmet, mask, hood), wounds, dirt, burns, wetness. Describe ONLY what the image shows; the planned ending of the previous clip is what the script expected, NOT a description of the image — it may be wrong, never copy it.
-- conflicts (Spanish, one short sentence each): only real contradictions between that state and what the next clip describes or takes for granted AT ITS START. Above all, anything NEW the next clip assumes that the frame does not show and that no action of the next clip creates on screen (the script opens on a crater, a broken wall, a fire, a wound or a missing object that is not in the frame: nobody saw it happen). Also anything the frame shows that the script contradicts at its start (an intact floor described where the frame has a crater; goggles over the eyes when they are up). Changes that happen DURING the next clip, on screen, are fine. Do NOT report positions, posture, who is where in the frame, framing, camera, lighting or style: the cut changes all of that. Return [] when there are none.`;
+- observed_state (English, 2-5 short sentences): the STATE of the place and of the characters in that frame. The set: damage, craters, cracks, holes, broken, fallen or moved things, debris, fire, smoke, water, what is lit or open. The objects that matter to the script, with exact counts when the script depends on a quantity. For each visible character: what they hold, their clothing and the position of removable accessories (goggles up / over the eyes / at the neck, helmet, mask, hood), wounds, dirt, burns, wetness.${sameScene ? " Also the LEFT-TO-RIGHT ORDER of the visible characters, by name (e.g. \"left to right: Oren, Elian, Voss\")." : ""} Describe ONLY what the image shows; the planned ending of the previous clip is what the script expected, NOT a description of the image — it may be wrong, never copy it.
+- conflicts (Spanish, one short sentence each): only real contradictions between that state and what the next clip describes or takes for granted AT ITS START. Above all, anything NEW the next clip assumes that the frame does not show and that no action of the next clip creates on screen (the script opens on a crater, a broken wall, a fire, a wound or a missing object that is not in the frame: nobody saw it happen). Also anything the frame shows that the script contradicts at its start (an intact floor described where the frame has a crater; goggles over the eyes when they are up). Changes that happen DURING the next clip, on screen, are fine.${
+    sameScene
+      ? ` SCREEN DIRECTION (180-degree rule): a cut inside the same scene never swaps who is on which side. Take every pair of characters visible in the frame who are also in the next clip; if the next clip puts them in the OPPOSITE left-to-right order at its start (the frame has A left of B and the script puts B on the left of A, or A to the right of B), that IS a conflict: name both characters and both orders. It is fine if the script says the camera moves to the other side of them, or if one of them crosses past the other on screen during the next clip. Ignore pairs whose sides the script does not state. PLACE IN THE SET: what each visible character is at, next to or touching (by the bench, against the shelves, at the door, sitting on the bed) does not jump across a cut either. If the next clip starts with a character at a different piece of the set than the frame shows, or already in the middle or at the end of a move (already pushed against the wall, already fallen) instead of where the frame leaves them, and no action of the next clip takes them there on screen from that spot, that IS a conflict. Where the background appears in the frame (a window behind them, to the left or to the right, sharp or blurred) depends on the new camera angle and is NOT a change of place: never report it. Apart from that order and that place, do NOT report exact positions, posture, framing, camera, lighting or style: the cut changes all of that.`
+      : " Do NOT report positions, posture, who is where in the frame, framing, camera, lighting or style: the cut changes all of that."
+  } Return [] when there are none.`;
+}
 
 /** Descarga una imagen y la devuelve en base64 (null si falla, no es imagen o pesa demasiado). */
 async function imageBlock(url: string): Promise<OneShotBlock | null> {
@@ -158,6 +182,8 @@ export async function checkContinuity(opts: {
   frameUrl: string;
   /** "cut": corte en el mismo sitio (solo estado: decorado, objetos, vestuario, heridas). */
   mode?: "continue" | "cut";
+  /** Corte dentro de la MISMA escena: también el orden izquierda-derecha de los personajes (180°). */
+  sameScene?: boolean;
 }): Promise<ContinuityCheck | null> {
   if ((process.env.DEDALO_CONTINUITY_CHECK ?? "").toLowerCase() === "off") return null;
   // Sin LLM (modo demo) no hay comprobación: ni siquiera se descargan las imágenes.
@@ -202,7 +228,7 @@ export async function checkContinuity(opts: {
   content.push({ type: "text", text: script });
 
   try {
-    const out = await runOneShot({ system: cut ? SYSTEM_CUT : SYSTEM, content, maxTokens: 8000, effort: "low" });
+    const out = await runOneShot({ system: cut ? systemCut(!!opts.sameScene) : SYSTEM, content, maxTokens: 8000, effort: "low" });
     if (!out) return null;
     const parsed = parseJsonObject(out.text);
     const observed = typeof parsed?.observed_state === "string" ? parsed.observed_state.trim() : "";
@@ -216,7 +242,7 @@ export async function checkContinuity(opts: {
       ...(cut ? { mode: "cut" as const } : {}),
       observed_state: observed,
       conflicts,
-      script_hash: scriptHash(shot, lines, prev),
+      script_hash: scriptHash(shot, lines, prev, cut ? CUT_RULES_VERSION : undefined),
       model: out.model,
       cost_usd: Number(out.costUsd.toFixed(4)),
       checked_at: new Date().toISOString(),
@@ -240,12 +266,14 @@ export async function ensureContinuityCheck(opts: {
 }): Promise<ContinuityCheck | null> {
   const { graph, shot, lines, frameUrl } = opts;
   const isContinue = (shot.transition ?? "continue") === "continue";
-  const prev = isContinue ? previousShotInNode(shot, graph.shots) : (previousForStateAfterCut(shot, graph)?.prev ?? null);
+  const after = isContinue ? null : previousForStateAfterCut(shot, graph);
+  const prev = isContinue ? previousShotInNode(shot, graph.shots) : (after?.prev ?? null);
   if (!prev) return null;
   const mode = isContinue ? "continue" : "cut";
   const saved = shot.continuity_check;
-  if (saved && (saved.mode ?? "continue") === mode && saved.frame_url === frameUrl && saved.script_hash === scriptHash(shot, lines, prev)) return saved;
-  const fresh = await checkContinuity({ graph, shot, lines, prev, frameUrl, mode });
+  const hash = scriptHash(shot, lines, prev, isContinue ? undefined : CUT_RULES_VERSION);
+  if (saved && (saved.mode ?? "continue") === mode && saved.frame_url === frameUrl && saved.script_hash === hash) return saved;
+  const fresh = await checkContinuity({ graph, shot, lines, prev, frameUrl, mode, sameScene: !!after && !after.newScene });
   if (!fresh) return null;
   await opts.updateShot(shot.id, { continuity_check: fresh });
   return fresh;
@@ -266,4 +294,19 @@ export function continuityBlockMessage(check: ContinuityCheck): string {
     `En el fotograma se ve: ${check.observed_state} Opciones: adaptar la acción a ese estado (update_shot), pasar el clip a "cut", ` +
     `regenerar el clip anterior o, si es un falso aviso, generar igualmente (update_shot con ignore_continuity_conflicts:true).`
   );
+}
+
+/**
+ * Fotograma REAL del plano anterior que va como referencia de continuidad en un CORTE dentro de la misma
+ * escena (no en un "continue": ahí ya va como primer fotograma). Solo si está activado en la serie
+ * (`production_settings.continuity_frame: "cuts"`) o para este plano (`continuity_frame_shot_ids`, prueba A/B).
+ */
+export function cutContinuityFrame(shot: Shot, graph: Pick<SeriesGraph, "shots" | "nodes" | "series">): { prev: Shot; url: string } | null {
+  if ((shot.transition ?? "continue") === "continue") return null;
+  const ps = graph.series.production_settings;
+  const on = ps?.continuity_frame === "cuts" || (ps?.continuity_frame_shot_ids ?? []).includes(shot.id);
+  if (!on) return null;
+  const after = previousForStateAfterCut(shot, graph);
+  if (!after || after.newScene || !after.prev.last_frame_url) return null;
+  return { prev: after.prev, url: after.prev.last_frame_url };
 }

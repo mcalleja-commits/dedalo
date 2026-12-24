@@ -114,10 +114,27 @@ const UPDATE_MONTAGE_SCHEMA = z.object({
     .describe(
       "Ajustes de tramos de narración/ambiente/música por id: posición y ganancia (dB sobre la referencia de sonoridad del render: música -8 por defecto, ambiente -14, narración 0). No toca sus audios.",
     ),
+  add_sfx: z
+    .array(
+      z.object({
+        prompt: z.string().min(3).describe("Diseño de sonido EN INGLÉS: qué suena, sin música de fondo (p. ej. «a tiny wind-up music box melody, delicate metallic chimes, steady tempo»)."),
+        source_text: z.string().optional().describe("Lo que pidió el usuario o el guion, en español (para enseñarlo)."),
+        start_shot_id: z.string().describe("Plano donde empieza el efecto."),
+        start_offset: z.number().min(0).describe("Segundos desde el INICIO de ese plano (en el montaje)."),
+        end_shot_id: z.string().describe("Plano donde acaba (puede ser otro: así cruza el corte)."),
+        end_offset: z.number().max(0).describe("Segundos desde el FINAL de ese plano: 0 = hasta su final, -1 = un segundo antes."),
+        gain_db: z.number().optional().describe("Ganancia sobre la referencia del ambiente (-14 dB). Por defecto 0."),
+      }),
+    )
+    .optional()
+    .describe(
+      "Efectos de sonido NUEVOS en el montaje, anclados a planos: un sonido que debe seguir tras un corte (una caja de música, una alarma, un motor) y que el clip siguiente no trae. Quedan sin audio: genéralo con generate_montage_audio (de pago, con su coste) y luego render_montage.",
+    ),
+  remove_audio: z.array(z.string()).optional().describe("Ids de tramos de ambiente/efecto del montaje que se quitan."),
 });
 
 async function runUpdateMontage(i: z.infer<typeof UPDATE_MONTAGE_SCHEMA>, ctx: ToolContext): Promise<string> {
-  const { node_id, clips, titles, subtitles, mix, audio } = i;
+  const { node_id, clips, titles, subtitles, mix, audio, add_sfx, remove_audio } = i;
 
   const node = await ctx.repo.getNode(node_id);
   if (!node || !node.montage) {
@@ -170,6 +187,38 @@ async function runUpdateMontage(i: z.infer<typeof UPDATE_MONTAGE_SCHEMA>, ctx: T
     }
   }
 
+  // Efectos nuevos anclados a planos (cruzan el corte: caso real E1 de «El arca de los creadores»,
+  // 24-12-2026, la caja de música del juguete sonaba al final del clip 3 y el 4 arrancaba sin ella).
+  if (add_sfx?.length) {
+    for (const x of add_sfx) {
+      const startIdx = montage.clips.findIndex((c) => c.shot_id === x.start_shot_id);
+      const endIdx = montage.clips.findIndex((c) => c.shot_id === x.end_shot_id);
+      if (startIdx < 0 || endIdx < 0 || endIdx < startIdx) {
+        changes.push(`Efecto «${x.prompt.slice(0, 40)}»: planos no encontrados en el montaje o en orden inverso`);
+        continue;
+      }
+      montage.ambience.push({
+        id: nanoid(),
+        from: 0,
+        to: 0,
+        kind: "bed",
+        prompt: x.prompt,
+        source_text: x.source_text ?? null,
+        start_anchor: { shot_id: x.start_shot_id, offset: x.start_offset },
+        end_anchor: { shot_id: x.end_shot_id, offset: x.end_offset },
+        gain_db: x.gain_db ?? 0,
+        asset: null,
+        manual: true,
+      });
+      changes.push(`Efecto añadido (sin audio todavía): «${x.source_text ?? x.prompt}»`);
+    }
+  }
+  if (remove_audio?.length) {
+    const before = montage.ambience.length;
+    montage.ambience = montage.ambience.filter((x) => !remove_audio.includes(x.id));
+    changes.push(`${before - montage.ambience.length} tramo(s) de ambiente/efecto quitado(s)`);
+  }
+
   // Actualizar mezcla
   if (mix) {
     montage.mix = { ...montage.mix, ...mix };
@@ -180,7 +229,7 @@ async function runUpdateMontage(i: z.infer<typeof UPDATE_MONTAGE_SCHEMA>, ctx: T
 
   // Recortes/velocidades nuevos: rótulos, música y ambientes anclados siguen a sus planos.
   const { retimeAnchored } = await import("@/lib/montage/anchors");
-  await ctx.repo.updateNode(node_id, { montage: clips ? retimeAnchored(montage) : montage });
+  await ctx.repo.updateNode(node_id, { montage: clips || add_sfx?.length ? retimeAnchored(montage) : montage });
 
   return `Montaje del episodio ${node.code} actualizado:\n${changes.map((c) => `- ${c}`).join("\n")}`;
 }

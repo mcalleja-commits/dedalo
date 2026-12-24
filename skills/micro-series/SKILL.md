@@ -189,15 +189,21 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
 4. **Validación explícita** del storyboard completo → `approve_storyboard`. Si pide cambios, vuelve al 3.
 5. **Componer resumen y guion de cada episodio** (`compose_scene_from_shots`).
 6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`, y el **QA de la escena** →
-   `review_shots` sobre el episodio (reglas en `references/15-qa-escena.md`). Enseña al usuario cada
-   bloqueo y aviso con su arreglo; si te pide corregirlo, `update_shot` y `review_shots` otra vez hasta
-   que no queden bloqueos. `generate_*` pasa el QA solo y no genera con bloqueos.
+   `review_shots` sobre el episodio (reglas en `references/15-qa-escena.md`), y la **hoja de continuidad**
+   → `review_scene_continuity` (la escena entera de seguido: lados, sitios, estados, sonidos que cruzan el
+   corte). Enseña al usuario cada bloqueo y aviso con su arreglo; si te pide corregirlo, `update_shot` y las
+   dos revisiones otra vez hasta que no queden bloqueos. `generate_*` pasa los dos solos y no genera con
+   bloqueos. Tras generar, cada toma se revisa sola y un «retake» para su escena (`18-revision-de-rodaje.md`).
 7. **Estimar el coste total** (`estimate_production_cost`) con el precio real del modelo.
 8. **Preguntar qué producir**: la serie completa, algunos episodios, una escena o más tarde. Solo con
    una respuesta explícita se llama a `generate_episode` / `generate_episodes` / `generate_shot`.
    Para varios episodios o la serie entera usa `generate_episodes` (un lote por episodio, en orden);
    para uno solo, `generate_episode`. Ambas solo encolan los clips PENDIENTES (sin clip, o
    desfasados); rehacer uno ya generado es siempre explícito con `generate_shot` y `regenerate: true`.
+   Los clips **aprobados** por el usuario (botón «Aprobar» o `approve_shots` cuando él lo dice) no
+   se rehacen nunca en lote, ni aunque estén desfasados; uno suelto solo con `override_approval: true`
+   si el usuario pide expresamente rehacer ESE clip. Si una revisión propone rehacer un clip aprobado,
+   pregúntaselo antes.
    Después de encolar, sigue `references/13-seguimiento-trabajos.md`: informa del lote, no esperes a
    que un episodio entero termine.
 

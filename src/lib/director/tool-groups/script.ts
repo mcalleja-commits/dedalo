@@ -2,6 +2,7 @@
  * Tools del Director para la sala de guion (departamentos 2-3 del estudio cinematográfico).
  * Ver docs/estudio-cinematografico.md y skills/micro-series/references/06b-sala-de-guion.md.
  */
+import { VOICE_FX } from "@/lib/voice-fx";
 import { z } from "zod";
 import { def, needSeries, type ToolDef } from "./shared";
 import { validateScript, scriptHash, renderScript, reviewEpisodeScript } from "@/lib/script-room";
@@ -14,6 +15,7 @@ const DIALOGUE_SCHEMA = z.object({
   text: z.string().describe("lo que dice, en el idioma de la serie"),
   delivery: z.string().optional().describe("cómo lo dice: susurra, grita, con rabia contenida…"),
   on_screen: z.boolean().describe("true = se ve a quien habla (con labios); false = voz en off (montaje)"),
+  voice_fx: z.enum(VOICE_FX).optional().describe("Solo si en la historia esta frase se oye A TRAVÉS de un aparato o de una pared: radio, phone (teléfono), walkie, megaphone, intercom, muffled (a través de una pared o puerta). Es de la FRASE: la voz del personaje sigue siendo la suya y limpia. Omítelo en una frase normal."),
 });
 
 const BEAT_SCHEMA = z.object({
@@ -124,6 +126,7 @@ export const SCRIPT_TOOLS: ToolDef[] = [
                   text: d.text,
                   delivery: d.delivery ?? null,
                   on_screen: d.on_screen,
+                  voice_fx: d.voice_fx ?? null,
                 })) ?? null,
                 seconds: b.seconds,
                 purpose: b.purpose ?? null,
@@ -223,6 +226,7 @@ export const SCRIPT_TOOLS: ToolDef[] = [
               text: d.text,
               delivery: d.delivery ?? null,
               on_screen: d.on_screen,
+              voice_fx: d.voice_fx ?? null,
             })) ?? null,
             seconds: b.seconds,
             purpose: b.purpose ?? null,

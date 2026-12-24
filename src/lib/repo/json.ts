@@ -1,4 +1,5 @@
 import { promises as fs } from "fs";
+import { withApprovalRules } from "../shot-approval";
 import path from "path";
 import { nanoid } from "nanoid";
 import type { Repo } from "./types";
@@ -773,6 +774,7 @@ export class JsonRepo implements Repo {
     const db = await load();
     const row = db.shots.find((s) => s.id === sid);
     if (!row) throw new Error(`shot ${sid} no existe`);
+    patch = withApprovalRules(row, patch, currentActor().login ?? null);
     Object.assign(row, patch, { updated_at: now() });
     sealAuditFields(row, false);
     await writeAudit(db, "update", "shot", sid, row.series_id, { keys: Object.keys(patch) });
@@ -809,6 +811,7 @@ export class JsonRepo implements Repo {
       text: input.text,
       voice_id: input.voice_id ?? null,
       direction: input.direction ?? null,
+      voice_fx: input.voice_fx ?? null,
       audio_url: input.audio_url ?? null,
       status: input.status ?? "pending",
       cost_usd: input.cost_usd ?? 0,

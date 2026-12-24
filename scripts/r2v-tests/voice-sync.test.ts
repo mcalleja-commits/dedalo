@@ -216,6 +216,44 @@ console.log("voice-sync: OK");
   console.log("✓ coincidencia de texto tolerante");
 }
 
+// ── Varias frases en un mismo tramo transcrito (E1, clip 7, 24-12-2026): cada una sale, en orden y sin pisarse ──
+{
+  const m = base({
+    clips: [clip("a", 52), clip("b", 10)],
+    subtitles: [
+      { id: "s1", shot_id: "b", text: "¡Baila! ¡Ha vuelto a bailar!", speaker: "Bibo", from: 52, to: 62 },
+      { id: "s2", shot_id: "b", text: "Ni una palabra del guante. A nadie.", speaker: "Elian", from: 52, to: 62 },
+      { id: "s3", shot_id: "b", text: "Mis orejas son una tumba.", speaker: "Bibo", from: 52, to: 62 },
+    ],
+  });
+  // Antes: el tramo 0,3-4,8 iba entero a la 2.ª frase y la 1.ª se quedaba «sin reconocer», aplastada.
+  const a = { has_audio: true, speech: [[0.3, 4.8], [5.8, 7.4]] as [number, number][], texts: ["¡Baila! Ha vuelto a bailar. Ni una palabra del guante, a nadie.", "Mis orejas son una tumba."], voiced: [[0.3, 2.4], [2.9, 4.8], [5.8, 7.4]] as [number, number][] };
+  const r = syncVoices(m, [{ has_audio: true, speech: [] }, a]);
+  const [x, y, z] = r.montage.subtitles;
+  assert.ok(!r.warnings.some((w) => /no se reconoce/.test(w)), r.warnings.join(" | "));
+  assert.ok(x.from - 52 < 0.5 && x.to - 52 <= 3.0, `«¡Baila!» al principio (${x.from - 52}-${x.to - 52})`);
+  assert.ok(y.from >= x.to && y.from - 52 >= 1.5 && y.from - 52 <= 3.2, `«Ni una palabra» detrás (${y.from - 52})`);
+  assert.ok(z.from >= y.to && Math.abs(z.from - 52 - 5.7) < 0.2, `«Mis orejas» con su voz (${z.from - 52})`);
+  console.log("✓ varias frases en un mismo tramo: palabra a palabra, en orden y sin pisarse");
+}
+
+// ── Una exclamación que el transcriptor deja vacía ocupa su hueco de voz entre las frases encontradas ──
+{
+  const m = base({
+    clips: [clip("a", 10), clip("b", 10)],
+    subtitles: [
+      { id: "p1", shot_id: "b", text: "Prométeme que conservarás lo que somos.", speaker: "Adrián", from: 10, to: 20 },
+      { id: "p2", shot_id: "b", text: "¡Eternamente!", speaker: "MATER", from: 10, to: 20 },
+      { id: "p3", shot_id: "b", text: "Gracias.", speaker: "Adrián", from: 10, to: 20 },
+    ],
+  });
+  const a = { has_audio: true, speech: [[2, 4.5], [5.2, 6.4], [7.5, 8.2]] as [number, number][], texts: ["Prométeme que conservarás lo que somos.", "", "Gracias."] };
+  const r = syncVoices(m, [{ has_audio: true, speech: [] }, a]);
+  const mid = r.montage.subtitles.find((s) => s.id === "p2")!;
+  assert.ok(Math.abs(mid.from - 10 - 5.1) < 0.15, `«¡Eternamente!» en su hueco de voz (${mid.from - 10})`);
+  console.log("✓ la exclamación sin transcribir va a su hueco de voz");
+}
+
 // ── Con transcripción vacía en todo el clip: se queda como sin transcripción (no empeora) ──
 {
   const m = base({

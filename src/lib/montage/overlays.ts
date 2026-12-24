@@ -74,7 +74,7 @@ export async function generateSubtitleOverlay(
   canvas: CanvasDimensions,
 ): Promise<OverlayPNG> {
   // Partir el texto en líneas si es muy largo (máx. 38 caracteres por línea)
-  const lines = splitTextIntoLines(text, 38);
+  const lines = splitTextIntoLines(text, SUBTITLE_LINE_CHARS);
   const lineHeight = 42;
   const startY = canvas.height - 320; // zona segura del tercio inferior
 
@@ -257,6 +257,41 @@ function splitTextIntoLines(text: string, maxChars: number): string[] {
 
   // Máximo 2 líneas (el resto se trunca)
   return lines.slice(0, 2);
+}
+
+/** Renglones de un subtítulo (máx. caracteres por renglón del overlay). */
+export const SUBTITLE_LINE_CHARS = 38;
+
+/**
+ * Parte un subtítulo largo en tarjetas seguidas de 2 renglones como máximo (el overlay solo dibuja 2: un
+ * tercero se perdía, p. ej. «…Viene mi superior: el Arconte VOSS.» salía sin «el Arconte VOSS.»). Agrupa
+ * frases enteras mientras quepan; una frase que no cabe se parte por renglones. El tiempo se reparte según
+ * la longitud de cada tarjeta.
+ */
+export function subtitleCards(text: string, from: number, to: number, maxChars = SUBTITLE_LINE_CHARS): { text: string; from: number; to: number }[] {
+  const fits = (t: string) => wrapLines(t, maxChars, 99).length <= 2;
+  if (fits(text)) return [{ text, from, to }];
+  const sentences = text.match(/[^.!?…]+[.!?…]+[»"”)]*\s*|[^.!?…]+$/g)?.map((x) => x.trim()).filter(Boolean) ?? [text];
+  const pieces: string[] = [];
+  for (const sentence of sentences) {
+    if (fits(sentence)) { pieces.push(sentence); continue; }
+    const lines = wrapLines(sentence, maxChars, 99);
+    for (let k = 0; k < lines.length; k += 2) pieces.push(lines.slice(k, k + 2).join(" "));
+  }
+  const cards: string[] = [];
+  for (const piece of pieces) {
+    const last = cards[cards.length - 1];
+    if (last !== undefined && fits(`${last} ${piece}`)) cards[cards.length - 1] = `${last} ${piece}`;
+    else cards.push(piece);
+  }
+  const total = cards.reduce((n, c) => n + c.length, 0) || 1;
+  let t = from;
+  return cards.map((c, k) => {
+    const end = k === cards.length - 1 ? to : t + ((to - from) * c.length) / total;
+    const card = { text: c, from: Math.round(t * 100) / 100, to: Math.round(end * 100) / 100 };
+    t = end;
+    return card;
+  });
 }
 
 /**

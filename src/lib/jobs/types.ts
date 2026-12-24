@@ -23,6 +23,8 @@ export interface PersistDeps {
   extractLastFrame: (clipUrl: string, projectId: string) => Promise<string | null>;
   /** Cortes escondidos del clip (segundos; null = sin comprobar). Opcional: los tests lo omiten. */
   detectHiddenCuts?: (clipUrl: string) => Promise<number[] | null>;
+  /** Revisión automática de la toma recién guardada (clip-qa.ts); nunca lanza. */
+  autoReviewTake?: (repo: Repo, seriesId: string, shotId: string) => Promise<unknown>;
   applyContinuity: (repo: Repo, seriesId: string, nodeId: string) => Promise<unknown>;
   mergeClipsWithFFmpeg: (clipUrls: string[], opts: { projectId: string; filename: string }) => Promise<string>;
 }

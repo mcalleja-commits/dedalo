@@ -9,9 +9,12 @@
  * el compilador los necesita así para atar cada frase a su voz y su segundo, avisar y comprobar la
  * continuidad.
  */
+import { VOICE_FX_LABEL } from "@/lib/voice-fx";
 import { useMemo, useState } from "react";
-import { AlertTriangle, Pencil, ShieldCheck, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Loader2, Pencil, ShieldCheck, ShieldAlert } from "lucide-react";
 import { useStudio } from "@/lib/store";
+import { Badge } from "@/components/ui/primitives";
+import { Button } from "@/components/ui/button";
 import {
   beatIndexByLine,
   fmtSecs,
@@ -22,6 +25,8 @@ import {
   type Timing,
 } from "@/lib/clip-script";
 import type { DialogueLine, QAFinding, SeriesGraph, Shot, ShotBeat } from "@/lib/types";
+
+const overline = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground";
 
 /** Aviso del compilador que empieza por «Tramo X-Y s»: ¿es de este tramo? */
 function warningForBeat(w: string, b: ShotBeat): boolean {
@@ -40,16 +45,12 @@ function findingForBeat(f: QAFinding, b: ShotBeat): boolean {
 function FindingRow({ f, ignored }: { f: QAFinding; ignored: boolean }) {
   const block = f.severity === "blocker" && !ignored;
   return (
-    <div
-      className={`flex items-start gap-1.5 rounded border p-1 text-[10px] ${
-        block ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-amber-500/40 bg-amber-500/10 text-amber-300"
-      }`}
-    >
-      {block ? <ShieldAlert className="mt-0.5 size-3 shrink-0" /> : <AlertTriangle className="mt-0.5 size-3 shrink-0" />}
-      <div>
-        {f.where && !/^TIMELINE/i.test(f.where) && <span className="mr-1 font-mono opacity-80">[{f.where}]</span>}
+    <div className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs text-foreground ${block ? "border-danger/30 bg-danger/10" : "border-warning/30 bg-warning/10"}`}>
+      {block ? <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-danger" /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />}
+      <div className="min-w-0">
+        {f.where && !/^TIMELINE/i.test(f.where) && <span className="mr-1 font-mono text-muted-foreground">[{f.where}]</span>}
         {f.message}
-        {f.fix && <div className="mt-0.5 text-foreground/80">→ {f.fix}</div>}
+        {f.fix && <div className="mt-1 text-muted-foreground">→ {f.fix}</div>}
       </div>
     </div>
   );
@@ -172,142 +173,141 @@ export function ClipScript({
     const vo = l.kind === "narration" || c?.kind === "narrator";
     const t = timingBy.get(l.id);
     return (
-      <div key={l.id} className="ml-[88px] pl-2">
-        <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-          <span className="font-semibold text-foreground/90">{c?.name ?? l.speaker ?? "Narrador"}</span>
-          {vo && <span className="rounded bg-violet-500/20 px-1 normal-case text-violet-300">voz en off</span>}
-          {l.direction && <span className="normal-case italic">({l.direction})</span>}
-          {t && <span className="font-mono normal-case">{fmtSecs(t.start)}–{fmtSecs(t.end)} s</span>}
+      <div key={l.id} className="ml-[96px] border-l-2 border-primary/30 pl-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">{c?.name ?? l.speaker ?? "Narrador"}</span>
+          {vo && <Badge tone="info">Voz en off</Badge>}
+          {l.voice_fx && <Badge tone="warning">{VOICE_FX_LABEL[l.voice_fx]}</Badge>}
+          {l.direction && <span className="italic">({l.direction})</span>}
+          {t && <span className="font-mono tabular-nums">{fmtSecs(t.start)}–{fmtSecs(t.end)} s</span>}
         </div>
-        <div className="text-[13px] italic leading-snug text-foreground">«{l.text}»</div>
+        <div className="mt-0.5 text-sm italic leading-snug text-foreground">«{l.text}»</div>
       </div>
     );
   };
 
   const block = (label: string, value: string | null | undefined, empty: string) => (
-    <div className="grid grid-cols-[88px_1fr] items-start gap-2">
-      <div className="pt-0.5 text-[9px] uppercase tracking-wide text-muted-foreground">{label}</div>
+    <div className="grid grid-cols-[96px_minmax(0,1fr)] items-start gap-3">
+      <div className={`${overline} pt-0.5`}>{label}</div>
       {value?.trim() ? (
-        <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90">
+        <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
           <Mentions text={value} />
         </div>
       ) : (
-        <div className="text-[12px] text-muted-foreground/60">{empty}</div>
+        <div className="text-sm text-muted-foreground/70">{empty}</div>
       )}
     </div>
   );
 
   return (
-    <div className="mt-2 space-y-2 rounded-md border border-primary/30 bg-primary/5 p-2">
+    <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-primary">Guion del clip</div>
-        <span className="text-[9px] text-muted-foreground">{fmtSecs(duration)} s</span>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="text-sm font-semibold">Guion del clip</div>
+        <span className="text-xs tabular-nums text-muted-foreground">{fmtSecs(duration)} s</span>
+        <div className="ml-auto flex items-center gap-1">
           {!editing && (
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => void runReview(!!review && !reviewStale)}
               disabled={reviewing}
               title="QA: revisa el prompt entero antes de generar (contradicciones, hora, continuidad, personajes…). No genera vídeo."
-              className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-primary hover:bg-primary/10 disabled:opacity-60"
             >
-              <ShieldCheck className="size-3" /> {reviewing ? "Revisando…" : review && !reviewStale ? "Revisar otra vez" : "Revisar escena"}
-            </button>
+              {reviewing ? <Loader2 className="animate-spin" /> : <ShieldCheck />} {reviewing ? "Revisando…" : review && !reviewStale ? "Revisar otra vez" : "Revisar escena"}
+            </Button>
           )}
           {editing ? (
             <>
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setDraft(null);
                   setErrors([]);
                 }}
                 disabled={saving}
-                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
               >
                 Cancelar
-              </button>
-              <button
-                onClick={() => void save()}
-                disabled={saving}
-                className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground disabled:opacity-60"
-              >
+              </Button>
+              <Button size="sm" onClick={() => void save()} disabled={saving}>
                 {saving ? "Guardando…" : "Guardar guion"}
-              </button>
+              </Button>
             </>
           ) : (
-            <button onClick={startEdit} className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-primary hover:bg-primary/10">
-              <Pencil className="size-3" /> Editar guion
-            </button>
+            <Button variant="outline" size="sm" onClick={startEdit}>
+              <Pencil /> Editar guion
+            </Button>
           )}
         </div>
       </div>
 
       {continues && (
-        <div className="rounded border border-border/50 bg-background/40 p-1.5 text-[10px] text-muted-foreground">
-          <span className="uppercase tracking-wide">Viene del clip {clipNumber - 1}:</span>{" "}
-          {prevShot?.last_frame_context ? (
-            <span className="text-foreground/80">{prevShot.last_frame_context}</span>
-          ) : (
-            <span className="text-amber-500/80">el clip anterior no tiene «así termina»</span>
-          )}
+        <div className="rounded-lg border border-border bg-surface-2/60 p-3 text-sm text-muted-foreground">
+          <span className={overline}>Viene del clip {clipNumber - 1}</span>
+          <div className="mt-1">
+            {prevShot?.last_frame_context ? (
+              <span className="text-foreground/90">{prevShot.last_frame_context}</span>
+            ) : (
+              <span className="text-warning">El clip anterior no tiene «así termina».</span>
+            )}
+          </div>
         </div>
       )}
 
       {(review || reviewError) && !editing && (
-        <div className="space-y-1 rounded border border-border/50 bg-background/40 p-1.5">
+        <div className="space-y-2 rounded-lg border border-border bg-surface-2/60 p-3">
           {review && (
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-              <span className="font-semibold uppercase tracking-wide text-foreground/80">QA de la escena</span>
-              <span>
-                {findings.length === 0
-                  ? "sin problemas"
-                  : `${nBlock} bloqueo(s), ${findings.length - nBlock} aviso(s)`}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">QA de la escena</span>
+              <span className="tabular-nums">
+                {findings.length === 0 ? "Sin problemas" : `${nBlock} bloqueo(s), ${findings.length - nBlock} aviso(s)`}
                 {" · "}
                 {new Date(review.checked_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}
               </span>
-              {reviewStale && <span className="text-amber-400">el clip ha cambiado: vuelve a revisar</span>}
-              {ignored && <span className="text-muted-foreground">bloqueos ignorados</span>}
+              {reviewStale && <Badge tone="warning">El clip ha cambiado: vuelve a revisar</Badge>}
+              {ignored && <Badge>Bloqueos ignorados</Badge>}
               {nBlock > 0 && (
-                <button onClick={() => void setIgnored(!ignored)} className="ml-auto text-primary hover:underline">
+                <button type="button" onClick={() => void setIgnored(!ignored)} className="ml-auto text-primary hover:underline">
                   {ignored ? "Dejar de ignorar" : "Ignorar bloqueos y generar igualmente"}
                 </button>
               )}
             </div>
           )}
-          {reviewError && <div className="text-[10px] text-red-300">{reviewError}</div>}
+          {reviewError && <div className="text-xs text-danger">{reviewError}</div>}
           {findings
             .filter((f) => !beats.some((b) => findingForBeat(f, b)))
             .map((f, k) => (
               <FindingRow key={k} f={f} ignored={ignored} />
             ))}
-          {nBlock > 0 && (
-            <div className="text-[10px] text-muted-foreground">
-              Corrígelo en «Editar guion» o pídeselo al Director: «revisa y corrige el clip {clipNumber}».
-            </div>
-          )}
+          {nBlock > 0 && <div className="text-xs text-muted-foreground">Corrígelo en «Editar guion» o pídeselo al Director: «revisa y corrige el clip {clipNumber}».</div>}
         </div>
       )}
 
       {editing ? (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setDraft(null);
+              // Esc cancela la edición sin cerrar el panel del clip.
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setDraft(null);
+              }
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
             }}
             rows={Math.min(40, Math.max(14, draft.split("\n").length + 2))}
             spellCheck={false}
             autoFocus
-            className="w-full resize-y rounded-lg border border-primary/50 bg-background/70 px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground outline-none focus:border-primary"
+            className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {errors.map((e, i) => (
-            <div key={i} className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-1 text-[11px] text-red-300">
-              <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+            <div key={i} className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 p-2.5 text-xs text-foreground">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" />
               {e}
             </div>
           ))}
-          <div className="text-[10px] leading-relaxed text-muted-foreground">
+          <div className="text-xs leading-relaxed text-muted-foreground">
             <span className="font-mono">[0–4 s]</span> abre un tramo: qué pasa, con @alias; si alguien habla, di que habla
             (sin la frase). Debajo, cada frase como <span className="font-mono">NOMBRE: texto</span> o{" "}
             <span className="font-mono">NOMBRE (dirección): texto</span>; <span className="font-mono">(voz en off)</span> si no
@@ -316,19 +316,19 @@ export function ClipScript({
           </div>
         </div>
       ) : (
-        <div className="space-y-2.5" onDoubleClick={startEdit} title="Doble clic para editar el guion">
+        <div className="space-y-4" onDoubleClick={startEdit} title="Doble clic para editar el guion">
           {block("Escena", shot.description, "Sin escena: pulsa «Editar guion».")}
           {lines.filter((l) => (beatOf.get(l.id) ?? -1) < 0).map(lineRow)}
 
           {beats.length > 0 && (
-            <div className="space-y-2 border-l-2 border-primary/30 pl-0">
+            <div className="space-y-4">
               {beats.map((b, i) => (
-                <div key={`${i}-${b.from}-${b.to}`} className="space-y-1">
-                  <div className="grid grid-cols-[88px_1fr] items-start gap-2">
-                    <div className="pl-2 pt-0.5 font-mono text-[11px] text-primary">
+                <div key={`${i}-${b.from}-${b.to}`} className="space-y-2">
+                  <div className="grid grid-cols-[96px_minmax(0,1fr)] items-start gap-3">
+                    <div className="pt-0.5 font-mono text-xs tabular-nums text-primary">
                       {fmtSecs(b.from)}–{fmtSecs(b.to)} s
                     </div>
-                    <div className="text-[13px] leading-relaxed text-foreground/90">
+                    <div className="text-sm leading-relaxed text-foreground/90">
                       <Mentions text={b.action} />
                     </div>
                   </div>
@@ -336,15 +336,15 @@ export function ClipScript({
                   {findings
                     .filter((f) => findingForBeat(f, b))
                     .map((f, k) => (
-                      <div key={`qa${k}`} className="ml-[88px]">
+                      <div key={`qa${k}`} className="ml-[108px]">
                         <FindingRow f={f} ignored={ignored} />
                       </div>
                     ))}
                   {warnings
                     .filter((w) => warningForBeat(w, b))
                     .map((w, k) => (
-                      <div key={k} className="ml-[88px] flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-1 text-[10px] text-amber-300">
-                        <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+                      <div key={k} className="ml-[108px] flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-xs text-foreground">
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
                         {w.replace(/^Tramo [\d.]+-[\d.]+ s: /, "")}
                       </div>
                     ))}
@@ -353,7 +353,7 @@ export function ClipScript({
             </div>
           )}
 
-          <div className="space-y-1.5 border-t border-border/40 pt-2">
+          <div className="space-y-3 border-t border-border pt-4">
             {block("Así termina", shot.last_frame_context, "Sin «así termina»: el clip siguiente no sabrá cómo arranca.")}
             {block("Sonido", shot.sound, "Sin sonido propio (sin música: va en el montaje).")}
             {block("Rótulo", shot.on_screen_text, "Sin rótulo.")}

@@ -82,6 +82,30 @@ export function outcomeToText(outcome: ToolOutcome, toolName: string): string {
   return `⚠️ ${outcome.message}${cost}${warnBlock}${opts ? `\n\nOpciones:\n${opts}` : ""}`;
 }
 
+/**
+ * La API de Claude exige JSON Schema 2020-12, pero el target "openApi3" escribe los límites exclusivos al
+ * estilo antiguo (`exclusiveMinimum: true` + `minimum: 0`, p. ej. de `z.number().positive()`), y eso
+ * tumba la llamada entera («tools.N.custom.input_schema: JSON schema is invalid»). Aquí se pasan al
+ * formato numérico (`exclusiveMinimum: 0`). Recorre todo el árbol.
+ */
+export function toDraft2020(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(toDraft2020);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = toDraft2020(v);
+  for (const [flag, bound] of [["exclusiveMinimum", "minimum"], ["exclusiveMaximum", "maximum"]] as const) {
+    if (typeof out[flag] === "boolean") {
+      if (out[flag] === true && typeof out[bound] === "number") {
+        out[flag] = out[bound];
+        delete out[bound];
+      } else {
+        delete out[flag];
+      }
+    }
+  }
+  return out;
+}
+
 /** Define una tool: schema Zod (validación en runtime) + JSON Schema (API) + run (contra el Repo). */
 export function def<S extends z.ZodTypeAny>(t: {
   name: string;
@@ -95,7 +119,7 @@ export function def<S extends z.ZodTypeAny>(t: {
     name: t.name,
     description: t.description,
     schema: t.schema,
-    jsonSchema: zodToJsonSchema(t.schema, { target: "openApi3", $refStrategy: "none" }) as Record<string, unknown>,
+    jsonSchema: toDraft2020(zodToJsonSchema(t.schema, { target: "openApi3", $refStrategy: "none" })) as Record<string, unknown>,
     run: (input, ctx) => {
       // Validación tolerante: en vez de lanzar el JSON crudo de Zod (feo e inútil para el modelo),
       // devolvemos un error legible y accionable para que el Director vuelva a llamar bien.

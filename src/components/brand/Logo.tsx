@@ -38,11 +38,11 @@ interface WordmarkProps {
   markClassName?: string;
 }
 
-/** Icono + "DEDALO". Para cabeceras compactas. */
+/** Icono + "DEDALO". Para cabeceras compactas (alto de línea 1: se centra bien en barras de 56 px). */
 export function Wordmark({ className, markClassName }: WordmarkProps) {
   return (
-    <span className={`flex items-center gap-2 ${className ?? ""}`}>
-      <LogoMark className={markClassName ?? "size-5 text-[#a78bfa]"} />
+    <span className={`flex items-center gap-2 leading-none ${className ?? ""}`}>
+      <LogoMark className={markClassName ?? "size-5 shrink-0 text-[#a78bfa]"} />
       <span className="font-semibold tracking-[0.2em]">DEDALO</span>
     </span>
   );
