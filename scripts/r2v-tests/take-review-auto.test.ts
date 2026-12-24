@@ -90,16 +90,18 @@ const { makeGraph, makeShot, makeLine, maria, beekeeper, node } = await import("
   assert.equal(autoTakeReviewMode(g), "vision");
 }
 
-// Fotograma de continuidad en un corte de la misma escena: solo si está activado; va la ÚLTIMA imagen.
+// Fotograma de continuidad en un corte de la misma escena: por defecto sí (salvo "off"); va la ÚLTIMA imagen.
 {
   const FRAME = "https://x/a-last.jpg";
   const a = makeShot({ id: "a", order_index: 0, scene_id: "S1", last_frame_url: FRAME, clip_video_url: "https://x/a.mp4" });
   const b = makeShot({ id: "b", order_index: 1, scene_id: "S1", transition: "cut", description: "@maria se gira hacia la puerta." });
-  const off = makeGraph({ shots: [a, b] });
-  assert.equal(cutContinuityFrame(b, off), null, "desactivado por defecto");
-  const on = makeGraph({ shots: [a, b], series: { ...off.series, production_settings: { ...(off.series.production_settings as object), continuity_frame_shot_ids: ["b"] } as never } });
+  const on = makeGraph({ shots: [a, b] });
   const ref = cutContinuityFrame(b, on);
-  assert.equal(ref?.url, FRAME);
+  assert.equal(ref?.url, FRAME, "activado por defecto");
+  const withPs = (ps: object) => makeGraph({ shots: [a, b], series: { ...on.series, production_settings: { ...(on.series.production_settings as object), ...ps } as never } });
+  assert.equal(cutContinuityFrame(b, withPs({ continuity_frame: "off" })), null, "off lo apaga");
+  assert.equal(cutContinuityFrame(b, withPs({ continuity_frame: "off", continuity_frame_shot_ids: ["b"] }))?.url, FRAME, "off, pero el plano está en la lista");
+  assert.equal(cutContinuityFrame({ ...b, scene_id: "S2" }, makeGraph({ shots: [a, { ...b, scene_id: "S2" }] })), null, "escena nueva: sin fotograma");
   assert.equal(cutContinuityFrame({ ...b, transition: "continue" }, on), null, "en un continue ya va como primer fotograma");
 
   const compiled = compileShot({ graph: on, node, shot: b, lines: [], modelId: "seedance_25_vulcano_wiro", cutFrame: { url: FRAME, observed: "Left to right: Maria." } });

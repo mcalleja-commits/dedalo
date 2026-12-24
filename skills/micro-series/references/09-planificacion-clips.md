@@ -252,11 +252,14 @@ hereda ninguna imagen: arranca desde las **referencias** (hojas de personajes, l
 la luz escritos igual en la descripción, así que el lugar, la ropa y la luz siguen siendo los mismos. (Con un
 modelo sin referencias, se compone antes un fotograma desde esas hojas.)
 
-**En prueba (24-12-2026): el último fotograma del anterior como referencia.** Con
-`production_settings.continuity_frame: "cuts"` (o solo para los planos de `continuity_frame_shot_ids`), el
-último fotograma REAL del plano anterior de la escena viaja como la última imagen de referencia, etiquetada
-como «solo para continuidad: decorado, objetos, vestuario, luz y quién está a qué lado; no es el primer
-fotograma ni el encuadre». Va con lo que el verificador vio en él. Obliga a generar la escena en orden.
+**El último fotograma del anterior va siempre como referencia (por defecto desde el 24-12-2026).** En
+un corte dentro de la misma escena, el último fotograma REAL del plano anterior viaja como la última imagen
+de referencia, etiquetada como «solo para continuidad: decorado, objetos, vestuario, luz y quién está a
+qué lado; no es el primer fotograma ni el encuadre». Va con lo que el verificador vio en él, para que el
+modelo no invente nada de lo que ya se vio. (En un `continue` ese fotograma es el PRIMER fotograma del
+clip; en una escena nueva no va nada.) Obliga a generar la escena en orden. Se apaga por serie con
+`production_settings.continuity_frame: "off"`. Por eso el guion del plano no debe contradecir el final
+del anterior: el verificador lo compara con ese fotograma antes de enviar y para el envío si choca.
 
 Úsalo para:
 

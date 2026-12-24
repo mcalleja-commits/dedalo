@@ -5,6 +5,7 @@
 import { VOICE_FX } from "@/lib/voice-fx";
 import { approvalCount, isApproved } from "@/lib/shot-approval";
 import { autoTakeReviewMode } from "@/lib/clip-qa";
+import { continuityFrameOn } from "@/lib/continuity-check";
 import { continuityReportText, ensureSceneContinuity, sceneShots } from "@/lib/scene-continuity";
 import { oneOffCharacterWarnings } from "@/lib/director/one-off-characters";
 import { z } from "zod";
@@ -1667,7 +1668,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
       .filter((o) => o.node_id === shot.node_id && o.order_index < shot.order_index)
       .sort((a, b) => b.order_index - a.order_index)[0];
     const sameScene = !!prevInScene && (!shot.scene_id || !prevInScene.scene_id || prevInScene.scene_id === shot.scene_id);
-    const sequential = autoTakeReviewMode(graph) !== "off" || graph.series.production_settings?.continuity_frame === "cuts" || (graph.series.production_settings?.continuity_frame_shot_ids ?? []).includes(shot.id);
+    const sequential = autoTakeReviewMode(graph) !== "off" || continuityFrameOn(graph.series.production_settings, shot.id);
     if (sequential && sameScene) {
       const prevJob = videoJobIdByShotId.get(prevInScene.id);
       if (prevJob && !dependsOn.includes(prevJob)) dependsOn.push(prevJob);

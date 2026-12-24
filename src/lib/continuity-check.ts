@@ -297,15 +297,21 @@ export function continuityBlockMessage(check: ContinuityCheck): string {
 }
 
 /**
+ * ¿Va el fotograma real del anterior como referencia en los cortes de la misma escena? Por defecto SÍ (la
+ * prueba A/B del 24-12-2026 lo validó: 12 de 14 cortes mejor). Solo `continuity_frame: "off"` lo apaga, y
+ * aun así los planos de `continuity_frame_shot_ids` lo llevan.
+ */
+export function continuityFrameOn(ps: SeriesGraph["series"]["production_settings"] | null | undefined, shotId: string): boolean {
+  return ps?.continuity_frame !== "off" || (ps?.continuity_frame_shot_ids ?? []).includes(shotId);
+}
+
+/**
  * Fotograma REAL del plano anterior que va como referencia de continuidad en un CORTE dentro de la misma
- * escena (no en un "continue": ahí ya va como primer fotograma). Solo si está activado en la serie
- * (`production_settings.continuity_frame: "cuts"`) o para este plano (`continuity_frame_shot_ids`, prueba A/B).
+ * escena (no en un "continue": ahí ya va como primer fotograma). Ver `continuityFrameOn`.
  */
 export function cutContinuityFrame(shot: Shot, graph: Pick<SeriesGraph, "shots" | "nodes" | "series">): { prev: Shot; url: string } | null {
   if ((shot.transition ?? "continue") === "continue") return null;
-  const ps = graph.series.production_settings;
-  const on = ps?.continuity_frame === "cuts" || (ps?.continuity_frame_shot_ids ?? []).includes(shot.id);
-  if (!on) return null;
+  if (!continuityFrameOn(graph.series.production_settings, shot.id)) return null;
   const after = previousForStateAfterCut(shot, graph);
   if (!after || after.newScene || !after.prev.last_frame_url) return null;
   return { prev: after.prev, url: after.prev.last_frame_url };

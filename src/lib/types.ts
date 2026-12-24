@@ -196,8 +196,9 @@ export interface ProductionSettings {
   auto_take_review?: "vision" | "free" | "off" | null;
   /**
    * Último fotograma real del plano anterior como REFERENCIA en un corte dentro de la misma escena (no como
-   * primer fotograma): "cuts" = en todos; "off"/null = en ninguno salvo los de `continuity_frame_shot_ids`
-   * (prueba A/B, 24-12-2026). En un "continue" ya viaja siempre, como primer fotograma.
+   * primer fotograma): por defecto (null o "cuts") en todos; "off" = en ninguno salvo los de
+   * `continuity_frame_shot_ids`. Validado en la prueba A/B del 24-12-2026. En un "continue" ya viaja
+   * siempre, como primer fotograma.
    */
   continuity_frame?: "cuts" | "off" | null;
   continuity_frame_shot_ids?: string[] | null;
