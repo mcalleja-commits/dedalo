@@ -50,7 +50,8 @@ export async function scheduleAutoEvent(seriesId: string, batch: JobBatch): Prom
     // Clips de este lote con un posible corte escondido (`clip_cut_check`, lo escribe el motor al persistir).
     const shots = await repo.listShots(seriesId).catch(() => []);
     const cutWarnings = shots
-      .filter((s) => s.clip_cut_check && s.clip_cut_check.clip_url === s.clip_video_url && s.clip_cut_check.cuts_at.length > 0 && s.clip_cut_check.checked_at >= batch.created_at)
+      // Una escena montada corta a propósito: sus cortes no son «escondidos».
+      .filter((s) => s.clip_kind !== "scene" && s.clip_cut_check && s.clip_cut_check.clip_url === s.clip_video_url && s.clip_cut_check.cuts_at.length > 0 && s.clip_cut_check.checked_at >= batch.created_at)
       .map((s) => `plano #${s.order_index + 1} a los ${s.clip_cut_check!.cuts_at.map((c) => `${c} s`).join(", ")}`);
     const text = batchSummaryText(batch, cutWarnings);
     const run = createRun({ sessionId: session.id, seriesId });

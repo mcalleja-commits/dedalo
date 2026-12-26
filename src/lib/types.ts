@@ -326,6 +326,13 @@ export interface ProductionSettings {
    */
   prompt_style?: "compact" | "sections" | null;
   /**
+   * Unidad de generación al planificar (rama v5_escena_montada, 26-12-2026, como Buzzy y WaveSpeed):
+   * "scene" (por defecto) = ESCENA MONTADA: un clip por escena (o por tramo de ≤ 15 s de una escena larga)
+   * con sus planos dentro, que el modelo corta solo; "shot" = plano a plano (un clip por plano, como v5).
+   * Ver `Shot.clip_kind` y `clipKindFor` en r2v/compiler.ts.
+   */
+  clip_unit?: "scene" | "shot" | null;
+  /**
    * Último fotograma real del plano anterior como REFERENCIA en un corte dentro de la misma escena (no como
    * primer fotograma): por defecto (null o "cuts") en todos; "off" = en ninguno salvo los de
    * `continuity_frame_shot_ids`. Validado en la prueba A/B del 24-12-2026. En un "continue" ya viaja
@@ -1028,6 +1035,13 @@ export interface Shot {
    */
   axis?: string | null;
   /**
+   * Tipo de clip: "scene" = ESCENA MONTADA (una generación con varios planos dentro: cada tramo de
+   * `timeline` es un plano con su encuadre en `ShotBeat.shot`, y el modelo corta entre ellos); "shot" o
+   * null = plano a plano (una toma continua, sin cortes). Lo fija `plan_shots` según
+   * `production_settings.clip_unit`.
+   */
+  clip_kind?: "scene" | "shot" | null;
+  /**
    * Línea de tiempo del clip: 2-4 tramos (segundos desde el inicio del clip) con lo que ocurre en cada
    * uno (acción, interpretación, qué hace la cámara). La escribe el planificador; el compilador la manda
    * en la sección TIMELINE y coloca cada frase de `lines` en su tramo. null = sin tramos.
@@ -1117,6 +1131,12 @@ export interface ShotBeat {
   from: number;
   to: number;
   action: string;
+  /**
+   * Solo en una ESCENA MONTADA (`Shot.clip_kind` "scene"): el encuadre de ESTE plano dentro del clip, en
+   * inglés y en ≤ 10 palabras: tamaño, ángulo y cámara («Close-up of Bibo, static», «Wide shot, slow
+   * push-in»). El compilador lo escribe como «Shot n (from-to s): <shot>. <action>».
+   */
+  shot?: string | null;
 }
 
 export interface ContinuityCheck {

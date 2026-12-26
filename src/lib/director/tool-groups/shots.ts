@@ -128,20 +128,29 @@ const TIMELINE_SCHEMA = z
     z.object({
       from: z.number().describe("segundo en que empieza el tramo (0 = inicio del clip)"),
       to: z.number().describe("segundo en que acaba el tramo (el último = duración del clip)"),
+      shot: z
+        .string()
+        .optional()
+        .describe(
+          "SOLO en una escena montada (clip_kind \"scene\"): el ENCUADRE de este plano dentro del clip, EN INGLÉS y en ≤ 10 palabras: " +
+            "tamaño, ángulo y cámara («Wide shot, static», «Close-up of @bibo, static», «Over-the-shoulder of @elian, slow push-in»). " +
+            "Cada plano con un tamaño o ángulo distinto del anterior. En plano a plano no se usa.",
+        ),
       action: z
         .string()
         .describe(
           "qué ocurre en ese tramo, en español con @alias y en ≤ 20 palabras: UNA acción física concreta e interpretación (gesto, mirada, emoción " +
-            "visible). Sin la frase: va en `lines`. Nadie entra ni sale de cuadro durante el clip. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
-            "boca llena»): el compilador coloca la frase de ese personaje en este tramo. La cámara va en camera_motion.",
+            "visible). Sin la frase: va en `lines`. Nadie entra ni sale de cuadro. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
+            "boca llena»): el compilador coloca la frase de ese personaje en este tramo (en una escena montada, dentro de ese plano).",
         ),
     }),
   )
-  .max(5)
+  .max(6)
   .optional()
   .describe(
-    "LÍNEA DE TIEMPO del clip: 2-4 tramos seguidos que cubren de 0 a la duración (máx. 1 tramo cada ~2 s). Dice al modelo QUÉ " +
-      "pasa y CUÁNDO. Escríbela en todos los clips de más de 3 s. Ver references/09-planificacion-clips.md, punto 6.",
+    "LÍNEA DE TIEMPO del clip, tramos seguidos de 0 a la duración. En una ESCENA MONTADA es la lista de PLANOS del clip: 2-6 planos " +
+      "de 1,5-4 s, cada uno con su encuadre (`shot`) y lo que pasa (`action`). En plano a plano: 1-2 tramos (una toma continua). " +
+      "Ver references/09-planificacion-clips.md («Escena montada»).",
   );
 const SOUND_SCHEMA = z
   .string()
@@ -195,9 +204,16 @@ const WIDE_RE = /^\s*(gran plano general|plano general|plano de situaci[oó]n|pl
 export function buzzyShotWarnings(
   sh: { description?: string | null; axis?: string | null; camera_motion?: string | null; last_frame_context?: string | null; characters?: string[] | null },
   label: string,
+  kind: "scene" | "shot" = "shot",
 ): string[] {
   const out: string[] = [];
   const words = (t?: string | null) => (t ?? "").split(/\s+/).filter(Boolean).length;
+  if (kind === "scene") {
+    if (words(sh.description) > 55) out.push(`${label}: la escena tiene ${words(sh.description)} palabras; ≤ 50 (dónde, quién y en qué lado, qué pasa, la luz). Los planos van en \`timeline\`.`);
+    if (words(sh.last_frame_context) > 30) out.push(`${label}: «así termina» de ${words(sh.last_frame_context)} palabras; una frase de ≤ 25.`);
+    if (!sh.axis?.trim() && (sh.characters?.length ?? 0) >= 1) out.push(`${label}: sin eje (\`axis\`): una frase con dónde está la cámara y quién queda a cada lado; se mantiene en todos los planos.`);
+    return out;
+  }
   if (words(sh.description) > 45) out.push(`${label}: descripción de ${words(sh.description)} palabras; ≤ 40 (tamaño y ángulo, quién y en qué lado, qué hace). La habitación la pone la hoja del sitio.`);
   if (words(sh.camera_motion) > 15) out.push(`${label}: la cámara tiene ${words(sh.camera_motion)} palabras; ≤ 12 («Static camera, tripod.», «Slow push-in to a close-up.»).`);
   if (words(sh.last_frame_context) > 30) out.push(`${label}: «así termina» de ${words(sh.last_frame_context)} palabras; una frase de ≤ 25.`);
@@ -206,22 +222,43 @@ export function buzzyShotWarnings(
 }
 
 function normalizeTimeline(
-  beats: { from: number; to: number; action: string }[] | undefined,
+  beats: { from: number; to: number; action: string; shot?: string | null }[] | undefined,
   duration: number,
   label: string,
   warnings: string[],
+  kind: "scene" | "shot" = "shot",
 ): Shot["timeline"] {
   const list = (beats ?? [])
-    .map((b) => ({ from: Math.max(0, Number(b.from)), to: Math.min(duration, Number(b.to)), action: b.action.trim() }))
+    .map((b) => ({
+      from: Math.max(0, Number(b.from)),
+      to: Math.min(duration, Number(b.to)),
+      action: b.action.trim(),
+      ...(kind === "scene" && b.shot?.trim() ? { shot: b.shot.trim() } : {}),
+    }))
     .filter((b) => b.action && b.to > b.from)
     .sort((a, b) => a.from - b.from);
-  if (!list.length) return null;
+  if (!list.length) {
+    if (kind === "scene") warnings.push(`${label}: escena montada sin planos en la línea de tiempo: escribe 2-6 planos con su encuadre (\`shot\`) y su acción.`);
+    return null;
+  }
   if (list[0].from > 0.25) warnings.push(`${label}: la línea de tiempo empieza en ${list[0].from} s; el primer tramo debe empezar en 0.`);
   if (duration - list[list.length - 1].to > 0.25) warnings.push(`${label}: la línea de tiempo acaba en ${list[list.length - 1].to} s y el clip dura ${duration} s.`);
   for (let k = 1; k < list.length; k++) {
     if (list[k].from < list[k - 1].to - 0.05) warnings.push(`${label}: los tramos ${k} y ${k + 1} de la línea de tiempo se solapan.`);
   }
-  if (list.length > 2) warnings.push(`${label}: ${list.length} tramos; como Buzzy, una acción por clip en 1 o 2 tramos (corta a otro plano para el resto).`);
+  if (kind === "scene") {
+    if (list.length < 2) warnings.push(`${label}: escena montada con un solo plano; si es una toma continua, usa clip_kind "shot".`);
+    if (list.length > 6) warnings.push(`${label}: ${list.length} planos en un clip; como mucho 6: divide la escena en dos clips encadenados.`);
+    list.forEach((b, k) => {
+      const shotSize = (b as { shot?: string }).shot;
+      if (!shotSize) warnings.push(`${label}: el plano ${k + 1} no tiene encuadre (\`shot\`): tamaño y ángulo en inglés («Close-up of @bibo, static»).`);
+      if (b.to - b.from < 1.45) warnings.push(`${label}: el plano ${k + 1} dura ${Math.round((b.to - b.from) * 10) / 10} s; ≥ 1,5 s para que el modelo corte y se entienda.`);
+      const prev = k > 0 ? (list[k - 1] as { shot?: string }).shot : undefined;
+      if (prev && shotSize && prev.toLowerCase() === shotSize.toLowerCase()) warnings.push(`${label}: los planos ${k} y ${k + 1} tienen el mismo encuadre; cambia tamaño o ángulo, o júntalos.`);
+    });
+  } else if (list.length > 2) {
+    warnings.push(`${label}: ${list.length} tramos; como Buzzy, una acción por clip en 1 o 2 tramos (corta a otro plano para el resto).`);
+  }
   for (const b of list) {
     const w = b.action.split(/\s+/).filter(Boolean).length;
     if (w > 25) { warnings.push(`${label}: un tramo tiene ${w} palabras; déjalo en ≤ 20 (una acción concreta).`); break; }
@@ -234,12 +271,24 @@ function normalizeTimeline(
   return list;
 }
 
+const CLIP_KIND_SCHEMA = z
+  .enum(["scene", "shot"])
+  .optional()
+  .describe(
+    "Tipo de clip. \"scene\" (por defecto, ESCENA MONTADA) = UNA generación de hasta ~15 s con 2-6 planos dentro que el modelo corta " +
+      "solo: `description` describe la escena entera y `timeline` lista los planos (encuadre en `shot` + acción). \"shot\" = plano a " +
+      "plano: una toma continua sin cortes (para repetir un plano concreto o un plano especial).",
+  );
+
 const SHOT_SCHEMA = z.object({
-  duration_seconds: z.number().optional(),
+  clip_kind: CLIP_KIND_SCHEMA,
+  duration_seconds: z.number().optional().describe("duración del clip en segundos; en una escena montada, la suma de sus planos (≤ 15 s; más larga → dos clips encadenados)"),
   description: z
     .string()
     .describe(
-      "La DESCRIPCIÓN DEL PLANO, CORTA (≤ 40 palabras, como Buzzy), en español con @alias: tamaño de plano y ángulo " +
+      "ESCENA MONTADA: la ESCENA en ≤ 50 palabras, en español con @alias: dónde (@alias del sitio), quién sale y en qué lado, qué pasa y la luz; " +
+        "sin planos ni tamaños (van en `timeline`). PLANO A PLANO: " +
+        "la DESCRIPCIÓN DEL PLANO, CORTA (≤ 40 palabras, como Buzzy), en español con @alias: tamaño de plano y ángulo " +
         "(«Plano medio, en tres cuartos»; casi siempre medio, primer plano o detalle), quién sale y en qué lado del cuadro, qué hace, " +
         "el objeto que importa y la luz en pocas palabras (las MISMAS en toda la escena). NO describas la habitación ni dónde está " +
         "cada mueble: eso lo pone la hoja de la localización (@alias del sitio). NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
@@ -250,7 +299,7 @@ const SHOT_SCHEMA = z.object({
   characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
   props: z.array(z.string()).optional().describe("nombres (exactos) de los objetos del inventario que aparecen en el plano (máx. 1-2)"),
   wardrobe: WARDROBE_SCHEMA,
-  camera_motion: z.string().optional().describe("la cámara EN INGLÉS y en ≤ 12 palabras, una sola: casi siempre «Static camera, tripod.» o un movimiento lento («Slow push-in to a close-up.»); referencia en references/10-direccion-camara.md. Va aquí y NO en la descripción"),
+  camera_motion: z.string().optional().describe("SOLO plano a plano (en una escena montada la cámara va en el `shot` de cada plano): la cámara EN INGLÉS y en ≤ 12 palabras, una sola: casi siempre «Static camera, tripod.» o un movimiento lento («Slow push-in to a close-up.»); referencia en references/10-direccion-camara.md. Va aquí y NO en la descripción"),
   requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
   audio_mode: z
     .enum(["references", "model"])
@@ -388,8 +437,10 @@ export const SHOT_TOOLS: ToolDef[] = [
       "de los beats (on_screen=true → línea de diálogo en el clip; on_screen=false → narración en el montaje). " +
       "El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos los planos del nodo (pásale siempre " +
       "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). Lee `references/09-planificacion-clips.md` " +
-      "antes de llamarla (sobre todo «Planificar como Buzzy»): planos cortos y sencillos, casi todos medios y primeros planos, " +
-      "el eje de la escena en `axis`, descripción ≤ 40 palabras, 1-2 tramos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
+      "antes de llamarla (sobre todo «Escena montada»). Por defecto cada clip es una ESCENA MONTADA (clip_kind \"scene\"): " +
+      "una generación de ≤ 15 s por escena (o por tramo de una escena larga) con la escena en `description` (≤ 50 palabras), " +
+      "el eje en `axis` y 2-6 planos en `timeline` (encuadre en `shot` + acción ≤ 20 palabras, cada uno de 1,5-4 s, casi todos medios " +
+      "y primeros planos). Plano a plano (clip_kind \"shot\") solo para planos sueltos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
       "a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
@@ -526,8 +577,12 @@ export const SHOT_TOOLS: ToolDef[] = [
           }
         }
 
-        const duration = sh.duration_seconds ?? 5;
+        const kind: "scene" | "shot" = sh.clip_kind ?? (ps?.clip_unit === "shot" ? "shot" : "scene");
+        const duration = sh.duration_seconds ?? (kind === "scene" ? 10 : 5);
         totalDuration += duration;
+        if (kind === "scene" && duration > 15.05) {
+          warnings.push(`Clip ${order + 1}: escena montada de ${duration} s; ≤ 15 s por clip (divide la escena en dos clips, el segundo "continue").`);
+        }
         const speechNeeded = dialogueSecondsNeeded(sh.lines ?? []);
         if (speechNeeded > duration + 0.2) {
           warnings.push(`Clip ${order + 1}: el habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${duration} s: alárgalo, acorta las réplicas o repártelas.`);
@@ -560,22 +615,23 @@ export const SHOT_TOOLS: ToolDef[] = [
         // on_screen_text del plano: del guion (ScriptScene.on_screen_text) si es el primer plano de la escena
         const onScreenText = isFirstOfScene && scene?.on_screen_text ? scene.on_screen_text : (sh.on_screen_text?.trim() || null);
 
-        warnings.push(...buzzyShotWarnings(sh, `Clip ${order + 1}`));
-        if (WIDE_RE.test(sh.description ?? "")) {
+        warnings.push(...buzzyShotWarnings(sh, `Clip ${order + 1}`, kind));
+        if (kind === "shot" && WIDE_RE.test(sh.description ?? "")) {
           const prevWide = i.shots.slice(0, order).some((p) => p.scene_id === sh.scene_id && WIDE_RE.test(p.description ?? ""));
           if (prevWide) warnings.push(`Clip ${order + 1}: segundo plano general de la escena; como Buzzy, un general como mucho por escena (para situar) y el resto medios, primeros planos y detalles.`);
         }
         const shot = await ctx.repo.createShot({
           series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
-          camera_motion: sh.camera_motion,
+          camera_motion: kind === "scene" ? null : sh.camera_motion,
           character_ids: shotCharIds.length ? shotCharIds : null,
           wardrobe_looks: wardrobeLooks,
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
           last_frame_context: sh.last_frame_context?.trim() || null,
           axis: sh.axis?.trim() || null,
-          timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings),
+          clip_kind: kind,
+          timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings, kind),
           sound: sh.sound?.trim() || null,
           on_screen_text: onScreenText,
           location_id: shotLocId,
@@ -661,6 +717,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       "NUNCA escrito entre llaves u otra marca dentro de `description` (eso no lo lee el compilador de voz).",
     schema: z.object({
       shot_id: z.string(),
+      clip_kind: CLIP_KIND_SCHEMA,
       scene_id: z.string().optional().describe("Escena del guion que cubre el plano (S1, S2…)"),
       beat_ids: z.array(z.string()).optional().describe("Beats del guion que cubre (S1.B1…). Las narraciones de esos beats que falten se añaden como líneas"),
       duration_seconds: z.number().optional(),
@@ -738,7 +795,8 @@ export const SHOT_TOOLS: ToolDef[] = [
       if (rest.on_screen_text !== undefined) patch.on_screen_text = rest.on_screen_text.trim() || null;
       if (rest.timeline !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
-        patch.timeline = normalizeTimeline(rest.timeline, rest.duration_seconds ?? current?.duration_seconds ?? 5, "Plano", warnings0);
+        const kind = (rest.clip_kind ?? current?.clip_kind) === "scene" ? "scene" : "shot";
+        patch.timeline = normalizeTimeline(rest.timeline, rest.duration_seconds ?? current?.duration_seconds ?? 5, "Plano", warnings0, kind);
       }
       if (ignore_continuity_conflicts !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);

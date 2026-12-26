@@ -326,9 +326,11 @@ export function ClipScript({
                 <div key={`${i}-${b.from}-${b.to}`} className="space-y-2">
                   <div className="grid grid-cols-[96px_minmax(0,1fr)] items-start gap-3">
                     <div className="pt-0.5 font-mono text-xs tabular-nums text-primary">
+                      {shot.clip_kind === "scene" && <div className="font-sans font-medium">Plano {i + 1}</div>}
                       {fmtSecs(b.from)}–{fmtSecs(b.to)} s
                     </div>
                     <div className="text-sm leading-relaxed text-foreground/90">
+                      {b.shot && <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground"><Mentions text={b.shot} /></div>}
                       <Mentions text={b.action} />
                     </div>
                   </div>

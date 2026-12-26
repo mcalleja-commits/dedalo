@@ -40,7 +40,10 @@ export function ShotSimpleView({ shot, node, lines, names }: { shot: Shot; node:
                 <span className="pt-0.5 text-xs tabular-nums text-muted-foreground">
                   {fmtSecs(b.from)}–{fmtSecs(b.to)} s
                 </span>
-                <p className="text-[15px] leading-relaxed text-foreground/90">{humanize(b.action, names)}</p>
+                <p className="text-[15px] leading-relaxed text-foreground/90">
+                  {b.shot && <span className="mr-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{humanize(b.shot, names)} ·</span>}
+                  {humanize(b.action, names)}
+                </p>
               </div>
             ))
           ) : shot.description?.trim() ? (

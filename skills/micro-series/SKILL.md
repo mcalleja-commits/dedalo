@@ -163,9 +163,10 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    que entendería un espectador (`references/06c-editor-de-guion.md`). Corrige con `update_script_scene`
    hasta que apruebe y enséñale al usuario el guion y el informe; `approve_episode_script` solo con su
    OK (o `force:true` si decide seguir con hallazgos). `plan_shots` no planifica sin guion aprobado.
-1. **Planificar los clips de todos los episodios** (`plan_shots`) → primero «Planificar como Buzzy» de
-   `references/09-planificacion-clips.md` (clips cortos: descripción ≤ 40 palabras, 1-2 tramos, el eje en
-   `axis`, ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro) y
+1. **Planificar los clips de todos los episodios** (`plan_shots`) → primero «Escena montada» y «Planificar
+   como Buzzy» de `references/09-planificacion-clips.md` (por defecto **un clip por escena**, ≤ 15 s, con la
+   escena en `description` ≤ 50 palabras, el eje en `axis` y 2-6 planos en `timeline`, cada uno con su
+   encuadre en `shot` y su acción; ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro) y
    `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
    `references/10c-encuadres-y-angulos.md`). La **descripción de cada clip es solo la escena**, lo que

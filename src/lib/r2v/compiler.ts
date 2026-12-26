@@ -505,7 +505,8 @@ export function compileShot(opts: {
     );
   }
 
-  const { prompt, warnings: promptWarnings, timings } = (promptStyleFor(graph.series) === "compact" ? buildCompactPrompt : buildPrompt)({
+  const builder = clipKindFor(shot) === "scene" ? buildScenePrompt : promptStyleFor(graph.series) === "compact" ? buildCompactPrompt : buildPrompt;
+  const { prompt, warnings: promptWarnings, timings } = builder({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
   });
@@ -800,6 +801,171 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   const words = prompt.split(/\s+/).filter(Boolean).length;
   if (words > COMPACT_PROMPT_MAX_WORDS) {
     warnings.push(`El prompt tiene ${words} palabras (objetivo ≤ ${COMPACT_PROMPT_MAX_WORDS}, como Buzzy): acorta la descripción (≤ 40 palabras), los tramos (≤ 20 cada uno) y la cámara.`);
+  }
+  return { prompt, warnings, timings: lineTimingsOut };
+}
+
+/**
+ * Tipo de clip (rama v5_escena_montada): "scene" = ESCENA MONTADA (varios planos dentro de una generación);
+ * "shot" = plano a plano (una toma continua). Solo `Shot.clip_kind` manda: los planos antiguos son "shot".
+ */
+export function clipKindFor(shot: Pick<Shot, "clip_kind">): "scene" | "shot" {
+  return shot.clip_kind === "scene" ? "scene" : "shot";
+}
+
+/** Palabras a partir de las que el prompt de una escena montada avisa (escena + 5 referencias + 6 planos de ~20). */
+export const SCENE_PROMPT_MAX_WORDS = 480;
+
+/** Planos más cortos que esto no le dan tiempo al modelo a cortar ni a decir nada. */
+export const SCENE_MIN_SHOT_SECONDS = 1.5;
+
+/**
+ * Prompt de una ESCENA MONTADA (rama v5_escena_montada, 26-12-2026: «hagámoslo como Buzzy o WaveSpeed»):
+ * una sola generación con varios planos dentro, que el modelo corta solo. Orden:
+ * 1. la escena (dónde, quién, qué pasa, la luz) y, en un "continue", de dónde arranca;
+ * 2. las referencias, una línea de uso por imagen, y las voces;
+ * 3. estilo y eje;
+ * 4. los planos: «Shot n (a-b s): <encuadre>. <acción>» con la frase de quien habla en su plano;
+ * 5. lo técnico: cómo se dicen las frases, el montaje (cortes secos, cada plano otro tamaño o ángulo, mismo
+ *    sitio y posiciones), el sonido sin música y sin subtítulos ni texto.
+ */
+function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<typeof buildPrompt> {
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
+  const warnings: string[] = [];
+  const out: string[] = [];
+  const taggedRefs = refs.filter((r) => r.tag);
+  const onScreen = onScreenCharacters(graph, shot, refs);
+  const transforms = shotTransforms(shot);
+  const narrationOnly = (l: DialogueLine) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    return l.kind === "narration" || c?.kind === "narrator";
+  };
+  const refInfo: Record<string, { tag: string | null; name: string }> = {};
+  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  const withTags = (t: string) => substituteDescriptionAliases(t, refInfo);
+
+  // Personajes de la escena que no se nombran con @alias en la descripción ni en los planos: sin ficha.
+  const mentioned = [shot.description ?? "", ...(shot.timeline ?? []).map((b) => b.action)].join(" ").toLowerCase();
+  const unnamed = (shot.character_ids ?? [])
+    .map((id) => graph.characters.find((x) => x.id === id))
+    .filter((c): c is Character => !!c && c.kind !== "narrator" && (!c.alias || !mentioned.includes(`@${c.alias.toLowerCase()}`)));
+  if (unnamed.length) {
+    warnings.push(
+      `${unnamed.map((c) => c.name).join(", ")} sale(n) en la escena pero no se nombra(n) con @alias: no se adjunta su imagen de referencia.`,
+    );
+  }
+
+  // 1. La escena.
+  const scene: string[] = [];
+  const desc = ensureSentence(withTags(shot.description ?? ""));
+  const only = onScreen.length === 1 ? ` Only ${onScreen[0].name} appears.` : onScreen.length > 1 ? ` Only ${listNames(onScreen.map((c) => c.name))} appear, each one once.` : "";
+  if (desc.trim()) scene.push(`Scene: ${desc}${only}`);
+  else warnings.push("La escena montada no tiene descripción: escribe dónde, quién y qué pasa en ≤ 50 palabras.");
+  const continues = !firstLast && (shot.transition ?? "continue") === "continue";
+  if (continues && hasInputFrame) scene.push("Start: the first shot opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
+  else if (continues && startState?.text.trim()) scene.push(`Start: ${ensureSentence(namesForAliases(startState.text.trim(), graph))}`);
+  if (scene.length) out.push(scene.join("\n"));
+
+  // 2. Referencias y voces.
+  const refLines = taggedRefs.map((r) => compactReferenceLine(r, transforms).replace("the camera sees only the part this shot needs", "each shot sees only the part it needs"));
+  if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE.replace("come from this shot", "come from each shot"));
+  if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous clip: keep the same set, positions, props, wardrobe and light; do not copy its framing.`);
+  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+  if (refLines.length) out.push(refLines.join("\n"));
+
+  // 3. Estilo y eje.
+  const head: string[] = [];
+  const style = compactStyleLine(graph.series, onScreen.length > 0);
+  if (style) head.push(`Style: ${style} Same look in every shot.`);
+  else warnings.push("La serie no tiene estilo visual guardado (set_visual_style): cada clip puede salir con un estilo distinto.");
+  if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))} Keep it in every shot.`);
+  else if (onScreen.length > 1) warnings.push("La escena no tiene eje (`axis`): escribe en una frase dónde está la cámara y quién queda a cada lado.");
+  if (head.length) out.push(head.join("\n"));
+
+  // 4. Los planos, con la frase de cada uno dentro.
+  const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
+  if (beats.length < 2) warnings.push(`La escena montada tiene ${beats.length} plano(s): necesita 2-6 en la línea de tiempo (cada uno con su encuadre en \`shot\`).`);
+  if (beats.length > 6) warnings.push(`La escena montada tiene ${beats.length} planos: como mucho 6 por clip (divide la escena en dos clips encadenados).`);
+  for (const [k, b] of beats.entries()) {
+    if (!b.shot?.trim()) warnings.push(`Plano ${k + 1} de la escena sin encuadre (\`shot\`): di el tamaño y el ángulo («Close-up of Bibo, static»).`);
+    if (b.to - b.from < SCENE_MIN_SHOT_SECONDS - 0.05) warnings.push(`Plano ${k + 1} de la escena dura ${secs(b.to - b.from)} s: menos de ${SCENE_MIN_SHOT_SECONDS} s no le da tiempo al modelo.`);
+    const prev = beats[k - 1]?.shot?.trim().toLowerCase();
+    if (k > 0 && prev && prev === b.shot?.trim().toLowerCase()) warnings.push(`Planos ${k} y ${k + 1} de la escena con el mismo encuadre: cambia el tamaño o el ángulo, o júntalos.`);
+  }
+  let lineTimingsOut: { line_id: string; start: number; end: number }[] = [];
+  const narrationMode = graph.series.production_settings?.narration_mode ?? "montage";
+  const linesForClip = narrationMode === "montage" ? lines.filter((l) => !narrationOnly(l)) : lines;
+  const timings = linesForClip.length ? alignLineTimings(linesForClip, beats, shot.duration_seconds, graph) ?? lineTimings(linesForClip, shot.duration_seconds) : null;
+  if (timings) lineTimingsOut = linesForClip.map((l, k) => ({ line_id: l.id, start: timings[k].start, end: timings[k].end }));
+  const spoken = (l: DialogueLine) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    if (narrationOnly(l)) return `Voice-over${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
+    return `${c?.name ?? l.speaker ?? "Someone"} says${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
+  };
+  const beatOf = (t: number) => {
+    const idx = beats.findIndex((b) => t >= b.from - 0.05 && t < b.to);
+    return idx >= 0 ? idx : beats.length - 1;
+  };
+  const byBeat = new Map<number, DialogueLine[]>();
+  linesForClip.forEach((l, k) => {
+    // El plano donde cae el MEDIO de la frase (el inicio puede adelantarse por el silencio de cola).
+    const t = timings?.[k];
+    const j = beats.length ? beatOf(t ? (t.start + t.end) / 2 : 0) : -1;
+    byBeat.set(j, [...(byBeat.get(j) ?? []), l]);
+  });
+  const shotLines = beats.map((b, k) => {
+    // En los planos, solo el nombre: la etiqueta de la imagen ya va en la escena y en las referencias.
+    const framing = b.shot?.trim() ? `${ensureSentence(namesForAliases(b.shot.trim(), graph))} ` : "";
+    const said = (byBeat.get(k) ?? []).map(spoken).join(" ");
+    return `Shot ${k + 1} (${secs(b.from)}-${secs(b.to)} s): ${framing}${ensureSentence(namesForAliases(b.action.trim(), graph))}${said ? ` ${said}` : ""}`;
+  });
+  const loose = byBeat.get(-1) ?? [];
+  if (loose.length) shotLines.push(...loose.map(spoken));
+  if (shot.last_frame_context?.trim()) shotLines.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
+  if (shotLines.length) out.push(shotLines.join("\n"));
+
+  // 5. Lo técnico.
+  const tech: string[] = [];
+  if (linesForClip.length) {
+    const needed = dialogueSecondsNeeded(linesForClip);
+    if (shot.duration_seconds && needed > shot.duration_seconds + 0.2) {
+      warnings.push(`El habla no cabe holgada en ${shot.duration_seconds} s (necesita ~${needed} s): alarga la escena, acorta las réplicas o divídela.`);
+    }
+    const rules: string[] = [`Dialogue spoken in ${languagePhraseForCode(graph.series.language)}, word for word, in the shot where it is written.`];
+    const dialogue = linesForClip.filter((l) => !narrationOnly(l));
+    if (dialogue.length) rules.push("Whoever speaks moves their lips; one person at a time.");
+    const speakerIds = new Set(dialogue.map((l) => l.character_id).filter(Boolean));
+    const silent = onScreen.filter((c) => !speakerIds.has(c.id)).map((c) => c.name);
+    if (silent.length && dialogue.length) rules.push(`${listNames(silent)} ${silent.length === 1 ? "does" : "do"} not speak.`);
+    if (!useVoiceRefs) {
+      for (const c of speakers) {
+        const d = voiceDescriptionFor(c);
+        if (d) rules.push(`${c.name}'s voice: ${shortVoice(d)}.`);
+      }
+    }
+    const lastEnd = timings?.length ? timings[timings.length - 1].end : null;
+    if (lastEnd !== null && shot.duration_seconds && lastEnd > shot.duration_seconds - SPEECH_TAIL_S + 0.05) {
+      warnings.push(`La última frase acaba en ${secs(lastEnd)} s de una escena de ${secs(shot.duration_seconds)} s: deja ${secs(SPEECH_TAIL_S)} s de silencio al final.`);
+    }
+    tech.push(rules.join(" "));
+  }
+  tech.push(
+    beats.length >= 2
+      ? `Editing: ${beats.length} shots with hard cuts at the times above; every shot a different size or angle; the same place, positions, props, wardrobe and light in every shot.`
+      : "Editing: one continuous shot.",
+  );
+  tech.push(`Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Sound effects in sync with the action and the ambience of the place; no music.`);
+  tech.push(`No subtitles, no on-screen text, no logos.${onScreen.length === 0 && lines.every(narrationOnly) ? " No people." : ""}`);
+  out.push(tech.join("\n"));
+  if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
+    warnings.push("La descripción pide texto en pantalla (rótulo, título…): pásalo a on_screen_text (se incrusta en postproducción).");
+  }
+  if (shot.camera_motion?.trim()) warnings.push("En una escena montada la cámara va en el encuadre de cada plano (`timeline[].shot`); `camera_motion` no se envía.");
+
+  const prompt = out.join("\n\n");
+  const words = prompt.split(/\s+/).filter(Boolean).length;
+  if (words > SCENE_PROMPT_MAX_WORDS) {
+    warnings.push(`El prompt de la escena tiene ${words} palabras (objetivo ≤ ${SCENE_PROMPT_MAX_WORDS}): acorta la descripción (≤ 50), cada plano (≤ 20) o divide la escena.`);
   }
   return { prompt, warnings, timings: lineTimingsOut };
 }

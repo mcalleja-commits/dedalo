@@ -8,7 +8,53 @@ Es la fase que más decide si el episodio funciona. Léela antes de cada `plan_s
 Partir el episodio en clips que, montados, se vean como **una película continua**: sin saltos de cara,
 de ropa, de luz ni de posición, con el diálogo completo y con lip-sync.
 
-## Planificar como Buzzy (v5, 26-12-2026): manda sobre todo lo demás
+## Escena montada (por defecto, 26-12-2026): una generación por escena, con sus planos dentro
+
+Como Buzzy (micro-drama) y WaveSpeed: los modelos de vídeo actuales (Muse, HappyWan, Seedance, Kling)
+generan **un solo vídeo con varios planos y cortes dentro**. Como lo hacen todo de una vez, mantienen la
+cara, el decorado, las posiciones y la luz entre planos mucho mejor que con un clip por plano. Así que cada
+clip (`clip_kind: "scene"`, el valor por defecto) es **una escena entera, o un tramo de ≤ 15 s** de una
+escena larga:
+
+1. **La escena en `description`** (≤ 50 palabras, español con `@alias`): dónde (`@alias` del sitio), quién
+   sale y en qué lado del cuadro, qué pasa y la luz. **Sin tamaños de plano ni cámara**: eso va en cada plano.
+2. **Las referencias**: nombra con `@alias` a todos los que salen, el sitio y el objeto que importa (el
+   compilador pone una línea de uso por imagen). No describas la habitación: la pone la hoja del sitio.
+3. **El eje en `axis`**, una frase; el compilador añade «mantenlo en todos los planos».
+4. **Los planos en `timeline`**: 2-6 tramos seguidos de 0 a la duración, **cada uno de 1,5 a 4 s**, con:
+   - `shot`: el encuadre **en inglés** y en ≤ 10 palabras (tamaño, ángulo y cámara): «Wide shot, static»,
+     «Close-up of @bibo, static», «Over-the-shoulder of @elian toward @bibo», «Insert of the toy, slow push-in».
+   - `action`: lo que pasa en ese plano, ≤ 20 palabras. Si alguien habla en él, escríbelo con un verbo
+     («@bibo le pregunta, preocupado»): el compilador pone su frase dentro de ese plano.
+   - Cada plano con **otro tamaño o ángulo** que el anterior. Un general como mucho, para situar; el resto
+     medios, primeros planos, contraplanos y detalles. Plano y contraplano para el diálogo.
+   - Una frase por plano como mucho, y que quepa: ~2,5 palabras por segundo.
+5. **Duración** = la suma de los planos, ≤ 15 s. Una escena más larga se parte en dos clips: el segundo con
+   `transition: "continue"` (arranca en el último fotograma del primero) y el mismo eje.
+6. **`camera_motion` no se usa**: la cámara de cada plano va en su `shot`.
+7. **«Así termina»** (`last_frame_context`): cómo queda el último plano, una frase.
+8. **Lo técnico lo pone el compilador**, no lo escribas: frases literales en su idioma, cortes secos en los
+   tiempos marcados, mismo sitio y posiciones en todos los planos, sonido sin música, sin subtítulos ni texto.
+
+Ejemplo (una escena de 12 s en el taller):
+
+```
+clip_kind: "scene", duration_seconds: 12
+description: "De noche en el @taller_elian, bajo la lámpara: @elian, a la izquierda ante el banco, repara el
+  @juguete_bibo; @bibo le mira desde su taburete a la derecha."
+axis: "La cámara junto a la puerta; @elian a la izquierda, @bibo a la derecha."
+timeline:
+  0-3  shot "Wide shot, three-quarter angle, static"   action "@elian gira el bailarín bajo la lupa; @bibo se inclina."
+  3-6  shot "Close-up of @bibo, static"                action "@bibo le pregunta, preocupado, retorciendo la bufanda."
+  6-9  shot "Insert of @guante_resonancia on the toy"  action "Los filamentos del guante se encienden en turquesa."
+  9-12 shot "Medium close-up of @elian, static"        action "@elian levanta la vista hacia @bibo y le contesta con media sonrisa."
+lines: Bibo «¿Tiene arreglo, Elian?» · Elian «Todo tiene arreglo, Bibo.»
+```
+
+**Plano a plano** (`clip_kind: "shot"`) queda para repetir un plano concreto o para un plano especial (un
+plano secuencia, un Start & end frame): una toma continua sin cortes, con las reglas de la sección siguiente.
+
+## Planificar como Buzzy (v5, 26-12-2026): reglas de cada plano (también dentro de una escena montada)
 
 El modelo de vídeo sigue las IMÁGENES de referencia mucho más que el texto. Cuanto más texto espacial,
 más se contradice y más se inventa (con ~2.400 palabras Muse rehacía el decorado; con ~200 acertaba).
