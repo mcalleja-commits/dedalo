@@ -5,8 +5,6 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 
 ## Serie
 
-- [ ] El usuario ha **validado el storyboard completo** (`approve_storyboard`) y no se ha cambiado nada
-      desde entonces.
 - [ ] Los episodios tienen su resumen y su guion compuestos desde los clips (`compose_scene_from_shots`).
 
 - [ ] Estilo visual guardado, con `medium`, y con `Era & world` y `Avoid` si la serie es de época.
@@ -65,7 +63,7 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] El clip que sigue a una transformación es un corte (`cut`).
 - [ ] El primer episodio abre con clips de establecimiento y voz en off; el rótulo va en
       `on_screen_text`, nunca en la descripción.
-- [ ] Cada clip tiene `timeline` (2-4 tramos que cubren su duración, sin diálogo) y el último tramo acaba
+- [ ] Cada clip tiene `timeline` (1 o 2 tramos de al menos 1,5 s que cubren su duración, sin diálogo; nunca más de 2 en un clip de 5–6 s) y el último tramo acaba
       en su «así termina»; el tramo en que alguien habla lo dice con un verbo («@x le contesta»), sin la frase.
 - [ ] Cada clip tiene `sound` (ambiente y efectos) y ninguno pide música: la música va en el montaje.
 - [ ] Ninguna descripción lleva segundos, sonido, rótulos ni movimientos de cámara.

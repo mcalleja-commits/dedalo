@@ -20,7 +20,7 @@ const SYSTEM_ACTOR = { login: "sistema", correo: "sistema@dedalo.local", nombre:
 /** Prefijo que marca un mensaje de usuario como evento oculto (no se pinta como burbuja del usuario). */
 export const HIDDEN_EVENT_PREFIX = "[evento]";
 
-function batchSummaryText(batch: JobBatch, cutWarnings: string[] = []): string {
+function batchSummaryText(batch: JobBatch, cutWarnings: string[] = [], takeReports: string[] = []): string {
   const estado = batch.status === "done" ? "terminó" : batch.status === "failed" ? "terminó con fallos" : "se canceló";
   return (
     `${HIDDEN_EVENT_PREFIX} El lote "${batch.label}" ${estado}: ${batch.done_jobs} de ${batch.total_jobs} job(s) hechos` +
@@ -28,6 +28,10 @@ function batchSummaryText(batch: JobBatch, cutWarnings: string[] = []): string {
     (cutWarnings.length
       ? `Posibles cortes escondidos (la imagen salta de golpe en un fotograma; el modelo pudo cortar y recomponer la escena): ${cutWarnings.join("; ")}. ` +
         "Díselo al usuario con el segundo exacto y propón recortar el clip en el montaje o rehacerlo. "
+      : "") +
+    (takeReports.length
+      ? `Revisión de toma contra el storyboard (automática):\n\n${takeReports.join("\n\n")}\n\n` +
+        "Enséñale al usuario estos informes tal cual (✔/✘) y, si alguno sale RECHAZADO, propón repetir solo ese plano con su coste (nunca por tu cuenta). "
       : "") +
     `Cuéntaselo al usuario (si son imágenes de elementos, enséñaselas y pide aprobación) y sigue con el siguiente paso pendiente.`
   );
@@ -52,7 +56,15 @@ export async function scheduleAutoEvent(seriesId: string, batch: JobBatch): Prom
     const cutWarnings = shots
       .filter((s) => s.clip_cut_check && s.clip_cut_check.clip_url === s.clip_video_url && s.clip_cut_check.cuts_at.length > 0 && s.clip_cut_check.checked_at >= batch.created_at)
       .map((s) => `plano #${s.order_index + 1} a los ${s.clip_cut_check!.cuts_at.map((c) => `${c} s`).join(", ")}`);
-    const text = batchSummaryText(batch, cutWarnings);
+    // Storyboard visual: informe punto por punto de las tomas revisadas en este lote (las de siempre no van aquí).
+    const { takeReviewReport } = await import("@/lib/clip-qa");
+    const takeReports = shots
+      .filter((s) => s.clip_video_url)
+      .sort((a, b) => a.order_index - b.order_index)
+      .map((s) => ({ s, r: (s.take_reviews ?? []).filter((r) => r.clip_url === s.clip_video_url).pop() }))
+      .filter(({ r }) => r?.checklist?.length && r.checked_at >= batch.created_at)
+      .map(({ s, r }) => takeReviewReport(r!, s));
+    const text = batchSummaryText(batch, cutWarnings, takeReports);
     const run = createRun({ sessionId: session.id, seriesId });
     await runWithActor(SYSTEM_ACTOR, async () => {
       try {

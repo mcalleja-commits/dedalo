@@ -15,7 +15,9 @@ import { promisify } from "util";
 import { writeFile, mkdir, rename } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import type { EpisodeMontage, Shot } from "@/lib/types";
+import type { DialogueLine, EpisodeMontage, Shot } from "@/lib/types";
+import { stemsValid } from "@/lib/audio/stems";
+import { buildDubMontage, type DubVoice } from "./dub-mix";
 import { probeClip, type ClipProbe } from "@/lib/merge";
 import type { CanvasDimensions } from "./overlays";
 import { generateTitleOverlay, generateSubtitleOverlay, generateStoryboardCard, subtitleCards } from "./overlays";
@@ -36,6 +38,13 @@ export interface RenderOptions {
   workDir: string;
   /** Ruta de salida del vídeo final. */
   outputPath: string;
+  /**
+   * Idioma de DOBLAJE (BCP-47). Sin él, el original de siempre. Con él: fondo sin voz de cada clip, tomas
+   * dobladas en su sitio, subtítulos y rótulos del idioma, y los efectos `dub_only` (ver `dub-mix.ts`).
+   */
+  lang?: string | null;
+  /** Frases del episodio con sus traducciones (obligatorio con `lang`). */
+  lines?: DialogueLine[] | null;
 }
 
 /** Resultado del render. */
@@ -88,6 +97,14 @@ export async function renderMontage(
     const synced = syncVoices(montage, analyses);
     montage = synced.montage;
     warnings.push(...synced.warnings);
+    // DOBLAJE: sobre el original sincronizado (tramo exacto de cada voz), las tomas del idioma en su sitio.
+    let dubVoices: DubVoice[] | null = null;
+    if (opts.lang) {
+      const dub = buildDubMontage(montage, opts.lines ?? [], opts.lang);
+      montage = dub.montage;
+      dubVoices = dub.voices;
+      warnings.push(...dub.warnings);
+    }
 
     // 1. VÍDEO: procesar clips con recortes/velocidad y concatenar
     const videoSegments = await processVideoClips(montage, clips, canvas, workDir, mode, warnings);
@@ -106,7 +123,7 @@ export async function renderMontage(
     // Duración en pantalla = material / velocidad (antes multiplicaba: a 0,8× el audio salía más corto y
     // el episodio se cortaba por el final).
     const totalDuration = clipSpans(montage).at(-1)?.to ?? 0;
-    await mixAudio(montage, clips, videoSegments, finalAudio, totalDuration, workDir, warnings);
+    await mixAudio(montage, clips, videoSegments, finalAudio, totalDuration, workDir, warnings, dubVoices);
 
     // 5. UNIÓN: vídeo + audio → salida final
     await execFileAsync(
@@ -175,8 +192,11 @@ async function transcribeDialogueClips(
       const a = analyses[i];
       const shotId = montage.clips[i].shot_id;
       if (!a?.has_audio || !a.speech.length || !withSubs.has(shotId)) continue;
-      const url = clips.find((c) => c.shot.id === shotId)?.videoUrl ?? shotId;
-      const r = await transcribeSpeechWindows(path.join(workDir, `clip_${i}.mp4`), a.speech, url, workDir);
+      const cd = clips.find((c) => c.shot.id === shotId);
+      const voiceFile = path.join(workDir, `voice_${i}.mp3`);
+      const useVoice = existsSync(voiceFile) && !!cd?.shot.audio_stems?.voice_url;
+      const url = useVoice ? cd!.shot.audio_stems!.voice_url : (cd?.videoUrl ?? shotId);
+      const r = await transcribeSpeechWindows(useVoice ? voiceFile : path.join(workDir, `clip_${i}.mp4`), a.speech, url, workDir);
       if (r) {
         analyses[i] = { ...a, speech: r.windows, texts: r.texts, voiced: a.speech };
         seconds += r.seconds;
@@ -197,8 +217,17 @@ async function analyzeClips(montage: EpisodeMontage, clips: ClipData[], workDir:
       const url = clips.find((c) => c.shot.id === montage.clips[i].shot_id)?.videoUrl;
       if (!url) continue;
       const file = path.join(workDir, `clip_${i}.mp4`);
+      const shot = clips.find((c) => c.shot.id === montage.clips[i].shot_id)?.shot;
       try {
         if (!existsSync(file)) await downloadFile(url, file);
+        // Con la voz aislada del clip (`audio_stems`), el habla se mide en ELLA: sin efectos, música ni
+        // ambiente que se confundan con la voz, cada frase sale al milisegundo (subtítulos exactos).
+        if (shot && shot.clip_video_url === url && stemsValid(shot)) {
+          const voiceFile = path.join(workDir, `voice_${i}.mp3`);
+          if (!existsSync(voiceFile)) await downloadFile(shot.audio_stems!.voice_url, voiceFile);
+          out[i] = { has_audio: true, speech: shot.audio_stems!.speech.map(([a, b]) => [a, b] as [number, number]) };
+          continue;
+        }
         out[i] = await analyzeClipAudio(file);
       } catch (e) {
         warnings.push(`Clip ${i + 1}: no se pudo medir su audio (${String((e as Error).message ?? e).slice(0, 80)}).`);
@@ -506,8 +535,9 @@ async function generateOverlays(
     overlays.push({ path: overlayPath, from: title.from, to: title.to });
   }
 
-  // Subtítulos (solo si burn_subtitles = true)
-  if (montage.mix?.burn_subtitles !== false) {
+  // Subtítulos dibujados SOLO si se pide (burn_subtitles = true, p. ej. para redes). Por defecto el vídeo va
+  // limpio y los subtítulos son pistas por idioma (lib/i18n/subtitles.ts), 24-12-2026.
+  if (montage.mix?.burn_subtitles === true) {
     for (let i = 0; i < montage.subtitles.length; i++) {
       const sub = montage.subtitles[i];
       // Un subtítulo de más de 2 renglones va en varias tarjetas seguidas (el overlay solo dibuja 2).
@@ -603,10 +633,12 @@ async function mixAudio(
   totalDuration: number,
   workDir: string,
   warnings: string[],
+  dubVoices: DubVoice[] | null = null,
 ): Promise<void> {
   const inputs: string[] = [];
   const fc: string[] = [];
   let inputIdx = 0;
+  const dub = !!dubVoices;
 
   // 1. AUDIO DE LOS CLIPS: una pista por clip, de la duración EXACTA de su tramo de vídeo, en orden.
   //    Un clip sin audio (o que no se pueda leer) aporta silencio de su duración: si se saltara, todo el
@@ -642,16 +674,32 @@ async function mixAudio(
       }
     }
 
+    // DOBLAJE: el audio del clip es su FONDO sin voz (`audio_stems.background_url`). Su nivel se calcula
+    // con el audio ORIGINAL del tramo: normalizar el fondo por su propia sonoridad subiría los restos de voz.
+    let bgPath: string | null = null;
+    if (hasAudio && dub) {
+      const st = clipData?.shot.audio_stems;
+      if (clipData?.shot && stemsValid(clipData.shot) && st?.background_url) {
+        bgPath = path.join(workDir, `bg_${i}.mp3`);
+        try {
+          if (!existsSync(bgPath)) await downloadFile(st.background_url, bgPath);
+        } catch {
+          bgPath = null;
+        }
+      }
+      if (!bgPath && hasDialogue(i)) warnings.push(`Clip ${i + 1}: sin fondo separado; en el doblaje se oirá la voz original debajo.`);
+    }
     if (hasAudio) {
       // atempo admite 0.5-2; fuera de 0.75-1.25 el vídeo congela en vez de cambiar velocidad.
       const tempo = speed !== 1.0 && speed >= 0.5 && speed <= 2 ? `atempo=${speed.toFixed(4)},` : "";
-      const extract = () => execFileAsync("ffmpeg", [
+      const extractFrom = (src: string, dest: string) => execFileAsync("ffmpeg", [
         "-v", "error", "-y",
         "-ss", String(mc.in), "-t", String(mc.out - mc.in),
-        "-i", originalPath, "-vn",
+        "-i", src, "-vn",
         "-af", `${tempo}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${segDuration.toFixed(3)}`,
-        "-ar", "48000", "-ac", "2", "-acodec", "pcm_s16le", audioPath,
+        "-ar", "48000", "-ac", "2", "-acodec", "pcm_s16le", dest,
       ], BIG_BUFFER);
+      const extract = () => extractFrom(originalPath, audioPath);
       try {
         await extract();
       } catch {
@@ -671,6 +719,14 @@ async function mixAudio(
         // algo por debajo. Más la ganancia manual del clip.
         const target = hasDialogue(i) ? STEM_LUFS.dialogue : STEM_LUFS.clip_fx;
         const gain = gainToTarget(await measureLufs(audioPath), target) + (mc.gain_db ?? 0);
+        if (bgPath) {
+          // El tramo del fondo sustituye al original, con la MISMA ganancia que habría llevado el original.
+          try {
+            await extractFrom(bgPath, audioPath);
+          } catch {
+            warnings.push(`Clip ${i + 1}: no se pudo leer su fondo separado; en el doblaje se oirá la voz original.`);
+          }
+        }
         if (Math.abs(gain) > 0.3) {
           const leveled = path.join(workDir, `clip_audio_${i}_lv.wav`);
           await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", audioPath, "-af", `volume=${gain.toFixed(2)}dB`, "-acodec", "pcm_s16le", leveled], BIG_BUFFER);
@@ -727,9 +783,32 @@ async function mixAudio(
     inputIdx++;
   }
 
+  // 2b. VOCES DEL DOBLAJE: cada toma en su sitio (ver `dub-mix.ts`), con el efecto de su frase (radio,
+  //     interfono…), al nivel del diálogo y acelerada si no cabía en su hueco.
+  for (const v of dubVoices ?? []) {
+    const raw = path.join(workDir, `dub_${v.line_id}.mp3`);
+    try {
+      if (!existsSync(raw)) await downloadFile(v.url, raw);
+    } catch {
+      warnings.push(`Toma doblada ${v.line_id}: no se pudo descargar; esa frase va en silencio.`);
+      continue;
+    }
+    const fx = voiceFxFilter(v.voice_fx ?? null);
+    const tempo = v.tempo > 1.001 ? `atempo=${v.tempo.toFixed(3)},` : "";
+    const prepared = path.join(workDir, `dub_${v.line_id}.wav`);
+    await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", raw, "-af", `${tempo}aresample=48000${fx ? `,${fx}` : ""}`, "-ac", "1", "-acodec", "pcm_s16le", prepared], BIG_BUFFER);
+    const gain = gainToTarget(await measureLufs(prepared), STEM_LUFS.dialogue);
+    inputs.push("-i", prepared);
+    fc.push(`[${inputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,adelay=${Math.round(v.from * 1000)}:all=1,apad=whole_dur=${totalDuration}[narr${inputIdx}]`);
+    narrationLabels.push(`[narr${inputIdx}]`);
+    inputIdx++;
+  }
+
   // 3. AMBIENTE (en bucle): items con asset
   const ambienceLabels: string[] = [];
   for (const amb of montage.ambience) {
+    // Los efectos que reponen lo que sonaba bajo la voz solo van en los doblajes (el original ya lo tiene).
+    if (amb.dub_only && !dub) continue;
     if (!amb.asset?.url) {
       warnings.push(`Ambiente "${amb.prompt.slice(0, 30)}..." sin asset, se omite`);
       continue;
@@ -834,7 +913,8 @@ async function mixAudio(
 
   // 6. DUCKING: bajar música/ambiente bajo la voz
   const useDucking = montage.mix?.ducking !== false;
-  const voiceStreams = [clipsAudioLabel, ...narrationLabels].filter(Boolean);
+  // En un doblaje el audio de los clips es el FONDO (sin voz): no es voz y no debe bajar la música; va aparte.
+  const voiceStreams = [dub ? "" : clipsAudioLabel, ...narrationLabels].filter(Boolean);
 
   let finalMusicLabel = "";
   let finalAmbienceLabels = ambienceLabels;
@@ -879,7 +959,7 @@ async function mixAudio(
   }
 
   // 7. MEZCLA FINAL: todos los streams + loudnorm
-  const allStreams = [...voiceOut, finalMusicLabel, ...finalAmbienceLabels].filter(Boolean);
+  const allStreams = [...voiceOut, dub ? clipsAudioLabel : "", finalMusicLabel, ...finalAmbienceLabels].filter(Boolean);
 
   if (allStreams.length === 0) {
     // Sin audio: generar silencio

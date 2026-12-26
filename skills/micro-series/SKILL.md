@@ -167,7 +167,8 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
    `references/10c-encuadres-y-angulos.md`). La **descripción de cada clip es solo la escena**, lo que
-   ve el usuario, empezando por el tamaño de plano y el ángulo y compuesta en capas: el estilo, la cámara
+   ve el usuario, compuesta en capas, con el sitio solo por su @alias (la habitación la pone la hoja de
+   referencia). El encuadre de partida va en `framing` (tamaño, altura y lado); el estilo, la cámara
    (`camera_motion`), el orden en segundos (`timeline`), el sonido (`sound`), el rótulo
    (`on_screen_text`, que va al montaje) y el diálogo (`lines`) van en sus campos y los añade el
    compilador. Música, rótulos, títulos y subtítulos se hacen en postproducción, nunca en el clip. Modelo, duración máxima por clip, resolución y ratio salen
@@ -176,7 +177,42 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    en ese clip). Cada clip lleva `scene_id`, `beat_ids` y `continuity_states` (estado de personajes y
    objetos al empezar) del guion; todos los beats deben quedar cubiertos. Planifica por **cobertura**
    (plano de situación, plano/contraplano, insertos, reacciones, duraciones mixtas: ver
-   `10-direccion-camara.md`). La **voz en off no va en el clip**: va en el montaje como pista aparte
+   `10-direccion-camara.md`). **Bien a la primera** (el usuario no quiere rondas de «reviso, retoco y
+   salen cosas nuevas»):
+   - Antes de escribir, lee `references/15-qa-escena.md`: son los criterios EXACTOS con los que el revisor
+     juzgará cada clip. Escribe contra ellos.
+   - **Continuidad de escena, obligatoria** → `references/20-continuidad-de-escena.md`. Primero el decorado
+     de CADA escena con `set_scene_setup`. Si la localización tiene hoja de referencia, el mapa de la
+     habitación y las cámaras (A general, B inverso, C izquierda, D derecha) SALEN DE LA HOJA: no los
+     escribas; la tool te los devuelve y planificas con ellos. Tú pones la luz y el estado del entorno al
+     empezar (puerta cerrada, lámpara apagada). Después los planos, escena a escena,
+     cada uno con su `state`: cámara y qué queda delante y detrás, posición de cada personaje respecto a los
+     muebles, vestuario, accesorios, manos, objetos, cambios permitidos y cómo acaba.
+   - **Un plano solo enseña lo que ve su cámara.** Si la acción tiene que enseñar algo de otra vista, se
+     corta a la cámara que lo ve. Lo que queda fuera se resuelve con miradas, sonido o alguien que entra en
+     cuadro (ejemplo en `references/20-continuidad-de-escena.md`, punto 3).
+   - **Planos que el modelo sabe rodar** (`references/09-planificacion-clips.md`): una acción por clip (1 o
+     2 tramos), lo que alguien mira en cuadro o a un lado y nunca hacia la cámara, y quien entra durante el
+     plano solo en `state.end`, nunca en `state.characters`, y sin pararse al entrar (o el plano acaba
+     cuando aparece). Nada de perfiles con una mirada dirigida: tres cuartos. La QA bloquea las miradas a
+     cámara y los clips con más de 2 tramos.
+   - Cuenta cada cosa una sola vez y con el mismo nombre. Todo efecto (luz que late, objeto que se rompe)
+     dice su fuente, dónde está y qué cambia.
+   - Tras `plan_shots`, `check_scene_continuity` hasta `ready`.
+   - **Fotograma primero** (`visual_storyboard: "on"`, lo normal desde el 26-12-2026) →
+     `references/20-continuidad-de-escena.md` §5. Es AUTOMÁTICO (`frame_review: "auto"`, por defecto):
+     `generate_episode` / `generate_shot` dibujan el DECORADO de cada escena y la viñeta de cada corte en la
+     misma cadena que el vídeo (decorado → viñeta → vídeo; ~0,05 $ por imagen, ya incluido en el coste que
+     enseña la tool) y se aprueban solas. **No le pidas al usuario que valide fotogramas** ni llames a
+     `prepare_storyboard` antes de rodar: planifica, pasa el QA y genera. Si después algo sale mal (la puerta
+     en otro sitio), `redo_storyboard_image` con su nota y vuelve a generar ese clip. Solo con
+     `frame_review: "manual"` (si el usuario pide revisarlos antes) se usan `prepare_storyboard` y
+     `approve_storyboard_images`. La viñeta es la PRIMERA imagen del vídeo (@Image1); los planos que
+     continúan parten del último fotograma real del anterior y esperan a que termine. Por eso, en este modo la `description` es lo que se DIBUJA (encuadre, quién está dónde, cómo va
+     vestido) y el vídeo solo recibe lo que CAMBIA: `camera_motion` ≤ 30 palabras y cada tramo del timeline
+     ≤ 30 palabras, sin repetir la disposición.
+
+   La **voz en off no va en el clip**: va en el montaje como pista aparte
    (`narration_mode`, por defecto `"montage"`); el clip lleva solo el diálogo en cuadro y los efectos.
 2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa. `plan_shots`
    ya devuelve el **QA de la escena** del episodio tras su **repaso interno** (revisa y corrige cada clip
@@ -186,7 +222,9 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    es del clip o cambia la historia (`references/15-qa-escena.md`). Para no generarlos, escribe cada clip
    siguiendo el «Repaso de coherencia» de `09-planificacion-clips.md`.
 3. **Bucle de cambios con checklist**, hasta que el usuario diga que no quiere más cambios.
-4. **Validación explícita** del storyboard completo → `approve_storyboard`. Si pide cambios, vuelve al 3.
+4. **Sin validación del storyboard** (26-12-2026, como en Higgsfield o Buzzy): cuando el usuario no quiera
+   más cambios o pida rodar, sigue. No le pidas que «valide el storyboard» ni los fotogramas: antes de
+   gastar solo se confirma el coste.
 5. **Componer resumen y guion de cada episodio** (`compose_scene_from_shots`).
 6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`, y el **QA de la escena** →
    `review_shots` sobre el episodio (reglas en `references/15-qa-escena.md`), y la **hoja de continuidad**
@@ -194,6 +232,9 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    corte). Enseña al usuario cada bloqueo y aviso con su arreglo; si te pide corregirlo, `update_shot` y las
    dos revisiones otra vez hasta que no queden bloqueos. `generate_*` pasa los dos solos y no genera con
    bloqueos. Tras generar, cada toma se revisa sola y un «retake» para su escena (`18-revision-de-rodaje.md`).
+   Antes de rodar, `check_scene_continuity` sin bloqueos: `generate_*` no rueda un plano sin estado, sin
+   cámara o con la cadena rota (`references/20-continuidad-de-escena.md`). Las viñetas se hacen solas al
+   rodar (desde la vista de la hoja de cada cámara): no las ofrezcas ni pidas aprobarlas.
 7. **Estimar el coste total** (`estimate_production_cost`) con el precio real del modelo.
 8. **Preguntar qué producir**: la serie completa, algunos episodios, una escena o más tarde. Solo con
    una respuesta explícita se llama a `generate_episode` / `generate_episodes` / `generate_shot`.
@@ -220,6 +261,10 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
     clips y kit musical aprobado, monta, encarga el audio pendiente (un solo coste a confirmar) y deja el
     render final encadenado al audio. Las tools sueltas quedan para retoques. El kit musical (pestaña
     «Música») debe estar aprobado ANTES: el usuario escucha sus demos y lo aprueba.
+11. **Doblaje** → `references/19-doblaje.md`. Con el original montado, la serie se puede doblar a otros
+    idiomas sin volver a rodar: `create_dub` 💰 (traducción, céntimos) → el usuario revisa el texto
+    (`update_dub_line`) → `generate_dub_voices` 💰 (~0,003 $ por frase, voz del personaje con XTTS-v2, nunca
+    voces nuevas en ElevenLabs) → `prepare_dub_sfx` → `assemble_episode` con `language`. Estado con `get_dub_status`.
 
 **Nunca generes vídeo por tu cuenta.** Ni después de planificar, ni al terminar un episodio para
 seguir con el siguiente. El usuario siempre puede pedírtelo más tarde o generar a mano desde el grafo:
@@ -252,7 +297,7 @@ mismo coste y los mismos avisos.
 | `references/09-planificacion-clips.md` | Del episodio a los clips: duración, lip-sync, continuidad y encadenado |
 | `references/10-direccion-camara.md` | Vocabulario de movimientos, qué movimiento para cada emoción, reglas |
 | `references/10b-catalogo-movimientos.md` | Texto exacto de 46 movimientos de cámara para `camera_motion`, y cuáles sirven para encadenar |
-| `references/10c-encuadres-y-angulos.md` | 9 tamaños de plano y 22 ángulos: qué se ve en cada uno, cuándo usarlo y cómo escribirlo al empezar la descripción |
+| `references/10c-encuadres-y-angulos.md` | 9 tamaños de plano y 22 ángulos: qué se ve en cada uno, cuándo usarlo y sus claves en `framing` |
 | `references/11-trailer.md` | Tráiler de 20 s con la fórmula Countdown |
 | `references/12-validacion-storyboard.md` | Fase B: revisión del storyboard, bucle de cambios, validación, coste y producción |
 | `references/13-seguimiento-trabajos.md` | Seguir jobs/lotes hasta el final: cuándo esperar, cuándo solo informar, turno automático y bloque "Trabajos lanzados por ti" |
@@ -262,6 +307,8 @@ mismo coste y los mismos avisos.
 | `references/16-montaje-y-sonido.md` | Montaje del episodio: línea de tiempo, rótulos, subtítulos, reparto del audio, mezcla, animática |
 | `references/17-musica.md` | Kit musical: tema, leitmotivs, cues por función dramática con su instrumentación, silencio, costes |
 | `references/18-revision-de-rodaje.md` | Revisión del clip generado: qué se mira, máximo 3 tomas, tabla de diagnóstico |
+| `references/19-doblaje.md` | Doblaje a otros idiomas: cuándo ofrecerlo, traducción revisada por el usuario, voces con XTTS-v2 (nunca ElevenLabs), costes y montaje por idioma |
+| `references/20-continuidad-de-escena.md` | Continuidad de escena: decorado respecto a la habitación, cámaras situadas, vista de cada plano (delante/detrás, izquierda-derecha), posiciones respecto a los muebles, cadena de estados y comprobación antes de rodar |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |
 

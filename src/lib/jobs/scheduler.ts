@@ -2,12 +2,15 @@
  * Selección pura de qué jobs `queued` puede arrancar el motor en este tick, respetando:
  *   - `DEDALO_MAX_DIRECT_JOBS` (por defecto 6): tope global de acciones directas (batch_id null)
  *     en curso (`submitting`/`running`/`persisting`) a la vez.
- *   - `DEDALO_MAX_BATCH_CLIPS` (por defecto 2): tope global de "clips" en curso entre TODOS los
+ *   - `DEDALO_MAX_BATCH_CLIPS` (por defecto 3): tope global de "clips" en curso entre TODOS los
  *     lotes. Un clip = fotograma + vídeo del mismo plano (cuentan como una sola unidad: si el
  *     fotograma de un plano ya está en curso, su vídeo puede arrancar sin ocupar un segundo hueco).
- *   - `DEDALO_MAX_VIDEO_JOBS` (por defecto 1): tope global de VÍDEOS en curso (directos o de lote). El
- *     proveedor (Wiro) da problemas de concurrencia: los clips se encolan todos, pero se generan de uno
- *     en uno.
+ *   - `DEDALO_MAX_VIDEO_JOBS` (por defecto 3, antes 1): tope global de VÍDEOS en curso (directos o de
+ *     lote). El orden lo fijan las dependencias de cada job: con `generation_order` "strict" cada clip de
+ *     un episodio espera al anterior (siguen yendo de uno en uno dentro del episodio); con el storyboard
+ *     visual (orden "plan") solo esperan los "continue" y el resto va en paralelo hasta este tope
+ *     (25-12-2026, docs/storyboard-visual-y-continuidad.md). Si el proveedor (Wiro) vuelve a dar problemas
+ *     de concurrencia, `DEDALO_MAX_VIDEO_JOBS=1`.
  *   - Los jobs sin `shot_id` de un lote (p. ej. el merge) no están sujetos al tope de clips: solo
  *     esperan sus dependencias.
  *
@@ -25,12 +28,12 @@ export function maxDirectJobs(): number {
 
 export function maxBatchClips(): number {
   const v = Number(process.env.DEDALO_MAX_BATCH_CLIPS);
-  return Number.isFinite(v) && v > 0 ? v : 2;
+  return Number.isFinite(v) && v > 0 ? v : 3;
 }
 
 export function maxVideoJobs(): number {
   const v = Number(process.env.DEDALO_MAX_VIDEO_JOBS);
-  return Number.isFinite(v) && v > 0 ? v : 1;
+  return Number.isFinite(v) && v > 0 ? v : 3;
 }
 
 function byOrder(a: Job, b: Job): number {

@@ -5,10 +5,12 @@ terminado: comprobaciones fijas (movimiento, voz cortada al final) y el modelo d
 (~0,14 $ por clip). Se ajusta con `production_settings.auto_take_review`: `"vision"` (por defecto), `"free"`
 (solo las fijas, gratis) u `"off"`. La revisión queda en el plano (`take_reviews`) y la ves en el estado.
 
-**La escena se para con un «retake».** Los planos de una misma escena se generan en orden (las escenas
-distintas, en paralelo). Si la toma de un plano pide rehacerse, el siguiente de su escena NO se envía:
-su trabajo falla con «Escena parada: el plano N no pasó la revisión de toma (…)». No se genera encima de un
-plano malo. Qué haces:
+**El rodaje se para con un «retake».** Los clips de un episodio se generan de uno en uno y en orden
+(1 → 2 → … → N, también al cambiar de escena; `production_settings.generation_order: "by_scene"` los hace en
+orden solo dentro de cada escena, con las escenas en paralelo). Si la toma de un plano pide rehacerse, el
+siguiente NO se envía: su trabajo falla con «Escena parada: el plano N no pasó la revisión de toma (…)», y los
+que van detrás se cancelan. Lo mismo si el anterior está pendiente de rehacer (`clip_stale`): «Escena parada:
+el plano N está pendiente de rehacer». No se genera encima de un plano malo ni desfasado. Qué haces:
 - Cuéntale al usuario los hallazgos y propón el arreglo en el guion del plano (update_shot) y su regeneración
   con su coste. Nunca regeneres por tu cuenta.
 - Si el usuario da la toma por buena, apruébala (`approve_shots`): la aprobación desbloquea la escena. Luego
@@ -33,6 +35,30 @@ plano malo. Qué haces:
    - Estados de continuidad (coronas puestas, armas envainadas…)
    - Texto visible que no debería aparecer (logos, watermarks)
    - Personajes u objetos duplicados
+
+## Revisión punto por punto (planos con estado)
+
+Si el plano tiene estado (`state`), la misma revisión de visión (sin llamada extra) recibe la lista de
+comprobación del plano. Cada punto vuelve como ✔ o ✘ con el segundo del fallo y queda en
+`take_reviews[].checklist`.
+- **Bloquean** (✘ → «retake»): identidad, vestuario, accesorios, heridas, prohibiciones y **la vista** (qué
+  queda delante y detrás desde la cámara y quién a cada lado, `view`). **Avisan**: distribución del decorado,
+  manos, objetos y luz, salvo un fallo grave (otro objeto, otro decorado, una ventana o puerta que cambia de
+  pared o desaparece, la noche se hace de día), que también bloquea. Una pieza pequeña que falta (una lupa,
+  una taza) no obliga a rehacer la toma.
+- **Tiempos:** una acción que ocurre pero hasta ~1,5 s antes o después de su tramo es un aviso. Bloquea si
+  no ocurre, ocurre de otra manera o rompe la historia (alguien que tenía que entrar ya está dentro).
+- Un punto que el revisor no contesta queda **sin comprobar** (no cuenta como bien): sale un aviso con la
+  lista y la toma queda, como mucho, «aceptable con notas». Míralo en el clip.
+- `review_take` y el aviso automático al terminar el lote te dan el informe así:
+
+  ```
+  Clip 12 · RECHAZADO
+  ✔ Identidad de @elian   ✔ Vestuario de @elian   ✘ @elian: gafas negras, puestas (desaparecen en 4,2 s)
+  ```
+
+  más «Otros hallazgos» y «Correcciones propuestas». Enséñaselo al usuario tal cual y propón repetir solo
+  ese plano con su coste.
 
 ## Veredicto
 

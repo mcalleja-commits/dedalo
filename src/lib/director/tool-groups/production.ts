@@ -83,40 +83,76 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
     description:
       "Guarda los ajustes de producción de la serie activa: proveedor, modelo de vídeo, resolución, ratio " +
       "(se sincroniza con el ratio de la serie) y banda sonora (activada y descripción). Léelos antes con " +
-      "list_video_models. Se aplican a los clips que se generen a partir de ahora.",
+      "list_video_models. Se aplican a los clips que se generen a partir de ahora. La primera vez van todos; " +
+      "después, lo que no pases se queda como estaba (p. ej. solo generation_order). visual_storyboard \"on\" = " +
+      "«fotograma primero» (26-12-2026): cada escena tiene su imagen maestra (decorado) y cada corte su viñeta, que va al vídeo como @Image1 " +
+      "con un prompt corto; los \"continue\" parten del último fotograma real del anterior. Va con generation_order \"plan\". " +
+      "Por defecto frame_review \"auto\": generate_episode dibuja decorado → viñeta → vídeo en la misma cadena y se aprueban solas, " +
+      "sin que el usuario valide nada; \"manual\" solo si el usuario pide revisar los fotogramas antes de rodar.",
     schema: z.object({
-      provider: z.string(),
-      model: z.string(),
-      resolution: z.string(),
-      aspect_ratio: z.string(),
-      soundtrack_enabled: z.boolean(),
+      provider: z.string().optional(),
+      model: z.string().optional(),
+      resolution: z.string().optional(),
+      aspect_ratio: z.string().optional(),
+      soundtrack_enabled: z.boolean().optional(),
       soundtrack_description: z.string().optional().describe("estilo de música, p.ej. 'cuerdas tensas y graves, thriller'"),
+      visual_storyboard: z.enum(["on", "off"]).optional().describe("«Fotograma primero»: on = maestra por escena + viñeta por corte como primer fotograma del vídeo (recomendado)"),
+      frame_review: z.enum(["auto", "manual"]).optional().describe("auto (por defecto) = decorados y viñetas se generan y aprueban solos al rodar; manual = el usuario los aprueba en la pestaña Fotogramas antes"),
+      video_prompt_style: z.enum(["sections", "compact"]).optional().describe("Forma del prompt del vídeo con fotograma primero: sections (por defecto, por apartados) o compact (pocas líneas seguidas, a lo Buzzy). Solo si el usuario lo pide"),
+      generation_order: z
+        .enum(["strict", "by_scene", "plan"])
+        .optional()
+        .describe("Orden de los clips: strict = de uno en uno; by_scene = escenas en paralelo; plan = por dependencias reales: los \"continue\" esperan al vídeo anterior y los cortes van en paralelo (hasta 3 vídeos)"),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
-      const provCaps = caps.video.find((p) => p && p.provider === i.provider);
-      const modelCaps = provCaps?.models.find((m) => m.model === i.model);
-      const model_limits: ModelLimits | null = modelCaps
-        ? {
-            min_duration_seconds: modelCaps.durations.min,
-            max_duration_seconds: modelCaps.durations.max,
-            resolutions: modelCaps.resolutions,
-            aspect_ratios: modelCaps.ratios,
-            native_audio: !!modelCaps.supports_audio,
-            cost_per_second: modelCaps.cost_per_second ?? null,
-          }
-        : null;
+      const prev = (await ctx.repo.getSeries(sid))?.production_settings ?? null;
+      const provider = i.provider ?? prev?.provider;
+      const model = i.model ?? prev?.model;
+      const resolution = i.resolution ?? prev?.resolution;
+      const aspectRatio = i.aspect_ratio ?? prev?.aspect_ratio;
+      const soundtrackEnabled = i.soundtrack_enabled ?? prev?.soundtrack?.enabled;
+      if (!provider || !model || !resolution || !aspectRatio || soundtrackEnabled === undefined) {
+        return "⚠️ Faltan ajustes: la primera vez hay que pasar provider, model, resolution, aspect_ratio y soundtrack_enabled (léelos con list_video_models).";
+      }
+      const sameModel = !!prev && prev.provider === provider && prev.model === model;
+      let model_limits: ModelLimits | null = sameModel ? prev?.model_limits ?? null : null;
+      if (!sameModel || i.provider || i.model) {
+        const caps = await listAllProviderCapabilities().catch(() => EMPTY_CAPS);
+        const provCaps = caps.video.find((p) => p && p.provider === provider);
+        const modelCaps = provCaps?.models.find((m) => m.model === model);
+        model_limits = modelCaps
+          ? {
+              min_duration_seconds: modelCaps.durations.min,
+              max_duration_seconds: modelCaps.durations.max,
+              resolutions: modelCaps.resolutions,
+              aspect_ratios: modelCaps.ratios,
+              native_audio: !!modelCaps.supports_audio,
+              cost_per_second: modelCaps.cost_per_second ?? null,
+            }
+          : null;
+      }
       const s = await ctx.repo.updateSeries(sid, {
-        aspect_ratio: i.aspect_ratio,
+        aspect_ratio: aspectRatio,
         production_settings: {
-          provider: i.provider, model: i.model, model_limits, resolution: i.resolution, aspect_ratio: i.aspect_ratio,
-          soundtrack: { enabled: i.soundtrack_enabled, description: i.soundtrack_description ?? null },
+          // Los demás ajustes (revisión de toma, fotograma de continuidad…) se conservan.
+          ...(prev ?? {}),
+          provider, model, model_limits, resolution, aspect_ratio: aspectRatio,
+          soundtrack: {
+            enabled: soundtrackEnabled,
+            description: i.soundtrack_description !== undefined ? i.soundtrack_description : i.soundtrack_enabled === undefined ? prev?.soundtrack?.description ?? null : null,
+          },
+          ...(i.visual_storyboard ? { visual_storyboard: i.visual_storyboard } : {}),
+          ...(i.generation_order ? { generation_order: i.generation_order } : {}),
+          ...(i.frame_review ? { frame_review: i.frame_review } : {}),
+          ...(i.video_prompt_style ? { video_prompt_style: i.video_prompt_style } : {}),
         },
       });
       ctx.emit({ type: "patch", seriesId: sid });
       const limitsNote = model_limits ? ` (${model_limits.min_duration_seconds}-${model_limits.max_duration_seconds}s/clip)` : " (límites del modelo no encontrados en el catálogo: pídele al usuario que revise list_video_models)";
-      return `Ajustes de producción guardados para "${s.title}": ${i.provider}/${i.model}${limitsNote}, ${i.resolution}, ${i.aspect_ratio}, música ${i.soundtrack_enabled ? "activada" : "desactivada"}.`;
+      const ps = s.production_settings;
+      const sbNote = ps?.visual_storyboard === "on" ? `, fotograma primero activado (orden ${ps.generation_order ?? "plan"}, fotogramas ${ps.frame_review === "manual" ? "con revisión manual" : "automáticos"}, prompt ${ps.video_prompt_style === "compact" ? "compacto" : "por apartados"})` : ps?.generation_order ? `, orden ${ps.generation_order}` : "";
+      return `Ajustes de producción guardados para "${s.title}": ${provider}/${model}${limitsNote}, ${resolution}, ${aspectRatio}, música ${soundtrackEnabled ? "activada" : "desactivada"}${sbNote}.`;
     },
   }),
 

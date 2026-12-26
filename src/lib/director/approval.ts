@@ -44,9 +44,70 @@ export const MUTATING_TOOLS = new Set([
 /** Campos de `update_episode` que forman parte del storyboard aprobado (ver nota de `MUTATING_TOOLS`). */
 const UPDATE_EPISODE_PLAN_FIELDS = new Set(["title", "is_start", "is_ending", "ending_label", "cliffhanger", "location"]);
 
-/** ¿El éxito de esta llamada de tool debe resetear `storyboard_approved_at` a null? */
-export function toolResetsApproval(name: string, input: Record<string, unknown>): boolean {
+/** Claves de `set_production_settings` que solo cambian el flujo de rodaje (no anulan el storyboard aprobado). */
+const PRODUCTION_WORKFLOW_KEYS = new Set(["visual_storyboard", "generation_order", "auto_take_review", "continuity_frame", "frame_review", "video_prompt_style"]);
+
+/**
+ * ¿El éxito de esta llamada de tool debe resetear `storyboard_approved_at` a null?
+ *
+ * `update_shot` sobre un plano YA RODADO (tiene clip) no resetea: es arreglar una toma en pleno rodaje
+ * (el plano queda `clip_stale` y su regeneración pide su propia confirmación de coste). Resetear ahí
+ * obligaba a re-aprobar el storyboard entero por cada repetición, y el Director acababa llamando a
+ * `approve_storyboard` con la confirmación del coste de la repetición (25-12-2026). `shotHasClip` lo
+ * resuelve quien llama (ver `approvalResetFor`).
+ */
+export function toolResetsApproval(name: string, input: Record<string, unknown>, opts: { shotHasClip?: boolean } = {}): boolean {
   if (name === "write_scene") return false;
   if (name === "update_episode") return Object.keys(input).some((k) => UPDATE_EPISODE_PLAN_FIELDS.has(k));
+  if (name === "update_shot" && opts.shotHasClip) return false;
+  // Solo el estado estructurado del plano (storyboard visual): detalle de continuidad, no cambia guion ni planos.
+  if (name === "update_shot" && input.state !== undefined && Object.keys(input).filter((k) => input[k] !== undefined).every((k) => k === "shot_id" || k === "state")) return false;
+  // Ajustes de CÓMO se rueda (storyboard visual, orden de generación) no cambian guion ni planos.
+  if (name === "set_production_settings") {
+    const keys = Object.keys(input).filter((k) => input[k] !== undefined);
+    if (keys.length > 0 && keys.every((k) => PRODUCTION_WORKFLOW_KEYS.has(k))) return false;
+  }
   return MUTATING_TOOLS.has(name);
+}
+
+/** `toolResetsApproval` resolviendo si el plano de un `update_shot` ya tiene clip. */
+export async function approvalResetFor(
+  repo: { listShots(seriesId: string): Promise<{ id: string; clip_video_url?: string | null }[]> },
+  seriesId: string,
+  name: string,
+  input: Record<string, unknown>,
+): Promise<boolean> {
+  if (name !== "update_shot" || typeof input.shot_id !== "string") return toolResetsApproval(name, input);
+  const shot = (await repo.listShots(seriesId)).find((s) => s.id === input.shot_id);
+  return toolResetsApproval(name, input, { shotHasClip: !!shot?.clip_video_url });
+}
+
+/**
+ * ¿Este mensaje del usuario valida el STORYBOARD? Tiene que nombrarlo (storyboard, planificación, los
+ * planos, el guion…) y afirmarlo. Un «sí» suelto o la confirmación del coste de una repetición
+ * («Repetirlo (~0,64 $) y seguir con el 2 y el 3») no valen: así se auto-aprobó el 25-12-2026.
+ */
+export function isStoryboardApprovalMessage(text: string | null | undefined): boolean {
+  const t = (text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (!t.trim()) return false;
+  const names = /\b(storyboard|planificacion|planos|plano a plano|guion|escaleta)\b/.test(t);
+  if (!names) return false;
+  if (/\b(no (lo |la |los )?(apruebo|valido|me vale|me gusta)|todavia no|aun no|cambia|cambiar|corrige|corregir)\b/.test(t)) return false;
+  return /\b(apruebo|aprobado|aprueba|aprobar|valido|validado|valida|validar|me vale|me gusta|esta bien|ok|okay|vale|si|adelante|perfecto|confirmo|confirmado|de acuerdo)\b/.test(t);
+}
+
+/**
+ * ¿Este mensaje del usuario aprueba IMÁGENES del storyboard visual (maestras de escena o fotogramas de
+ * plano)? Tiene que nombrarlas (maestra, fotograma, imagen, viñeta, escena, plano, storyboard…) y aprobarlas
+ * con un verbo de aprobación («apruebo», «me valen», «están bien», «perfectas»…). No valen un «sí»/«vale»
+ * suelto ni la confirmación de un coste («Sí, genera las maestras (~0,07 $)»): eso confirma el gasto, no
+ * aprueba lo que sale. Lo usa `approve_storyboard_images` con el Director (la UI aprueba con su botón).
+ */
+export function isStoryboardImagesApprovalMessage(text: string | null | undefined): boolean {
+  const t = (text ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  if (!t.trim()) return false;
+  const names = /\b(storyboard|maestras?|fotogramas?|imagen|imagenes|vinetas?|escenas?|planos?|encuadres?)\b/.test(t);
+  if (!names) return false;
+  if (/\b(no (la |las |lo |los )?(apruebo|valido|me vale|me valen|me gusta|me gustan)|todavia no|aun no|cambia|cambiar|corrige|corregir|rehaz|rehazla|rehazlo|rehacer|repite|repetir)\b/.test(t)) return false;
+  return /\b(apruebo|aprobad[oa]s?|aprueba(las|los|la|lo)?|aprobar(las|los|la|lo)?|valido|validad[oa]s?|valida(las|los|la|lo)?|validar(las|los|la|lo)?|me vale|me valen|me gusta|me gustan|esta bien|estan bien|quedan bien|queda bien|perfect[oa]s?|por buen[oa]s?)\b/.test(t);
 }

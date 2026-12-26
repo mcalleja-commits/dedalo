@@ -13,7 +13,7 @@ register("./_alias-loader.mjs", import.meta.url);
 delete process.env.DEDALO_LLM;
 delete process.env.DEDALO_AUTO_TAKE_REVIEW;
 
-const { detectSpeechCutAtEnd, detectVoiceMismatch, sceneStopFor, autoTakeReviewMode } = await import("@/lib/clip-qa");
+const { detectSpeechCutAtEnd, detectVoiceMismatch, sceneStopFor, autoTakeReviewMode, strictGenerationOrder } = await import("@/lib/clip-qa");
 const { cutContinuityFrame } = await import("@/lib/continuity-check");
 const { compileShot } = await import("@/lib/r2v/compiler");
 const { makeGraph, makeShot, makeLine, maria, beekeeper, node } = await import("./_fixtures");
@@ -86,7 +86,18 @@ const { makeGraph, makeShot, makeLine, maria, beekeeper, node } = await import("
   assert.equal(sceneStopFor(b, makeGraph({ shots: [{ ...a, approved_at: "2026-12-24T00:00:00Z" }, b] })), null, "aprobado: sigue");
   assert.equal(sceneStopFor(b, makeGraph({ shots: [{ ...a, clip_video_url: "https://x/a2.mp4" }, b] })), null, "la revisión era de otro clip");
   const b2 = { ...b, scene_id: "S2" };
-  assert.equal(sceneStopFor(b2, makeGraph({ shots: [a, b2] })), null, "otra escena");
+  assert.equal(sceneStopFor(b2, makeGraph({ shots: [a, b2] })), null, "otra escena (by_scene)");
+  assert.match(sceneStopFor(b2, makeGraph({ shots: [a, b2] }), { strict: true }) ?? "", /Escena parada/, "otra escena, orden estricto: también para");
+  // El anterior pendiente de rehacer: su revisión vieja no cuenta; se para hasta que se rehaga (o se apruebe).
+  const staleOk = { ...a, clip_stale: true, take_reviews: [review("https://x/a.mp4", "ok")] };
+  assert.match(sceneStopFor(b, makeGraph({ shots: [staleOk, b] })) ?? "", /pendiente de rehacer/);
+  assert.equal(sceneStopFor(b, makeGraph({ shots: [{ ...staleOk, approved_at: "2026-12-24T00:00:00Z" }, b] })), null, "pendiente pero aprobado: sigue");
+  // Orden estricto: sin clip en el anterior no se rueda el siguiente; por escenas, sí.
+  const noClip = { ...a, clip_video_url: null, take_reviews: [] };
+  assert.match(sceneStopFor(b, makeGraph({ shots: [noClip, b] }), { strict: true }) ?? "", /aún no tiene clip/);
+  assert.equal(sceneStopFor(b, makeGraph({ shots: [noClip, b] })), null);
+  assert.equal(strictGenerationOrder(null), true, "estricto por defecto");
+  assert.equal(strictGenerationOrder({ generation_order: "by_scene" }), false);
   assert.equal(autoTakeReviewMode(g), "vision");
 }
 

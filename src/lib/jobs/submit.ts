@@ -20,10 +20,13 @@ import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
 import { resolveEffectiveProduction } from "@/lib/production";
 import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-reference";
 import { canSendFirstFrameInRefs, effectiveFirstFrameMode, findR2VEntryByNativeModel, resolveEntryForTransport, type FirstFrameMode, type R2VModelEntry } from "@/lib/r2v/registry";
-import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
+import { compileShot, storyboardPlan, type CompiledShot } from "@/lib/r2v/compiler";
+import { keyframeGate, previousShot, sceneSetupFor } from "@/lib/storyboard/state";
+import { buildShotKeyframeJob } from "@/lib/storyboard/prompts";
+import { keyframeBase } from "@/lib/storyboard/sheet-views";
 import { firstFrameFallbackPatch } from "./first-frame-fallback";
 import { continuityBlockMessage, cutContinuityFrame, ensureContinuityCheck, previousForStateAfterCut, startStateFor } from "@/lib/continuity-check";
-import { autoTakeReviewMode, sceneStopFor } from "@/lib/clip-qa";
+import { autoTakeReviewMode, sceneStopFor, strictGenerationOrder } from "@/lib/clip-qa";
 
 /** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
 async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
@@ -404,8 +407,16 @@ export function assembleR2VJobPayload(opts: {
   if (!firstLast && (payload as { frame_source?: string }).frame_source === "composed" && !finalPayload.frame_image_url && shot.start_frame_url) {
     finalPayload.frame_image_url = shot.start_frame_url;
   }
+  // «Fotograma primero»: el compilador ya puso la imagen de partida como @Image1 de las referencias (la
+  // viñeta aprobada o el último fotograma del anterior). No hay `image` aparte ni se vuelve a colocar.
+  const startInRefs = !firstLast && typeof (compiled.payload as { start_frame_in_refs?: unknown }).start_frame_in_refs === "string";
+  if (startInRefs) {
+    delete finalPayload.frame_image_url;
+    delete (finalPayload as { start_frame_in_refs?: unknown }).start_frame_in_refs;
+    if (finalPayload.generation_mode === "i2v") finalPayload.generation_mode = "r2v";
+  }
   // En Start & end frame el inicio lo fija `frames`, no el encadenado: los adaptadores no deben pisarlo.
-  const adapterPrevFrame = firstLast ? null : previousFrame;
+  const adapterPrevFrame = firstLast || startInRefs ? null : previousFrame;
   if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_grok") finalPayload = adaptVulcanoGrokPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
@@ -428,6 +439,26 @@ export function assembleR2VJobPayload(opts: {
   return finalPayload;
 }
 
+/**
+ * Viñeta de «fotograma primero» encolada por `generate_episode` en la misma cadena que su decorado y su vídeo:
+ * el prompt y las referencias se componen AHORA, desde el decorado ya generado y el plano tal como está. Sin
+ * decorado (falló o se borró), no se envía.
+ */
+async function resolveLazyKeyframe(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
+  const graph = await repo.getGraph(job.series_id);
+  const shotId = job.shot_id ?? job.target?.id ?? null;
+  const shot = graph?.shots.find((s) => s.id === shotId) ?? null;
+  const node = shot ? graph?.nodes.find((n) => n.id === shot.node_id) ?? null : null;
+  const setup = node && shot ? sceneSetupFor(node, shot.scene_id) : null;
+  if (!graph || !shot || !node || !setup || !keyframeBase(setup, shot)) {
+    const msg = `No hay vista de la hoja ni decorado de la escena ${setup?.scene_id ?? shot?.scene_id ?? "?"} del que sacar la viñeta del plano ${shot ? shot.order_index + 1 : "?"}.`;
+    return { payload, debug: { ...genericDebug(job, payload), blockers: [msg] }, blockedMessage: msg };
+  }
+  const built = buildShotKeyframeJob(graph, node, shot, setup);
+  const out = { ...(built.payload as JobPayload) };
+  return { payload: out, debug: { ...genericDebug(job, out), lazy_keyframe: true, references: built.references, warnings: built.warnings } };
+}
+
 /** Resultado de resolver el payload real a enviar: ver doc-comment de `resolveR2VPayload`. */
 export interface ResolvedSubmitPayload {
   payload: JobPayload;
@@ -447,6 +478,9 @@ export interface ResolvedSubmitPayload {
  * los de Vulcano de siempre).
  */
 export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
+  if (job.kind === "image" && job.target?.entity === "shot_keyframe" && (payload as { lazy_keyframe?: unknown }).lazy_keyframe) {
+    return resolveLazyKeyframe(repo, job, payload);
+  }
   if (job.kind !== "video" || !job.shot_id) {
     return { payload, debug: genericDebug(job, payload) };
   }
@@ -490,9 +524,29 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
       ),
     );
   }
-  // Escena parada: el plano anterior no pasó la revisión automática de su toma (ver `sceneStopFor`).
-  if (autoTakeReviewMode(graph) !== "off") {
-    const stop = sceneStopFor(shot, graph);
+  // Storyboard visual (docs/storyboard-visual-y-continuidad.md): un plano B/C se mide contra el PLAN (su
+  // fotograma aprobado + su estado), así que no lleva el último fotograma real del anterior ni se comprueba
+  // contra él, ni depende de su toma; sin fotograma aprobado no se rueda. Los A ("continue") como siempre.
+  const sb = storyboardPlan(graph, node, shot, firstLast);
+  if (sb.planned) {
+    const gate = keyframeGate(shot, previousShot(shot, graph.shots));
+    if (gate) {
+      return {
+        payload,
+        debug: { transport: r2vEntry.transport, model: job.model ?? null, provider: job.provider ?? null, storyboard: { case: sb.case }, blockers: [gate] },
+        blockedMessage: gate,
+      };
+    }
+  }
+  // Escena parada: el plano anterior no pasó la revisión automática de su toma o está por rehacer (ver
+  // `sceneStopFor`; con orden estricto, también el último de la escena anterior). Con storyboard visual solo
+  // para a los A: el anterior con «retake» para al que lo continúa; los B/C no parten de él.
+  // Orden "plan" (26-12-2026, también sin storyboard): un corte no espera al anterior ni se para por él; puede
+  // ir a la vez que el anterior se rueda o se rehace.
+  const planOrder = sb.active || graph.series.production_settings?.generation_order === "plan";
+  const isContinue = (shot.transition ?? "continue") === "continue";
+  if (autoTakeReviewMode(graph) !== "off" && (!planOrder || isContinue)) {
+    const stop = sceneStopFor(shot, graph, { strict: sb.active || strictGenerationOrder(graph.series.production_settings) });
     if (stop) {
       return {
         payload,
@@ -506,7 +560,17 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
   // Tras un CORTE en el mismo sitio, el fotograma real del anterior no va al payload, pero se comprueba el
   // ESTADO (decorado, objetos, vestuario, heridas) que este clip da por hecho (`previousForStateAfterCut`).
-  const stateFrame = previousFrame ?? previousForStateAfterCut(shot, graph)?.prev.last_frame_url ?? null;
+  // Con storyboard visual, un B/C no se comprueba contra el fotograma real del anterior (se mide contra el plan).
+  // Con orden "plan", el fotograma del anterior en un corte solo vale si ese plano no se está rodando o
+  // rehaciendo ahora (sería el de su toma vieja) ni está pendiente de rehacer.
+  const cutPrev = !isContinue ? previousForStateAfterCut(shot, graph)?.prev ?? null : null;
+  const cutPrevBusy =
+    planOrder && !!cutPrev &&
+    (!!cutPrev.clip_stale ||
+      // Toma anterior suspendida en la revisión: el corte se rueda igual, pero sin heredar su fotograma.
+      !!sceneStopFor(shot, graph) ||
+      (await repo.listJobs(job.series_id)).some((j) => j.kind === "video" && j.shot_id === cutPrev.id && j.id !== job.id && !["done", "failed", "canceled"].includes(j.status)));
+  const stateFrame = sb.planned || cutPrevBusy ? null : (previousFrame ?? cutPrev?.last_frame_url ?? null);
   let continuity = null as Awaited<ReturnType<typeof ensureContinuityCheck>>;
   if (!firstLast && stateFrame) {
     continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: stateFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });
@@ -524,8 +588,9 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   }
   const startState = firstLast ? null : startStateFor(shot, graph);
   // Corte en la misma escena con el fotograma real del anterior como referencia (si está activado): lo que el
-  // verificador vio en ESE fotograma va con él.
-  const cutRef = firstLast ? null : cutContinuityFrame(shot, graph);
+  // verificador vio en ESE fotograma va con él. Con storyboard visual, en un B/C va el fotograma aprobado (lo
+  // pone el compilador) y no el real del anterior.
+  const cutRef = firstLast || sb.planned || cutPrevBusy ? null : cutContinuityFrame(shot, graph);
   const cutFrame = cutRef
     ? { url: cutRef.url, observed: continuity && continuity.mode === "cut" && continuity.frame_url === cutRef.url ? continuity.observed_state : null }
     : null;
@@ -570,6 +635,7 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
     ...(startState ? { start_state: startState } : {}),
     ...(cutFrame ? { continuity_frame: cutFrame } : {}),
     ...(continuity ? { continuity } : {}),
+    ...(sb.active ? { storyboard: { case: sb.case, keyframe_url: sb.keyframeUrl } } : {}),
     ...(frames ? { mode: "first_last", start_frame: frames.start, end_frame: frames.end } : { mode: "r2v" }),
     ...(typeof finalPayload.first_frame_mode === "string"
       ? {

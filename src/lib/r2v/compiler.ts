@@ -15,10 +15,12 @@
  * turnos y restricción de habla extra; 8) cierre de consistencia y estilo + banda sonora.
  */
 import { voiceFxPhrase } from "@/lib/voice-fx";
-import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character } from "@/lib/types";
+import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character, CharacterState, SceneSetup, SetItem, ShotState, ShotView } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
-import { buildShotActionText, HOLD_POSE_SENTENCE, resolveEffectiveProduction, videoStyleForShot } from "@/lib/production";
-import { defaultFirstFrameMode, getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
+import { buildShotActionText, HOLD_POSE_SENTENCE, isDefaultLook, resolveEffectiveProduction, videoStyleForShot } from "@/lib/production";
+import { framingSentence, parseFraming } from "@/lib/framing";
+import { actionTouches, continuityCase, defaultForbidden, endState, enteringCharacters, keyframeGate, previousShot, sceneSetupFor, shotActions, shotCamera, storyboardActive, type ContinuityCase } from "@/lib/storyboard/state";
+import { canSendFirstFrameInRefs, defaultFirstFrameMode, getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
 import { buildReferenceItems, checkVoiceReferences, splitWarnings, withShotLocation, type ReferencePlanItem, type VoiceCheckResult } from "@/lib/r2v/validator";
 import { languagePhraseForCode } from "@/lib/r2v/language";
 import { hasFreshReference } from "@/lib/voice-reference";
@@ -138,14 +140,225 @@ const WORDS_PER_SECOND = 2.5;
  */
 export const SPEECH_TAIL_S = 1;
 
-/** Qué es el fotograma del plano anterior en las referencias de un corte (y qué NO es). */
-export function cutFrameReferenceSentence(tag: string): string {
+/**
+ * Qué es el fotograma del plano anterior en las referencias de un corte (y qué NO es). Con `ownView` (el plano
+ * dice su cámara y cómo se ve desde ella) el orden de izquierda a derecha es el de START STATE: en un
+ * contraplano se invierte, y pedir «el mismo orden» que en el anterior cruzaba el eje.
+ */
+export function cutFrameReferenceSentence(tag: string, ownView = false): string {
   return (
     `${tag} is the LAST FRAME OF THE PREVIOUS SHOT, right before a camera cut. Use it ONLY for continuity: the set and where things are, ` +
-    "the props and their state, the wardrobe and how it is worn, the light, and who stands where (keep the left-to-right order of the people). " +
+    "the props and their state, the wardrobe and how it is worn, the light, and who stands where in the set " +
+    (ownView ? "(seen from this clip's camera, the left-to-right order is the one given in START STATE). " : "(keep the left-to-right order of the people). ") +
     "It is NOT the first frame of this clip and NOT its framing or camera angle: do not copy its composition, and do not bring into this clip anyone from it who is not in this clip's scene."
   );
 }
+
+/** El decorado es un inventario cerrado: el modelo rellenaba huecos con muebles y objetos nuevos. */
+export const CLOSED_SET_SENTENCE =
+  "The set contains only what is described here and shown in the location reference: no extra furniture or objects, and nothing is moved unless the timeline moves it.";
+/** Qué es el fotograma aprobado del storyboard en las referencias de un plano B/C (storyboard visual). */
+export function keyframeReferenceSentence(tag: string): string {
+  return (
+    `${tag} is the OPENING COMPOSITION of this shot (approved storyboard frame): same set layout, camera framing, positions, ` +
+    "wardrobe and accessories. The clip starts from it."
+  );
+}
+
+/**
+ * Continuidad planificada del plano (pura). SIEMPRE: su estado estructurado (`Shot.state`) y el decorado de su
+ * escena (`SceneSetup`: distribución, cámaras, luz), que van al prompt aunque no haya storyboard visual
+ * (26-12-2026: la pestaña Storyboard se quitó y la disposición de la escena se fija por texto). Solo con el
+ * storyboard visual activo (`visual_storyboard: "on"`, en desuso): el caso A/B/C, si se mide contra el plan y
+ * el fotograma APROBADO que va como referencia.
+ */
+export function storyboardPlan(
+  graph: SeriesGraph,
+  node: StoryNode | null | undefined,
+  shot: Shot,
+  firstLast = false,
+): { active: boolean; case: ContinuityCase | null; planned: boolean; keyframeUrl: string | null; state: ShotState | null; setup: SceneSetup | null; warnings: string[] } {
+  if (!storyboardActive(graph.series.production_settings)) {
+    return { active: false, case: null, planned: false, keyframeUrl: null, state: shot.state ?? null, setup: sceneSetupFor(node ?? null, shot.scene_id), warnings: [] };
+  }
+  const prev = previousShot(shot, graph.shots);
+  const kase = continuityCase(shot, prev);
+  const planned = !firstLast && kase !== "A";
+  const approved = !!(shot.keyframe?.url && shot.keyframe.approved_at);
+  const warnings: string[] = [];
+  if (planned) {
+    const gate = keyframeGate(shot, prev);
+    if (gate) warnings.push(`Storyboard visual: ${gate} Sin él, el envío se bloquea.`);
+  }
+  return {
+    active: true,
+    case: kase,
+    planned,
+    keyframeUrl: planned && approved ? (shot.keyframe!.url as string) : null,
+    state: shot.state ?? null,
+    setup: sceneSetupFor(node ?? null, shot.scene_id),
+    warnings,
+  };
+}
+
+/** Nombre del personaje/objeto/lugar de un `ref` del estado («@elian» → «Elian»). */
+function refName(ref: string, graph: SeriesGraph): string {
+  const r = ref.trim();
+  return namesForAliases(r.startsWith("@") ? r : `@${r}`, graph);
+}
+
+/** Elementos del decorado al empezar: los de la escena con los cambios del plano encima (mismo `item` = se sustituye). */
+function mergeSetItems(base: SetItem[] | null | undefined, over: SetItem[] | null | undefined): SetItem[] {
+  const key = (s: string) => s.trim().toLowerCase();
+  const out = (base ?? []).map((i) => ({ ...i }));
+  for (const o of over ?? []) {
+    const idx = out.findIndex((i) => key(i.item) === key(o.item));
+    if (idx >= 0) out[idx] = { ...o };
+    else out.push({ ...o });
+  }
+  return out.filter((i) => i.item?.trim() && i.state?.trim());
+}
+
+/** Estado visible de un personaje (marco en inglés, contenido del planificador en español). */
+function characterStateText(c: Partial<CharacterState> & { ref: string }, graph: SeriesGraph): string {
+  const g = (t: string) => namesForAliases(t, graph);
+  const parts = [
+    c.look !== undefined ? (isDefaultLook(c.look) ? "outfit of the reference sheet" : `outfit «${g(c.look)}»`) : null,
+    c.accessories?.length ? `accessories: ${c.accessories.map(g).join(", ")}` : null,
+    c.injuries?.length ? `visible marks: ${c.injuries.map(g).join(", ")}` : null,
+    c.hands?.left?.trim() ? `left hand: ${g(c.hands.left)}` : null,
+    c.hands?.right?.trim() ? `right hand: ${g(c.hands.right)}` : null,
+    c.position?.trim() ? `position: ${g(c.position)}` : null,
+    c.emotion?.trim() ? `emotion: ${g(c.emotion)}` : null,
+  ].filter((p): p is string => !!p);
+  return parts.length ? `${refName(c.ref, graph)}: ${parts.join("; ")}` : "";
+}
+
+/** START STATE del storyboard: decorado fijo de la escena, entorno, personajes y objetos al empezar. */
+function storyboardStartParts(state: ShotState | null, setup: SceneSetup | null, graph: SeriesGraph, keyframeTag: string | null): string[] {
+  const g = (t: string) => namesForAliases(t, graph);
+  const out: string[] = [];
+  if (setup?.layout?.trim()) out.push(`Set layout, fixed for the whole scene (never moves): ${ensureSentence(g(setup.layout.trim()))}`);
+  if (setup?.lighting?.trim()) out.push(`Scene lighting, the same for the whole clip: ${ensureSentence(g(setup.lighting.trim()))}`);
+  const env = mergeSetItems(setup?.environment, state?.environment);
+  if (env.length) out.push(`Set details at the start: ${env.map((i) => `${g(i.item)}: ${g(i.state)}`).join("; ")}.`);
+  if (setup?.layout?.trim()) out.push(CLOSED_SET_SENTENCE);
+  const view = state?.view;
+  if (view) {
+    const seen = viewParts(view, graph);
+    if (seen) out.push(`Seen from this camera at the start of the clip: ${seen}`);
+  }
+  if (state) {
+    const chars = state.characters.map((c) => characterStateText(c, graph)).filter(Boolean);
+    if (chars.length) {
+      out.push(`${keyframeTag ? `At the start of the clip, as in ${keyframeTag}` : "At the start of the clip"}: ${chars.join(". ")}.`);
+    }
+    const props = state.props.filter((p) => p.state?.trim());
+    if (props.length) out.push(`Props at the start: ${props.map((p) => `${refName(p.ref, graph)}: ${g(p.state)}`).join("; ")}.`);
+  }
+  return out;
+}
+
+/** «foreground: …; middle ground: …; background: …. Left to right in frame: A, B.» (null si no hay nada). */
+function viewParts(v: Partial<ShotView>, graph: SeriesGraph): string | null {
+  const g = (t: string) => namesForAliases(t, graph);
+  const depth = [
+    v.foreground?.trim() ? `foreground (closest to the camera): ${g(v.foreground.trim())}` : null,
+    v.midground?.trim() ? `middle ground: ${g(v.midground.trim())}` : null,
+    v.background?.trim() ? `background: ${g(v.background.trim())}` : null,
+  ].filter(Boolean);
+  const order = v.left_to_right?.length ? `Left to right in frame: ${v.left_to_right.map((r) => refName(r, graph)).join(", ")}.` : "";
+  const text = [depth.length ? `${depth.join("; ")}.` : "", order].filter(Boolean).join(" ");
+  return text || null;
+}
+
+/** Cámara del plano situada en la habitación («Camera placed by the sliding door…»), o null. */
+export function cameraPlacementSentence(setup: SceneSetup | null | undefined, state: ShotState | null | undefined, graph: SeriesGraph): string | null {
+  const cam = shotCamera(setup, state?.view);
+  if (!cam?.position?.trim()) return null;
+  return `Camera placed in the set: ${ensureSentence(namesForAliases(cam.position.trim(), graph))} Keep the set exactly as it is seen from this position.`;
+}
+
+/** END STATE del storyboard (si el plano no trae «así termina»): solo lo que cambia al acabar, ya aplicado. */
+function storyboardEndText(state: ShotState, graph: SeriesGraph): string | null {
+  const end = state.end;
+  if (!end) return null;
+  const g = (t: string) => namesForAliases(t, graph);
+  const final = endState(state);
+  const key = (r: string) => r.trim().toLowerCase().replace(/^@/, "");
+  const parts: string[] = [];
+  for (const e of end.characters ?? []) {
+    const c = final.characters.find((x) => key(x.ref) === key(e.ref));
+    if (!c) continue;
+    // Solo los campos que el final cambia, con el valor ya aplicado (`endState`).
+    const changed: Partial<CharacterState> & { ref: string } = { ref: c.ref };
+    if (e.look != null) changed.look = c.look;
+    if (e.accessories) changed.accessories = c.accessories;
+    if (e.injuries) changed.injuries = c.injuries;
+    if (e.hands) changed.hands = { left: e.hands.left != null ? c.hands.left : "", right: e.hands.right != null ? c.hands.right : "" };
+    if (e.position != null) changed.position = c.position;
+    if (e.emotion != null) changed.emotion = c.emotion;
+    let t = characterStateText(changed, graph);
+    // Quitarse algo al final también es un cambio («sin accesorios»).
+    if (e.accessories && e.accessories.length === 0) t = `${t || refName(c.ref, graph)}${t ? "; " : ": "}no accessories any more`;
+    if (t) parts.push(t);
+  }
+  for (const p of end.props ?? []) if (p.state?.trim()) parts.push(`${refName(p.ref, graph)}: ${g(p.state)}`);
+  for (const i of end.environment ?? []) if (i.state?.trim()) parts.push(`${g(i.item)}: ${g(i.state)}`);
+  const seen = end.view ? viewParts(end.view, graph) : null;
+  if (seen) parts.push(`seen from the same camera: ${seen.replace(/\.$/, "")}`);
+  return parts.length ? `${parts.join(". ")}.` : null;
+}
+
+/**
+ * CONSTRAINTS del storyboard, en positivo (lo que se mantiene todo el clip) y en negativo (lo que nunca pasa):
+ * vestuario, accesorios y heridas de cada personaje, las prohibiciones de serie (`defaultForbidden`) y las del
+ * plano (`forbidden_changes`), y los únicos cambios permitidos (`allowed_changes`).
+ */
+function storyboardConstraintParts(state: ShotState, graph: SeriesGraph, timeline?: ShotBeat[] | null): string[] {
+  const g = (t: string) => namesForAliases(t, graph);
+  const out: string[] = [];
+  const actions = shotActions(state, timeline);
+  // Lo que el propio plano cambia al acabar (`end`: se quita las gafas, se cambia de ropa) no se puede exigir
+  // «durante todo el clip»: solo se fija lo que sigue igual del inicio al final.
+  const key = (s: string) => s.trim().toLowerCase();
+  const final = endState(state);
+  const lookChanges = new Set<string>();
+  const stable: ShotState = {
+    ...state,
+    characters: state.characters.map((c) => {
+      const f = final.characters.find((x) => key(x.ref) === key(c.ref)) ?? c;
+      if (key(f.look) !== key(c.look)) lookChanges.add(c.ref);
+      return {
+        ...c,
+        accessories: c.accessories.filter((a) => f.accessories.some((x) => key(x) === key(a))),
+        injuries: c.injuries.filter((i) => f.injuries.some((x) => key(x) === key(i))),
+      };
+    }),
+  };
+  for (const c of stable.characters) {
+    const name = refName(c.ref, graph);
+    if (!lookChanges.has(c.ref)) out.push(`${name} wears ${isDefaultLook(c.look) ? "the outfit of their reference sheet" : `the «${g(c.look)}» outfit`} during the whole clip.`);
+    // Un accesorio que la acción toca («se sube las gafas») no puede exigirse «igual todo el clip».
+    for (const a of c.accessories) {
+      out.push(
+        actionTouches(actions, a)
+          ? `${name} wears this as described, and it only changes when the timeline changes it on screen: ${ensureSentence(g(a))}`
+          : `${name} keeps this exactly as it is during the whole clip: ${ensureSentence(g(a))}`,
+      );
+    }
+    for (const inj of c.injuries) out.push(`${name} keeps this visible and in the same place during the whole clip: ${ensureSentence(g(inj))}`);
+  }
+  const allowed = state.allowed_changes.filter((x) => x?.trim());
+  if (allowed.length) out.push(`The only changes in this clip are: ${allowed.map(g).join("; ")}. Everything else stays as at the start.`);
+  // `defaultForbidden` pone «<ref> no cambia de vestuario» a todos: se quita para quien cambia de vestuario en el plano.
+  const always = defaultForbidden(stable, actions).filter((r) => ![...lookChanges].some((ref) => r === `${ref} no cambia de vestuario`));
+  out.push(`Always true in this clip: ${always.map(g).join("; ")}.`);
+  const forbidden = state.forbidden_changes.filter((x) => x?.trim());
+  if (forbidden.length) out.push(`Forbidden in this clip (never happens): ${forbidden.map(g).join("; ")}.`);
+  return out;
+}
+
 const LIP_SYNC_SENTENCE = "Accurate lip synchronization for the spoken dialogue.";
 /** El clip SIEMPRE lleva efectos de sonido al fotograma y el ambiente del lugar; nunca música (va en el
  *  montaje). Sin esto, un plano sin diálogo podía llegar mudo y el golpe del martillo no sonaba (E1). */
@@ -385,6 +598,8 @@ export function compileShot(opts: {
    * es lo que el verificador vio en él. Ver `cutContinuityFrame` en continuity-check.ts (prueba A/B, 24-12-2026).
    */
   cutFrame?: { url: string; observed?: string | null } | null;
+  // Storyboard visual: lo decide el propio compilador con `storyboardPlan` (ajuste de la serie). En un plano
+  // B/C se ignora `cutFrame` y va el fotograma aprobado del plano (`shot.keyframe`) como referencia.
 }): CompiledShot {
   const { graph, shot, lines, modelId, previousShotLastFrameUrl, startState } = opts;
   const firstLast = opts.firstLast === true;
@@ -425,14 +640,30 @@ export function compileShot(opts: {
   const model = resolved.image ? resolved : requestedModel;
   const imageRule = model.image ?? requestedModel.image; // requestedModel.image ya se comprobó arriba.
 
-  const hasFirstFrame = !firstLast && !!(defaultFirstFrameMode(model) === "image_tagged" && (shot.transition ?? "continue") === "continue" && previousShotLastFrameUrl);
-  const tagStart = hasFirstFrame ? imageRule.start + 1 : imageRule.start;
+  // Storyboard visual (docs/storyboard-visual-y-continuidad.md): los planos B/C se miden contra el PLAN
+  // (fotograma aprobado + estado), no contra el clip anterior real; los A siguen como siempre.
+  const sb = storyboardPlan(graph, opts.node, shot, firstLast);
+
+  // «Fotograma primero» (26-12-2026, prueba de los clips 9, 12 y 16 del E1): con el storyboard activo, la
+  // imagen de partida va la PRIMERA de las referencias (@Image1) y el prompt es corto. En un corte (B/C) es
+  // la viñeta aprobada; en un "continue" (A), el último fotograma real del anterior. La ficha de la
+  // localización no viaja: la habitación ya está en esa imagen y una segunda versión del lugar compite con ella.
+  const startFrame = sb.active && !firstLast && canSendFirstFrameInRefs(model)
+    ? sb.planned
+      ? sb.keyframeUrl ? { url: sb.keyframeUrl, source: "keyframe" as const } : null
+      : sb.case === "A" && previousShotLastFrameUrl ? { url: previousShotLastFrameUrl, source: "previous" as const } : null
+    : null;
+  const startFrameTag = startFrame ? imageRule.template.replace("{n}", String(imageRule.start)) : null;
+
+  const hasFirstFrame = !startFrame && !firstLast && !!(defaultFirstFrameMode(model) === "image_tagged" && (shot.transition ?? "continue") === "continue" && previousShotLastFrameUrl);
+  const tagStart = hasFirstFrame || startFrame ? imageRule.start + 1 : imageRule.start;
 
   // Solo hay imagen de referencia de lo que la DESCRIPCIÓN nombra con @alias (decisión del 20-12-2026):
   // ni los personajes fijados en el plano sin nombrar, ni los de la escena, ni los del texto de las frases.
   // Excepción: la localización y los objetos fijados en el plano (ver `withShotLocation`).
   const mentions = withShotLocation(graph, shot, extractMentions(shot.description ?? ""));
-  const built = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
+  const built0 = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
+  const built = startFrame ? { ...built0, items: withoutLocationRefs(built0.items, imageRule, tagStart) } : built0;
   // Start & end frame: solo los dos fotogramas (`image` + `last_frame`) y las voces; ninguna imagen de
   // referencia (fichas, localización, objetos). Los @alias quedan como nombres en el prompt y la falta de
   // una ficha no bloquea: el aspecto lo fijan los dos fotogramas.
@@ -442,10 +673,26 @@ export function compileShot(opts: {
   const aliasMap: Record<string, string> = {};
   for (const r of refs) if (r.alias && r.tag) aliasMap[r.alias] = r.tag;
 
-  // Fotograma del plano anterior (corte en la misma escena): última imagen, con su etiqueta.
-  const cutFrameWarnings: string[] = [];
+  // Fotograma del plano anterior (corte en la misma escena): última imagen, con su etiqueta. Con storyboard
+  // visual, en un B/C va en su lugar el fotograma APROBADO del plano (composición de apertura).
+  const cutFrameWarnings: string[] = [...sb.warnings];
   let cutFrame: { url: string; tag: string; observed: string | null } | null = null;
-  if (!firstLast && opts.cutFrame?.url && (shot.transition ?? "continue") !== "continue") {
+  let keyframe: { url: string; tag: string } | null = null;
+  if (startFrame) {
+    const used = refs.filter((r) => r.tag && r.url).length;
+    if (imageRule.max && used + 1 > imageRule.max) {
+      cutFrameWarnings.push(`No cabe la imagen de partida: el modelo admite ${imageRule.max} imágenes y ya van ${used} referencias. Quita un objeto del plano o usa otro modelo.`);
+    }
+  } else if (sb.planned) {
+    if (sb.keyframeUrl) {
+      const used = refs.filter((r) => r.tag && r.url).length;
+      if (imageRule.max && used + 1 > imageRule.max) {
+        cutFrameWarnings.push(`No cabe el fotograma del storyboard como referencia: el modelo admite ${imageRule.max} imágenes y ya van ${used}. Quita una referencia del plano (objeto o localización) o usa otro modelo.`);
+      } else {
+        keyframe = { url: sb.keyframeUrl, tag: imageRule.template.replace("{n}", String(tagStart + used)) };
+      }
+    }
+  } else if (!firstLast && opts.cutFrame?.url && (shot.transition ?? "continue") !== "continue") {
     const used = refs.filter((r) => r.tag && r.url).length;
     if (imageRule.max && used + 1 > imageRule.max) {
       cutFrameWarnings.push(`No cabe el fotograma del plano anterior como referencia de continuidad: el modelo admite ${imageRule.max} imágenes y ya van ${used}.`);
@@ -505,17 +752,22 @@ export function compileShot(opts: {
     );
   }
 
-  const { prompt, warnings: promptWarnings, timings } = buildPrompt({
-    graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
-    hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
-  });
+  const { prompt, warnings: promptWarnings, timings } = startFrame && startFrameTag
+    ? buildStartFramePrompt({ graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, frameTag: startFrameTag, source: startFrame.source, state: sb.state })
+    : buildPrompt({
+        graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
+        hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
+        storyboard: sb.active || sb.state || sb.setup ? { keyframeTag: keyframe?.tag ?? null, state: sb.state, setup: sb.setup } : null,
+      });
   promptWarnings.push(...cutFrameWarnings);
   // Ratio y resolución EFECTIVOS (plano → ajustes de producción → serie), como el job y el coste. Sin
   // esto, un plano sin ratio propio cogía el primero de la lista del modelo: en Grok, «1:1» (vídeo
   // cuadrado en una serie 9:16; visto el 15-12-2026 con «Guardianes del Santuario»).
   const effective = resolveEffectiveProduction(shot, graph.series);
   const payloadShot = { ...shot, resolution: effective.resolution, aspect_ratio: effective.aspect_ratio };
-  const payload = buildPayload({ model, shot: payloadShot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null, extraImageUrl: cutFrame?.url ?? null });
+  const payload = buildPayload({ model, shot: payloadShot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl: hasFirstFrame ? previousShotLastFrameUrl ?? null : null, extraImageUrl: keyframe?.url ?? cutFrame?.url ?? null, startFrameUrl: startFrame?.url ?? null });
+  // El envío no debe volver a colocar el fotograma (ver `assembleR2VJobPayload`): ya va como @Image1.
+  if (startFrame) payload.start_frame_in_refs = startFrame.source;
 
   return {
     prompt,
@@ -641,6 +893,189 @@ export function alignLineTimings(
 }
 
 /**
+ * «Fotograma primero»: la localización deja de ir como imagen (su nombre se queda en el texto) y las
+ * etiquetas de las demás referencias se renumeran seguidas desde `tagStart` (la @Image1 es la imagen de
+ * partida). Dos alias que compartían imagen siguen compartiendo etiqueta.
+ */
+export function withoutLocationRefs(items: ReferencePlanItem[], rule: R2VRefRule, tagStart: number): ReferencePlanItem[] {
+  const remap = new Map<string, string>();
+  let n = tagStart;
+  return items.map((r) => {
+    if (r.kind === "location") return { ...r, tag: null, url: null };
+    if (!r.tag) return r;
+    if (!remap.has(r.tag)) remap.set(r.tag, rule.template.replace("{n}", String(n++)));
+    return { ...r, tag: remap.get(r.tag)! };
+  });
+}
+
+/** Primera frase de un texto (el estilo de la serie, resumido a una línea para el prompt corto). */
+function firstSentence(text: string): string {
+  const m = text.trim().match(/^[\s\S]*?[.!?](\s|$)/);
+  return (m ? m[0] : text).trim();
+}
+
+/**
+ * Movimiento de cámara para el prompt. «Static camera» a secas no basta: los modelos acercan el encuadre poco a
+ * poco (prueba del 26-12-2026, plano 1). La cámara fija se pide como trípode bloqueado, sin zoom ni acercamiento.
+ */
+export function cameraMotionText(motion: string | null | undefined): string | null {
+  const m = motion?.trim();
+  if (!m) return null;
+  const k = m.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  if (/^(static|fixed|locked|still)\b|^camara (fija|estatica|quieta)|^plano fijo/.test(k) && !/\b(then|luego|y despues|dolly|push|pan|tilt|zoom|travelling|track)/.test(k)) {
+    return "Static camera locked off on a tripod: no zoom, no push-in, no pan, no drift; the framing stays exactly the same from the first to the last frame.";
+  }
+  return ensureSentence(m);
+}
+
+/** Frase de la imagen de partida (@Image1) del prompt corto. */
+export function startFrameSentence(tag: string, source: "keyframe" | "previous"): string {
+  return (
+    `${tag} is the FIRST FRAME of this shot (${source === "keyframe" ? "the approved storyboard frame" : "the last frame of the previous clip"}): ` +
+    "the clip opens exactly on it, with the same room, furniture, room size, camera position, framing, people, wardrobe and light, and continues from it. " +
+    "Nothing in the room appears, disappears, moves or changes size unless the action below says so."
+  );
+}
+
+/**
+ * Prompt CORTO de «fotograma primero» (26-12-2026). La imagen de partida ya fija la habitación, la
+ * disposición, el vestuario y la luz, así que el prompt solo dice lo que cambia: qué es cada imagen,
+ * la cámara, la acción por tramos, el diálogo, el sonido y unas pocas reglas. Sin bloques de decorado,
+ * estado ni prohibiciones largas: en la prueba de los clips 9, 12 y 16 del E1 el prompt largo (~2.400
+ * palabras) hacía que Muse se inventara el cuarto; con ~200 palabras y la imagen como @Image1, no.
+ */
+function buildStartFramePrompt(opts: {
+  graph: SeriesGraph;
+  shot: Shot;
+  lines: DialogueLine[];
+  refs: ReferencePlanItem[];
+  speakers: Character[];
+  useVoiceRefs: boolean;
+  audioRule?: R2VRefRule;
+  frameTag: string;
+  source: "keyframe" | "previous";
+  state: ShotState | null;
+}): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, frameTag, source, state } = opts;
+  const sections: string[] = [];
+  const add = (title: string, body: (string | null | undefined | false)[], sep = " ") => {
+    const parts = body.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+    if (parts.length) sections.push(`${title}:\n${parts.join(sep)}`);
+  };
+  const g = (t: string) => namesForAliases(t, graph);
+  const onScreen = onScreenCharacters(graph, shot, refs);
+  const narrationOnly = (l: DialogueLine) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    return l.kind === "narration" || c?.kind === "narrator";
+  };
+
+  // START FRAME + REFERENCES: la imagen de partida y, detrás, qué tomar de cada ficha (a lo Buzzy: «usa la cara,
+  // el pelo y la ropa; no el fondo blanco ni la hoja»; sin eso el modelo puede copiar la hoja de vistas).
+  // Quien entra durante el plano no está en la imagen de partida: entra cuando lo dice la acción.
+  const entering = enteringCharacters(graph, shot);
+  const entersLater = (r: ReferencePlanItem) =>
+    entering.some((c) => (!!r.alias && !!c.alias && r.alias.replace(/^@/, "").toLowerCase() === c.alias.replace(/^@/, "").toLowerCase()) || r.label === c.name || r.label.startsWith(`${c.name} ·`));
+  const refLines = refs
+    .filter((r) => r.tag && r.url)
+    .map((r) =>
+      r.kind === "character"
+        ? entersLater(r)
+          ? `${r.tag} is ${r.label}: use the face, hair and clothes, not the white background or the multi-view layout of the sheet; they are NOT in ${frameTag}: they come in during the clip, when the action says.`
+          : `${r.tag} is ${r.label}: use the face, hair and clothes, not the white background or the multi-view layout of the sheet; position and pose come from ${frameTag}.`
+        : `${r.tag} is ${r.label}: use its shape, colours and materials, not the white background or the multi-view layout of the sheet.`,
+    );
+  if (useVoiceRefs && audioRule) speakers.forEach((sp, idx) => refLines.push(`${sp.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+
+  // KEEP: accesorios y lo que llevan en las manos (el guante, el visor rojo, el destornillador…), una línea por
+  // personaje. Lo que no es un objeto con ficha también (26-12-2026: el destornillador desaparecía tras el
+  // corte); si la acción lo nombra, se mantiene «hasta que la acción lo cambie».
+  const keepActions = state ? shotActions(state, shot.timeline) : [];
+  const handItem = (side: "left" | "right", h: string | null | undefined): string[] => {
+    const t = (h ?? "").trim();
+    if (!t || /^(vac[ií]a|empty|libre|nada|ninguno)\.?$/i.test(t)) return [];
+    if (/@/.test(t)) return [`${side} hand: ${t}`];
+    return [`${side} hand: ${t}${actionTouches(keepActions, t) ? " (until the action changes it)" : ""}`];
+  };
+  const keep = (state?.characters ?? [])
+    .map((c) => {
+      const items = [...c.accessories, ...handItem("left", c.hands?.left), ...handItem("right", c.hands?.right)]
+        .map((x) => x.trim())
+        .filter(Boolean);
+      return items.length ? `${g(c.ref.startsWith("@") ? c.ref : `@${c.ref}`)}: ${g(items.join("; "))}.` : null;
+    })
+    .filter((x): x is string => !!x);
+  const framing = framingSentence(parseFraming(shot.shot_type));
+  const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
+  const actionLines = beats.length
+    ? beats.map((b) => `${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(withVisibleSpeech(g(b.action.trim())))}`)
+    : [shot.description?.trim() ? ensureSentence(g(shot.description.trim())) : null];
+  const dlg = dialogueSection({ graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, onScreen, beats, narrationOnly });
+  const style = videoStyleForShot(graph.series, { hasCharacters: onScreen.length > 0 });
+
+  // Prompt COMPACTO (a lo Buzzy, `video_prompt_style: "compact"`): unas pocas líneas seguidas, sin apartados
+  // ni lista de prohibiciones (nombrar lo que no se quiere lo mete en el prompt).
+  if (graph.series.production_settings?.video_prompt_style === "compact") {
+    const paragraphs = [
+      [startFrameSentence(frameTag, source), ...refLines].join(" "),
+      keep.length ? `Throughout the clip, as in ${frameTag}: ${keep.join(" ")}` : null,
+      [framing ? `${framing.charAt(0).toUpperCase()}${framing.slice(1)}.` : null, cameraMotionText(shot.camera_motion)].filter(Boolean).join(" "),
+      [
+        ...actionLines.filter((x): x is string => !!x),
+        ...(dlg.section ? dlg.section.body.slice(0, -1) : []),
+        dlg.section ? `Natural dialogue in ${languagePhraseForCode(graph.series.language)}.` : null,
+        // La voz descrita sostiene la misma voz entre clips cuando no se adjunta la de referencia.
+        ...(dlg.section && !useVoiceRefs
+          ? speakers.map((c) => {
+              const desc = voiceDescriptionFor(c);
+              return desc ? `${c.name}'s voice: ${desc.replace(/\.\s*$/, "")}.` : null;
+            })
+          : []),
+      ].filter(Boolean).join(" "),
+      [
+        style?.look ? ensureSentence(firstSentence(style.look)) : null,
+        shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null,
+        "No background music.",
+        "One continuous shot with no cuts, and no on-screen text.",
+      ].filter(Boolean).join(" "),
+    ].filter((x): x is string => !!x && x.trim().length > 0);
+    return { prompt: paragraphs.join("\n\n"), warnings: [...dlg.warnings], timings: dlg.timings };
+  }
+
+  add("START FRAME", [startFrameSentence(frameTag, source)]);
+  add("REFERENCES", refLines, "\n");
+  if (keep.length) add("KEEP FOR THE WHOLE CLIP (as in the first frame)", keep, "\n");
+  if (shot.camera_motion?.trim() || framing) add("CAMERA", [framing ? `Opening framing (as in ${frameTag}): ${framing}.` : null, cameraMotionText(shot.camera_motion)]);
+  add(`ACTION (${secs(shot.duration_seconds)} s)`, actionLines, "\n");
+  if (dlg.section) add(dlg.section.title, dlg.section.body, "\n");
+  add("SOUND", [shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null, "No background music."]);
+
+  const forbidden = (state?.forbidden_changes ?? []).map((x) => g(x.trim())).filter(Boolean);
+  add("RULES", [
+    SINGLE_SHOT_SENTENCE,
+    NO_TEXT_SENTENCE,
+    onScreen.length > 0 ? headcountSentence(onScreen) : null,
+    style?.look ? `Style: ${ensureSentence(firstSentence(style.look))} Keep the look of ${frameTag}.` : null,
+    forbidden.length ? `Never: ${ensureSentence(forbidden.join("; "))}` : null,
+  ]);
+
+  const prompt = sections.join("\n\n");
+  const warnings = [...dlg.warnings];
+  const words = prompt.split(/\s+/).filter(Boolean).length;
+  if (words > START_FRAME_MAX_WORDS) {
+    warnings.push(
+      `Prompt de «fotograma primero» largo (${words} palabras; mejor ≤ ${START_FRAME_TARGET_WORDS}): la imagen de partida ya fija la habitación, ` +
+        "dónde está cada uno y el vestuario, y con mucho texto el modelo se inventa el resto. Acorta camera_motion a qué hace la cámara " +
+        "y cuándo para (≤ 30 palabras) y cada tramo del timeline a la acción que cambia (≤ 30 palabras), sin repetir dónde está cada cosa.",
+    );
+  }
+  return { prompt, warnings, timings: dlg.timings };
+}
+
+/** Prompt corto: aviso por encima de MAX palabras (objetivo, TARGET). La prueba del 26-12-2026 fue con ~210. */
+export const START_FRAME_MAX_WORDS = 380;
+export const START_FRAME_TARGET_WORDS = 300;
+
+/**
  * Prompt del clip por SECCIONES con título (decisión del 20-12-2026: «hay mucha literatura junta»). Cada
  * sección solo aparece si aporta algo a ESTE plano (relevancia), y nada se dice dos veces:
  * REFERENCES (qué es y para qué sirve cada imagen, y qué voz usa cada uno) → VISUAL STYLE (solo lo que
@@ -649,6 +1084,9 @@ export function alignLineTimings(
  * segundos) → END STATE («así termina») → DIALOGUE / VOICE-OVER (cada frase con su turno) → SOUND
  * (efectos y ambiente; sin música, que va en postproducción) → CONSTRAINTS (toma única, sin texto en
  * pantalla, «evitar» del estilo).
+ * Con storyboard visual (`storyboardPlan`): el fotograma aprobado va en REFERENCES (B/C), el decorado de la
+ * escena y el estado estructurado del plano en START STATE (en lugar de `continuity_states`), su final en END
+ * STATE si no hay «así termina», y el estado en positivo y las prohibiciones en CONSTRAINTS.
  */
 function buildPrompt(opts: {
   graph: SeriesGraph;
@@ -663,8 +1101,15 @@ function buildPrompt(opts: {
   hasInputFrame?: boolean;
   startState?: StartState | null;
   cutFrame?: { url: string; tag: string; observed: string | null } | null;
+  /**
+   * Continuidad planificada (null = el plano no tiene estado ni su escena decorado): estado estructurado del
+   * plano (sustituye a `continuity_states`), decorado de su escena con sus cámaras y, solo con el storyboard
+   * visual activo, la etiqueta del fotograma aprobado (B/C).
+   */
+  storyboard?: { keyframeTag: string | null; state: ShotState | null; setup: SceneSetup | null } | null;
 }): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
   const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
+  const storyboard = opts.storyboard ?? null;
   const warnings: string[] = [];
   const sections: string[] = [];
   const add = (title: string, body: (string | null | undefined | false)[], sep = " ") => {
@@ -707,7 +1152,9 @@ function buildPrompt(opts: {
     speakers.forEach((s, idx) => refLines.push(`${s.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
   }
   if (taggedRefs.length > 0) refLines.push(SHEET_LAYOUT_SENTENCE);
-  if (cutFrame) refLines.push(cutFrameReferenceSentence(cutFrame.tag));
+  const ownView = !!storyboard?.state?.view;
+  if (cutFrame) refLines.push(cutFrameReferenceSentence(cutFrame.tag, ownView));
+  if (storyboard?.keyframeTag) refLines.push(keyframeReferenceSentence(storyboard.keyframeTag));
   add("REFERENCES", refLines, "\n");
 
   // VISUAL STYLE: el MISMO en todos los clips y pronto en el prompt (sin él, un plano sin personajes sale
@@ -725,7 +1172,11 @@ function buildPrompt(opts: {
 
   // CAMERA, justo detrás del estilo: probado el 16/17-12-2026 con Seedance 2.5 Reference («truck right»):
   // aquí la cámara se mueve; detrás de la descripción se queda quieta.
-  if (shot.camera_motion?.trim()) add("CAMERA", [ensureSentence(shot.camera_motion)]);
+  const placement = storyboard ? cameraPlacementSentence(storyboard.setup, storyboard.state, graph) : null;
+  const framing = framingSentence(parseFraming(shot.shot_type));
+  if (shot.camera_motion?.trim() || placement || framing) {
+    add("CAMERA", [placement, framing ? `Opening framing: ${framing}.` : null, cameraMotionText(shot.camera_motion)]);
+  }
 
   // START STATE: en un "continue", dónde acabó el anterior (fotograma real o «así termina») + estados iniciales de continuidad.
   const continues = !firstLast && (shot.transition ?? "continue") === "continue";
@@ -738,8 +1189,10 @@ function buildPrompt(opts: {
     );
   }
   if (continues && hasInputFrame) continuityParts.push(HOLD_POSE_SENTENCE);
+  // Storyboard visual: decorado fijo de la escena y estado ESTRUCTURADO del plano (sustituye a continuity_states).
+  if (storyboard) continuityParts.push(...storyboardStartParts(storyboard.state, storyboard.setup, graph, storyboard.keyframeTag));
   // Continuity states: estados iniciales de personajes, objetos y lugares (coronas, vestuario, petrificación…).
-  if (shot.continuity_states?.length) {
+  if (shot.continuity_states?.length && !storyboard?.state) {
     const states = shot.continuity_states.map((cs) => {
       const el =
         graph.characters.find((c) => c.alias?.toLowerCase() === cs.ref.toLowerCase()) ??
@@ -753,7 +1206,9 @@ function buildPrompt(opts: {
   if (cutFrame?.observed && !continues) {
     continuityParts.push(
       `Right before this camera cut (the moment shown in ${cutFrame.tag}): ${ensureSentence(namesForAliases(cutFrame.observed, graph))} ` +
-        "This clip continues that same moment from a new camera angle: same places in the set, same left-to-right order of the people, same props, wardrobe and light, unless this clip changes them on screen.",
+        (ownView
+          ? "This clip continues that same moment from a new camera angle: same places in the set, same props, wardrobe and light, unless this clip changes them on screen; the left-to-right order is the one seen from this camera (below)."
+          : "This clip continues that same moment from a new camera angle: same places in the set, same left-to-right order of the people, same props, wardrobe and light, unless this clip changes them on screen."),
     );
   }
   add("START STATE", continuityParts);
@@ -770,7 +1225,7 @@ function buildPrompt(opts: {
   for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
   add("SCENE", [onScreen.length > 0 ? headcountSentence(onScreen) : null, ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo))]);
 
-  // TIMELINE: qué pasa y cuándo (2-4 tramos que escribe el planificador). Un tramo en que alguien habla
+  // TIMELINE: qué pasa y cuándo (1 o 2 tramos que escribe el planificador). Un tramo en que alguien habla
   // «en voz baja», «entre dientes» o «con media sonrisa» sin decir que mueve la boca lleva añadido que
   // quien habla mueve los labios: el modelo decía la frase con la boca cerrada (20-12-2026, Ofión). Antes
   // era un aviso que había que corregir a mano y sobrevivía a varias rondas de QA (21-12-2026).
@@ -784,8 +1239,57 @@ function buildPrompt(opts: {
   // END STATE: el «así termina» de ESTE clip (lo que debe entregar al siguiente).
   if (shot.last_frame_context?.trim()) {
     add("END STATE", [`The last frame of the clip shows: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`]);
+  } else if (storyboard?.state) {
+    const end = storyboardEndText(storyboard.state, graph);
+    if (end) add("END STATE", [`At the end of the clip: ${end}`]);
   }
 
+  // DIALOGUE / VOICE-OVER: ver `dialogueSection` (lo comparte el prompt corto de «fotograma primero»).
+  const dlg = dialogueSection({ graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, onScreen, beats, narrationOnly });
+  warnings.push(...dlg.warnings);
+  lineTimingsOut = dlg.timings;
+  if (dlg.section) add(dlg.section.title, dlg.section.body, "\n");
+
+  // SOUND: efectos y ambiente del clip. Nunca música: va en postproducción, sobre el episodio montado.
+  add("SOUND", [shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null, SFX_SENTENCE, "No background music."]);
+  if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
+    warnings.push("La descripción pide texto en pantalla (rótulo, título…): los modelos lo escriben mal. Pásalo a on_screen_text (se incrusta en postproducción) y quítalo de la descripción.");
+  }
+
+  // CONSTRAINTS: lo que nunca debe pasar en este plano.
+  add("CONSTRAINTS", [
+    SINGLE_SHOT_SENTENCE,
+    NO_TEXT_SENTENCE,
+    onScreen.length > 0 ? (transforms ? KEEP_IDENTITY_TRANSFORM_SENTENCE : KEEP_IDENTITY_SENTENCE) : null,
+    onScreen.length === 0 && lines.every(narrationOnly) ? NO_PEOPLE_SENTENCE : null,
+    style?.avoid ? `Avoid: ${ensureSentence(style.avoid)}` : null,
+    // Storyboard visual: el estado del plan en positivo y en negativo (vestuario, accesorios, prohibiciones).
+    ...(storyboard?.state ? storyboardConstraintParts(storyboard.state, graph, shot.timeline) : []),
+  ]);
+
+  return { prompt: sections.join("\n\n"), warnings, timings: lineTimingsOut };
+}
+
+/**
+ * Sección DIALOGUE / VOICE-OVER del prompt: cada frase atada a la cara y a la voz de quien la dice, con su
+ * turno, y las reglas de turnos y silencio final. La comparten `buildPrompt` y `buildStartFramePrompt`.
+ */
+function dialogueSection(opts: {
+  graph: SeriesGraph;
+  shot: Shot;
+  lines: DialogueLine[];
+  refs: ReferencePlanItem[];
+  speakers: Character[];
+  useVoiceRefs: boolean;
+  audioRule?: R2VRefRule;
+  onScreen: Character[];
+  beats: ShotBeat[];
+  narrationOnly: (l: DialogueLine) => boolean;
+}): { section: { title: string; body: string[] } | null; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, onScreen, beats, narrationOnly } = opts;
+  const warnings: string[] = [];
+  let timingsOut: { line_id: string; start: number; end: number }[] = [];
+  let section: { title: string; body: string[] } | null = null;
   // DIALOGUE / VOICE-OVER: cada frase atada a la cara y a la voz de quien la dice, con su turno.
   // narration_mode "montage" (POR DEFECTO, también si no está definido): la narración NO va en el clip, la
   // pone el montaje en su pista (TTS). Solo con "clip" explícito va dentro como VOICE-OVER (modo antiguo).
@@ -802,7 +1306,7 @@ function buildPrompt(opts: {
     const voiceTagByCharacter = new Map<string, string>();
     if (useVoiceRefs && audioRule) speakers.forEach((sp, idx) => voiceTagByCharacter.set(sp.id, audioRule.template.replace("{n}", String(idx + audioRule.start))));
     const timings = alignLineTimings(linesForClip, shot.timeline, shot.duration_seconds, graph);
-    lineTimingsOut = timings ? linesForClip.map((l, k) => ({ line_id: l.id, start: timings[k].start, end: timings[k].end })) : [];
+    timingsOut = timings ? linesForClip.map((l, k) => ({ line_id: l.id, start: timings[k].start, end: timings[k].end })) : [];
     const needed = dialogueSecondsNeeded(linesForClip);
     if (shot.duration_seconds && needed > shot.duration_seconds + 0.2) {
       warnings.push(
@@ -849,28 +1353,13 @@ function buildPrompt(opts: {
     // Sin diálogo en cuadro (todo narración fuera del clip o clip sin habla): no se pide labios.
     if (linesForClip.some((l) => !narrationOnly(l) && onScreen.some((c) => c.id === l.character_id))) rules.push(VISIBLE_SPEECH_SENTENCE);
     if (linesForClip.some((l) => !narrationOnly(l)) && shot.requires_lip_sync && shotTypeSuggestsCloseUp(shot.shot_type)) rules.push(LIP_SYNC_SENTENCE);
-    add(linesForClip.every(narrationOnly) ? "VOICE-OVER" : "DIALOGUE", [...body, rules.join(" ")], "\n");
+    section = { title: linesForClip.every(narrationOnly) ? "VOICE-OVER" : "DIALOGUE", body: [...body, rules.join(" ")] };
   } else if (shot.requires_lip_sync) {
     // Sin diálogo no hay labios que sincronizar; se avisa para que quien revise el plano lo note.
     warnings.push("El plano pide lip-sync pero no tiene líneas de diálogo: no se añade la instrucción de sincronía.");
   }
 
-  // SOUND: efectos y ambiente del clip. Nunca música: va en postproducción, sobre el episodio montado.
-  add("SOUND", [shot.sound?.trim() ? ensureSentence(shot.sound.trim()) : null, SFX_SENTENCE, "No background music."]);
-  if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
-    warnings.push("La descripción pide texto en pantalla (rótulo, título…): los modelos lo escriben mal. Pásalo a on_screen_text (se incrusta en postproducción) y quítalo de la descripción.");
-  }
-
-  // CONSTRAINTS: lo que nunca debe pasar en este plano.
-  add("CONSTRAINTS", [
-    SINGLE_SHOT_SENTENCE,
-    NO_TEXT_SENTENCE,
-    onScreen.length > 0 ? (transforms ? KEEP_IDENTITY_TRANSFORM_SENTENCE : KEEP_IDENTITY_SENTENCE) : null,
-    onScreen.length === 0 && lines.every(narrationOnly) ? NO_PEOPLE_SENTENCE : null,
-    style?.avoid ? `Avoid: ${ensureSentence(style.avoid)}` : null,
-  ]);
-
-  return { prompt: sections.join("\n\n"), warnings, timings: lineTimingsOut };
+  return { section, warnings, timings: timingsOut };
 }
 
 function buildPayload(opts: {
@@ -881,8 +1370,10 @@ function buildPayload(opts: {
   speakers: Character[];
   useVoiceRefs: boolean;
   previousShotLastFrameUrl: string | null;
-  /** Fotograma del plano anterior como referencia de continuidad tras un corte: va el ÚLTIMO. */
+  /** Fotograma del plano anterior tras un corte, o el fotograma aprobado del storyboard (B/C): va el ÚLTIMO. */
   extraImageUrl?: string | null;
+  /** «Fotograma primero»: la imagen de partida, la PRIMERA de las referencias (@Image1). */
+  startFrameUrl?: string | null;
 }): Record<string, unknown> {
   const { model, shot, prompt, refs, speakers, useVoiceRefs, previousShotLastFrameUrl } = opts;
   const payload: Record<string, unknown> = { ...(model.defaults ?? {}), prompt };
@@ -890,6 +1381,7 @@ function buildPayload(opts: {
   const imageUrls = refs.filter((r) => r.tag && r.url).map((r) => r.url as string);
   if (previousShotLastFrameUrl) imageUrls.unshift(previousShotLastFrameUrl);
   if (opts.extraImageUrl) imageUrls.push(opts.extraImageUrl);
+  if (opts.startFrameUrl) imageUrls.unshift(opts.startFrameUrl);
   if (model.image && imageUrls.length > 0) {
     payload[model.image.field] =
       model.image.format === "url_object" ? imageUrls.map((u) => ({ url: u })) : imageUrls;

@@ -98,6 +98,14 @@ Cada clip tiene un **modo** (`generation_mode`). Solo hay dos:
    las referencias.
 3. **Montaje.** Cuando están todos los clips del episodio, se concatenan en el vídeo del episodio.
 
+### Continuidad de escena (siempre)
+
+El prompt de cada clip lleva el decorado de su escena (distribución, luz, inventario cerrado), la cámara
+del plano situada en la habitación y qué se ve delante y detrás desde ella, y el estado de cada personaje y
+objeto. Además van las fichas, la localización y los objetos, y en un corte el último fotograma real del plano
+anterior como referencia de continuidad. Sin estado o sin cámara, el plano no se rueda
+(`references/20-continuidad-de-escena.md`).
+
 ### Lo que hay que saber de Grok Imagine Video 1.5 (vía Vulcano)
 
 - Admite **referencias de imagen** (hojas de personajes, lugar y objetos) y **voces de su propio

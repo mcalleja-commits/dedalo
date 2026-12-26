@@ -21,6 +21,7 @@ import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { buildShotActionText, resolveEffectiveProduction } from "@/lib/production";
 import { cutContinuityFrame, parseJsonObject, previousForStateAfterCut, previousShotInNode, startStateFor } from "@/lib/continuity-check";
 import { readSkillReference, skillIdForSeries } from "@/lib/skills/loader";
+import { continuityCase, continuityGateFindings, previousShot, storyboardActive } from "@/lib/storyboard/state";
 
 export interface ShotQA {
   shot_id: string;
@@ -59,6 +60,9 @@ export function prevForReview(graph: SeriesGraph, shot: Shot): { shot: Shot; cut
   return after ? { shot: after.prev, cut: true, newScene: after.newScene } : null;
 }
 
+/** URL de relleno del fotograma de partida que aún no existe (no se envía nunca: solo para compilar el QA). */
+const PLANNED_FRAME_URL = "https://planned.invalid/start-frame.jpg";
+
 /** Compila el clip como lo haría el envío (sin red): prompt + blockers/warnings del compilador. */
 export function compileForQA(graph: SeriesGraph, shot: Shot, lines: DialogueLine[] = linesOf(graph, shot)) {
   const node = graph.nodes.find((n) => n.id === shot.node_id) ?? null;
@@ -69,13 +73,21 @@ export function compileForQA(graph: SeriesGraph, shot: Shot, lines: DialogueLine
   }
   const prev = prevOf(graph, shot);
   const firstLast = shot.generation_mode === "first_last";
+  // «Fotograma primero»: al planificar aún no hay viñeta ni último fotograma del anterior, pero el clip se
+  // enviará con ellos (como @Image1 y prompt corto). El revisor ve ESE prompt: se simulan con una URL vacía.
+  const sbOn = storyboardActive(graph.series.production_settings) && !firstLast;
+  const caseA = continuityCase(shot, previousShot(shot, graph.shots)) === "A";
+  const qaShot: Shot =
+    sbOn && !caseA && !(shot.keyframe?.url && shot.keyframe.approved_at)
+      ? { ...shot, keyframe: { ...(shot.keyframe ?? { prompt: "" }), url: PLANNED_FRAME_URL, source: "scene_master", approved_at: "planned" } }
+      : shot;
   const compiled = compileShot({
     graph,
     node,
-    shot,
+    shot: qaShot,
     lines,
     modelId: entry.id,
-    previousShotLastFrameUrl: prev?.last_frame_url ?? null,
+    previousShotLastFrameUrl: prev?.last_frame_url ?? (sbOn && caseA ? PLANNED_FRAME_URL : null),
     firstLast,
     startState: firstLast ? null : startStateFor(shot, graph),
     // El revisor ve el mismo prompt que se enviará (con la referencia del fotograma anterior, si va).
@@ -207,6 +219,31 @@ export async function reviewScene(opts: { graph: SeriesGraph; shot: Shot; lines:
     console.warn(`[qa] no se pudo revisar el plano ${shot.id}: ${(e as Error).message}`);
     return null;
   }
+}
+
+/**
+ * Añade a cada clip del QA los fallos de continuidad de escena (`continuityGateFindings`: estado, cámara, vista,
+ * cadena) como comprobaciones fijas. Lo usan el repaso interno de `plan_shots`, `review_shots` y la generación,
+ * para que los tres digan lo mismo. `graph` debe llevar ya los planos tal como se van a usar.
+ */
+export function withContinuityGate(qa: ShotQA[], graph: Pick<SeriesGraph, "shots" | "nodes">): ShotQA[] {
+  const byNode = new Map<string, Shot[]>();
+  for (const r of qa) {
+    const shot = graph.shots.find((s) => s.id === r.shot_id);
+    if (shot && !byNode.has(shot.node_id)) byNode.set(shot.node_id, graph.shots.filter((s) => s.node_id === shot.node_id));
+  }
+  for (const [nodeId, shots] of byNode) {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    if (!node) continue;
+    for (const f of continuityGateFindings(shots, node)) {
+      const r = qa.find((x) => x.order === f.order && shots.some((s) => s.id === x.shot_id));
+      if (!r) continue;
+      const finding: QAFinding = { severity: f.severity, where: "CONTINUITY", message: f.message, fix: null, source: "compiler" };
+      const list = f.severity === "blocker" ? r.blockers : r.warnings;
+      if (!list.some((x) => x.message === f.message)) list.push(finding);
+    }
+  }
+  return qa;
 }
 
 /** «Tramo 0-4 s: …» del compilador → where «TIMELINE 0-4 s». */

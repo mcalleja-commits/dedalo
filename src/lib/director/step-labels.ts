@@ -148,6 +148,20 @@ const LABELS: Record<string, StepLabelEntry> = {
   get_production_settings: entry("Consultando los ajustes de producción…", () => null, () => "Ajustes de producción consultados"),
   approve_storyboard: entry("Validando el storyboard…", () => null, () => "Storyboard validado"),
   approve_shots: entry("Aprobando clips…", () => null, (i) => (i.approved === false ? "Aprobación retirada" : "Clips aprobados")),
+
+  // ─────────────────────────── Storyboard visual ───────────────────────────
+  set_scene_setup: entry(
+    "Fijando el decorado de una escena…",
+    (i) => (str(i.scene_id) ? `Fijando el decorado de ${code(i) ? `${code(i)} · ` : ""}${str(i.scene_id)}` : null),
+    (i) => (str(i.scene_id) ? `Decorado de ${str(i.scene_id)} guardado` : "Decorado guardado"),
+  ),
+  check_scene_continuity: entry("Comprobando la continuidad…", (i) => (code(i) ? `Comprobando la continuidad de ${code(i)}` : null), (i) => (code(i) ? `Continuidad de ${code(i)} comprobada` : "Continuidad comprobada")),
+  split_shot: entry("Partiendo el plano en dos…", () => null, () => "Plano partido en dos"),
+  prepare_storyboard: entry("Preparando el storyboard…", (i) => (code(i) ? `Preparando el storyboard de ${code(i)}` : null), (i) => (code(i) ? `Storyboard de ${code(i)} en marcha` : "Storyboard en marcha")),
+  generate_storyboard_masters: entry("Generando las imágenes maestras…", (i) => (code(i) ? `Generando las maestras de ${code(i)}` : null), (i) => (code(i) ? `Maestras de ${code(i)} encoladas` : "Maestras encoladas")),
+  generate_storyboard_frames: entry("Generando los fotogramas del storyboard…", (i) => (code(i) ? `Generando los fotogramas de ${code(i)}` : null), (i) => (code(i) ? `Fotogramas de ${code(i)} encolados` : "Fotogramas encolados")),
+  approve_storyboard_images: entry("Aprobando imágenes del storyboard…", () => null, () => "Imágenes del storyboard aprobadas"),
+  redo_storyboard_image: entry("Anotando qué cambiar en una imagen…", () => null, () => "Nota guardada para rehacer la imagen"),
   propose_cover: entry("Preparando la propuesta de portada…", () => null, () => "Propuesta de portada lista"),
   generate_cover: entry("Generando la portada…", () => null, () => "Portada encolada"),
   set_cover: entry("Guardando la portada…", () => null, () => "Portada guardada"),

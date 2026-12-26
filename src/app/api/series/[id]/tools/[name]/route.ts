@@ -2,7 +2,7 @@ import { getRepo } from "@/lib/repo";
 import { getActor } from "@/lib/auth/session";
 import { runWithActor } from "@/lib/auth/actor-context";
 import { TOOLS_BY_NAME } from "@/lib/director/tools";
-import { toolResetsApproval } from "@/lib/director/approval";
+import { approvalResetFor } from "@/lib/director/approval";
 import type { ToolContext, ToolOutcome } from "@/lib/director/tool-groups/shared";
 
 export const runtime = "nodejs";
@@ -24,6 +24,8 @@ export const dynamic = "force-dynamic";
  * muestra la llama directamente.
  */
 const ALLOWED_TOOLS = new Set([
+  // Parar trabajos en cola (lotes o sueltos): nunca cuesta dinero.
+  "cancel_jobs",
   "generate_shot", "generate_episode", "generate_episodes", "estimate_production_cost",
   "create_character", "update_character", "delete_character",
   "generate_character_portrait", "generate_character_sheet",
@@ -38,6 +40,17 @@ const ALLOWED_TOOLS = new Set([
   "approve_music_kit", "update_music_kit", "generate_music_demo",
   "review_episode_script", "approve_episode_script",
   "review_take",
+  // Doblaje (24-12-2026, docs/doblaje-y-voces.md): panel «Doblajes» de la sección Ver. Las de pago
+  // (create_dub, generate_dub_voices) piden el coste en el diálogo de confirmación.
+  "create_dub", "update_dub_line", "generate_dub_voices", "prepare_dub_sfx", "get_dub_status", "delete_dub",
+  // Ficha, portada y publicación de cada idioma (la de pago, generate_dub_cover, confirma el coste).
+  "update_dub_text", "generate_dub_cover", "set_language_published",
+  // Continuidad de escena (26-12-2026): decorado con sus cámaras y comprobación gratuita. update_shot /
+  // split_shot / set_production_settings los usa el editor de planos.
+  "set_scene_setup", "check_scene_continuity", "update_shot", "split_shot", "set_production_settings",
+  // «Fotograma primero» (26-12-2026): pestaña Fotogramas del episodio. prepare_storyboard y las generate_*
+  // son de pago y piden el coste en el diálogo de confirmación.
+  "prepare_storyboard", "generate_storyboard_masters", "generate_storyboard_frames", "approve_storyboard_images", "redo_storyboard_image",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {
@@ -75,7 +88,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return { status: "ok", message };
     });
 
-    if (outcome.status === "ok" && toolResetsApproval(name, input)) {
+    if (outcome.status === "ok" && (await approvalResetFor(repo, seriesId, name, input))) {
       const series = await repo.getSeries(seriesId);
       if (series?.storyboard_approved_at) {
         await repo.updateSeries(seriesId, { storyboard_approved_at: null });

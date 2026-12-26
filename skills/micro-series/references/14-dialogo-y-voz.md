@@ -283,7 +283,7 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
 | `audio_mode` | `"model"` o `"references"` (punto 7) |
 | `wardrobe` | Qué vestuario lleva cada personaje en el clip |
 | `last_frame_context` | «Así termina»: cómo queda el último fotograma (ver `09-planificacion-clips.md`, relación A) |
-| `timeline` | 2-4 tramos en segundos; la frase de cada personaje cae en el tramo en que escribes que habla («@x le contesta») |
+| `timeline` | 1 o 2 tramos en segundos; la frase de cada personaje cae en el tramo en que escribes que habla («@x le contesta») |
 | `sound` | Ambiente y efectos (sin música) |
 
 **Lo que monta el compilador**, en este orden exacto y por secciones con título (REFERENCES, VISUAL

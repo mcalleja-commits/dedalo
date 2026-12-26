@@ -40,6 +40,12 @@ lo comprueba y avisa de los beats sin cubrir.
 **Estados de continuidad:** el primer plano de cada escena hereda `states_start` de la escena como
 `continuity_states` del plano (el compilador lo usa para saber qué hoja adjuntar).
 
+**Disposición de la escena, en todos los planos** → `20-continuidad-de-escena.md`. Cada plano lleva su
+`state`: la cámara de la escena (`view.camera`) y qué queda delante, en medio y al fondo desde ella, el
+orden de izquierda a derecha, y la posición de cada personaje **respecto a los muebles** (nunca respecto al
+cuadro ni «tras el banco» sin decir de qué lado). Cada movimiento de la línea de tiempo acaba en un sitio
+concreto del decorado, y ese sitio es el inicio del plano siguiente.
+
 **El estado se mantiene entre cortes de la misma escena.** Un `cut` cambia la cámara, no al personaje:
 si en un plano lleva las gafas sobre los ojos, la máscara colgando o el casco puesto, los planos
 siguientes de la escena lo describen igual hasta que un tramo lo cambie a la vista («se sube las gafas a la
@@ -64,12 +70,13 @@ esa frase deja decidir a la ficha. Si la mayoría de los planos lo necesitan en 
 ficha, propón al usuario una variante de vestuario con esa posición («Equipo de vuelo · gafas sobre los
 ojos»; una hoja nueva, de pago) y elígela en `wardrobe_looks`: la imagen manda más que el texto.
 
-**Clips largos: aprovecha la duración del modelo, pero con una sola cámara.** Un clip puede durar lo que
-admita el modelo (Muse hasta 30 s) si es una toma continua. En los largos, el modelo tiende a meter un
-corte oculto cuando la cámara no está clara o el guion pide encuadres distintos: en el clip 1 (9 s) del E1
-de «Fuera de su tiempo» Muse cambió de encuadre a los 4 s y le subió las gafas a Jack. Fija una sola
-posición o un solo movimiento de cámara para todo el clip, no pidas en un tramo algo que obligue a otro
-encuadre y repite el estado de los accesorios en los tramos largos.
+**Clips cortos: 5-6 s por clip** (decisión del 26-12-2026, tras comparar con Buzzy). En un clip corto el
+modelo no tiene tiempo de meter un corte oculto ni de ir cambiando la cara, la ropa o el encuadre poco a
+poco; en los largos sí: en el clip 1 (9 s) del E1 de «Fuera de su tiempo» Muse cambió de encuadre a los
+4 s y le subió las gafas a Jack. Cada clip, una acción y una cámara. Solo se alarga (hasta ~8 s) si una
+frase no cabe en 6 s con su cola de silencio; si la acción necesita más, son dos planos, cada uno con su
+cámara y su fotograma. Nunca bajes del mínimo del modelo. `plan_shots` avisa de los clips de más de 6 s
+que no lo justifican con el diálogo.
 
 **Lo que cambia durante el clip, dilo con su segundo en la descripción.** Si el modelo corta a mitad de
 la toma, rehace la escena leyendo la descripción, no lo que ya ha pasado en el vídeo. Por eso una
@@ -141,20 +148,18 @@ luz) y no ahorra nada: el coste va por segundo. Por eso solo se corta con un mot
 | Cambia el **contexto** (lugar, hora, salto temporal) | Empieza una escena nueva |
 | La acción **supera la duración máxima** del modelo | Hay que partirla en clips encadenados |
 
-**Conversación entre personajes que están juntos:** por defecto, **un plano de dos** (o de grupo) con un
-solo movimiento de cámara (acercamiento lento, paneo, plano fijo) en el que hablan todos, aunque sean
-varias réplicas. El plano/contraplano (un clip por réplica) es la **excepción**: úsalo solo cuando una
-réplica concreta necesite su primer plano. Que hable alguien fuera de cuadro no obliga a cortar: mejor
+**Conversación entre personajes que están juntos:** un clip por réplica (o dos réplicas muy cortas en un
+plano de dos), alternando plano de dos y primeros planos con las cámaras de la escena. El orden de
+izquierda a derecha manda: desde la cámara opuesta se invierte. Que hable alguien fuera de cuadro no obliga a cortar: mejor
 encuadrar a los dos. Con varias voces en el mismo clip, cada frase va atada a su cara y su voz, con sus
 segundos (el compilador lo hace): escribe en cada tramo quién habla y quién escucha.
 
 | Lo que cuenta el plano | Duración |
 |---|---|
-| Conversación de dos o de grupo, monólogo, acción continua, pelea, persecución, paseo | **Larga**: todo lo que dure el plano, 10-30 s |
-| Primer plano de reacción, inserto, plano detalle, golpe de ritmo | **Corta**, 3-6 s (sin bajar del mínimo del modelo) |
-
-En los clips largos sostén la identidad y el estado en el texto (punto 4 y accesorios, arriba), una sola
-cámara clara para todo el clip y repite en los tramos largos quién está dónde.
+| Casi todo: una réplica, una acción, una reacción, un movimiento | **5-6 s** |
+| Una réplica que no cabe en 6 s con su cola de silencio | Hasta ~8 s, o pártela en dos clips |
+| Inserto, plano detalle, golpe de ritmo | 3-5 s (sin bajar del mínimo del modelo) |
+| Una acción continua más larga (pelea, persecución, paseo) | Varios clips de 5-6 s: `continue` si la cámara sigue, corte si cambia |
 
 **Duración del episodio.** Suma las duraciones de los clips: debe acercarse a la duración acordada en el
 paso 6 (±15 %).
@@ -386,9 +391,10 @@ separa una serie profesional de un vídeo generado.
 
 ### La descripción: español, un solo párrafo, en este orden
 
-1. **El encuadre**, al empezar: tamaño de plano y ángulo, con lo que se ve (*"Plano medio corto, de
-   pecho hacia arriba, en contrapicado suave, de…"*, *"Primer plano de…, la cara llena el cuadro"*).
-   Es parte de la escena: dice qué ve el usuario. Vocabulario en `references/10c-encuadres-y-angulos.md`.
+1. **El encuadre NO va aquí: va en `framing`** (tamaño, altura y lado, del vocabulario de
+   `references/10c-encuadres-y-angulos.md`). El compilador lo pone en el fotograma y en la sección
+   CAMERA del vídeo, y el QA lo usa para avisar de escenas sin plano abierto, de escenas con todos los
+   planos iguales y de cortes que parecen saltos. No lo repitas en la descripción.
 2. **La composición vertical por capas** (formato 9:16): qué hay en **primer término**, en el **término
    medio** y al **fondo**. La profundidad es lo que hace que un plano parezca cine: un hombro o una
    columna desenfocada delante, el personaje en medio, el lugar detrás. Deja libre el **tercio inferior**
@@ -398,8 +404,10 @@ separa una serie profesional de un vídeo generado.
 4. **La acción y la interpretación**, concreta y física: no *"está nervioso"* sino *"aprieta la taza con
    las dos manos y evita mirarla"*. Un gesto pequeño y visible vale más que un adjetivo.
 5. **Los objetos que importan**, contados si el diálogo depende de ellos.
-6. **El lugar, el momento del día y la luz**, con **las mismas palabras** en todos los clips de la
-   misma escena (punto 5), y el **estado de la ropa** si cambia (mojada, rota, manchada): el vestuario
+6. **El momento del día y la luz**, con **las mismas palabras** en todos los clips de la
+   misma escena (punto 5). **El sitio, solo por su `@alias`**: no describas la habitación (paredes,
+   ventana, puerta, muebles), ya la pone la hoja de referencia en el fotograma. Nombra un mueble solo
+   para situar a alguien (*"de pie junto al banco de herramientas"*), con el nombre del mapa de la escena; y el **estado de la ropa** si cambia (mojada, rota, manchada): el vestuario
    en sí lo fija `wardrobe`. La hora del día **se describe con lo que se ve**, no solo con la palabra:
    *"amanecer: sol bajo tocando el horizonte, cielo naranja y rosa, sombras muy largas, el mar aún
    oscuro"*. Una palabra suelta («amanecer») pierde frente a la luz base del estilo y frente a la luz de
@@ -412,14 +420,15 @@ ningún **rótulo** o texto en pantalla (va en `on_screen_text`).
 
 ### La línea de tiempo (`timeline`): qué pasa y cuándo
 
-Cada clip lleva **de 2 a 4 tramos** que cubren su duración, sin huecos: `{from, to, action}` en segundos.
-Cada tramo es **una acción visible** (un gesto, un movimiento, una reacción), con los `@alias` de quien
-la hace:
+Cada clip de 5–6 s lleva **1 o 2 tramos** que cubren su duración, sin huecos: `{from, to, action}` en
+segundos, cada uno de **al menos 1,5 s**. Cada tramo es **una acción visible** (un gesto, un movimiento,
+una reacción), con los `@alias` de quien la hace. Más de 2 tramos en un clip corto es un bloqueo de la QA:
+el modelo no respeta tiempos tan justos (a los 2 s aún tenía el destornillador en la mano). Lo que no
+quepa va en otro plano.
 
 ```
-0-2:  @aristeo deja la taza sobre la mesa y levanta la vista hacia @castor.
-2-5:  @castor se inclina hacia delante, apoyando los codos, con media sonrisa.
-5-7:  @aristeo aparta la mirada hacia el templo del fondo.
+0-2,5:  @aristeo deja la taza sobre la mesa y levanta la vista hacia @castor.
+2,5-5:  @castor se inclina hacia delante, apoyando los codos, y le contesta algo con media sonrisa.
 ```
 
 - **Nada de diálogo en los tramos**: las frases van en `lines`. Pero sí **escribe en el tramo que alguien
@@ -431,6 +440,32 @@ la hace:
   estaba.
 - Con cámara en movimiento, el movimiento acompaña a los tramos (*"la cámara se acerca mientras…"* va en
   `camera_motion`, no aquí).
+
+### Planos que el modelo sabe rodar
+
+Los modelos de vídeo fallan siempre en lo mismo, aunque el prompt lo pida bien. Planifica para evitarlo
+desde el principio (la QA lo comprueba antes de generar):
+
+- **Una acción por clip**, dos como mucho contando la frase. Nada de coreografías («deja el destornillador,
+  susurra y se lleva la mano al pecho» en 5 s): elige lo que cuenta la historia y pasa el resto a otro plano.
+- **Lo que alguien mira está en cuadro o a un lado, nunca detrás de la cámara.** «Mira por encima de la
+  cámara» o «hacia la cámara» acaba mirando al objetivo (bloqueo). Elige la cámara desde la que la puerta
+  queda en un borde del cuadro y que mire hacia ese borde, o corta a lo que mira.
+- **Quien entra durante el plano no está en `state.characters`**: solo en `state.end.characters`. Así el
+  fotograma inicial no lo dibuja y el vídeo lo hace entrar. Que entre por un sitio que se vea desde esa
+  cámara (la puerta del fondo, el borde del cuadro) y que sea lo único que pasa; si no, corta: un plano de
+  la puerta abriéndose y otro con él ya dentro.
+- **Quien entra no se para solo.** El modelo de vídeo sigue andando a quien entra (VOSS pasó del umbral y llegó
+  hasta la mesa). O el plano acaba cuando aparece en la puerta y cortas a otro con él ya parado, o dejas que
+  entre hasta su sitio final y lo escribes así en `state.end` (la QA avisa de «se detiene en el umbral»).
+- **Nada de perfiles con una mirada dirigida.** El modelo de imagen no dibuja el perfil hacia el lado pedido
+  (3 intentos con Elian, de frente o de tres cuartos). Si alguien tiene que mirar hacia algo, encuádralo de
+  tres cuartos (`framing.side: "tres_cuartos"`) y que mire hacia un borde del cuadro.
+- **Cámara fija:** `camera_motion: "Static camera."`. El compilador la pide como trípode bloqueado, sin zoom
+  ni acercamiento.
+- El fotograma de cada plano se **revisa solo** contra el plano antes de lanzar el vídeo (quién está y quién
+  no, delante y detrás, la habitación de su vista, las miradas). Si no cuadra, se rehace solo con la
+  corrección, hasta 3 intentos; el vídeo solo se rueda con uno que cuadre.
 
 ### Rasgos de identidad que entran en la acción: nómbralos con su color
 
@@ -475,7 +510,7 @@ despejado en el tercio superior"*). El compilador pide siempre «sin texto en pa
 | Rótulos, títulos, subtítulos | `on_screen_text` | No se envía: se incrusta en el montaje |
 | Etiquetas de modelo (`Image 1`, `<IMAGE_0>`), el idioma, «misma cara que la referencia» | — | Las pone él |
 
-El encuadre dice **qué se ve** y va en la descripción; el movimiento dice **qué hace la cámara** y va
+El encuadre dice **qué se ve al empezar** y va en `framing`; el movimiento dice **qué hace la cámara** y va
 en `camera_motion`. La cámara va **justo detrás del estilo** porque los modelos ignoran lo que va al
 final: el 16/17-12-2026, el mismo clip con «truck right» en Seedance 2.5 Reference hizo el movimiento
 con la cámara detrás del estilo y se quedó quieto con la cámara detrás de la descripción. Si la
@@ -578,15 +613,16 @@ la sección «Debug · payload» del clip o con `dry_run`.
 
 | Campo | Qué poner |
 |---|---|
-| `description` | Solo la descripción de la escena: encuadre, capas (primer término, medio, fondo), quién está dónde y mirando a qué, la acción y la luz (punto 6), con `@alias`. Sin segundos, sonido ni rótulos. Es lo que ve el usuario |
-| `duration_seconds` | Dentro de los límites del modelo, según la acción y el texto |
+| `description` | Solo la descripción de la escena: capas (primer término, medio, fondo), quién está dónde respecto a los muebles y mirando a qué, la acción y la luz (punto 6), con `@alias`. El sitio solo por su `@alias`. Sin encuadre, segundos, sonido ni rótulos. Es lo que ve el usuario |
+| `framing` | Encuadre de partida: `size` (gran_plano_general … plano_detalle), `angle` (altura_ojos por defecto, picado, contrapicado…) y `side` (tres_cuartos por defecto, perfil, sobre_el_hombro…). Obligatorio. Ver `10c-encuadres-y-angulos.md` |
+| `duration_seconds` | 5-6 s por clip (más solo si una frase no cabe), dentro de los límites del modelo |
 | `characters` / `location` / `props` | Nombres exactos de los elementos que salen (o déjalos a las `@menciones` de la descripción) |
 | `wardrobe` | Solo para personajes con vestuarios alternativos: cuál lleva cada uno (dos si se transforma) |
 | `camera_motion` | El movimiento, en inglés, copiado del catálogo `10b-catalogo-movimientos.md` (nunca en la descripción) |
 | `transition` | `continue` (encadenado) o `cut` |
 | `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
 | `lines` | Las intervenciones habladas del clip |
-| `timeline` | 2-4 tramos `{from, to, action}` que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
+| `timeline` | 1 o 2 tramos `{from, to, action}` (de al menos 1,5 s) que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
 | `last_frame_context` | «Así termina»: cómo queda el último fotograma (quién, dónde, postura, mirada, objetos contados). En todos los clips; el siguiente continue parte de aquí |
 | `sound` | Ambiente y efectos del clip, sin música |
 | `on_screen_text` | Rótulo o texto en pantalla (lugar, fecha). No se envía al modelo: se incrusta en el montaje |
@@ -599,7 +635,7 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 
 ## Errores típicos
 
-- Cortar clips sin motivo en vez de aprovechar la duración máxima.
+- Clips de 8-15 s con varias acciones: el modelo se inventa cortes y cambia caras, ropa o encuadre. Pártelos.
 - Encadenar un contraplano: el clip B no puede empezar en la cara del otro personaje.
 - Clip A que termina con la cámara en movimiento: el encadenado no empalma.
 - Poner a hablar en un clip a un personaje que no sale en el encuadre (salvo la voz en off).
@@ -622,8 +658,12 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 - Escribir en la descripción el sonido, los segundos o un rótulo: van en `sound`, `timeline` y
   `on_screen_text`. Un rótulo dentro del clip sale con letras inventadas y no se puede corregir.
 - Pedir música en un clip: va en el montaje del episodio.
-- Un clip sin `timeline`, o con un solo tramo: el modelo reparte la acción a su aire y el final no
-  coincide con el «así termina».
+- Un clip sin `timeline`: el modelo reparte la acción a su aire y el final no coincide con el «así termina».
+- Más de 2 tramos en un clip de 5–6 s, o tramos de menos de 1,5 s: el modelo no respeta los tiempos.
+- Una mirada «por encima de la cámara» o «hacia la cámara»: el personaje acaba mirando al objetivo.
+- Poner en `state.characters` a quien entra durante el plano: sale ya dentro en el fotograma inicial.
+- Hacer que quien entra «se detenga en el umbral» en el mismo plano: el modelo lo hace seguir andando.
+- Un perfil con una mirada hacia un lado concreto: el fotograma sale de frente o de tres cuartos.
 - Diálogo dentro de los tramos de `timeline`: se duplica con `lines`.
 - Composición plana: todo en un mismo término, sin nada delante ni detrás, o caras en el tercio inferior
   (donde irán los subtítulos).
@@ -695,7 +735,10 @@ cámara lo copia; el sonido en `sound` con su segundo; las frases en `lines`.
    debía mirar a otro sitio en el tramo anterior.
 7. **La luz tiene sitio y dirección.** Di dónde está la fuente respecto al encuadre y respecto a la cara.
    Un fuego detrás de alguien le hace contraluz, no le dora la cara. Mantén la misma luz en los tramos y
-   en el «así termina», y di qué pasa con ella si se apaga algo.
+   en el «así termina», y di qué pasa con ella si se apaga algo. Un **efecto de luz** (algo que late, brilla,
+   se enciende o se apaga) dice su fuente, dónde está y qué ilumina y qué no: «el núcleo ámbar del centro
+   de la pantalla late más fuerte; el resto del cuarto y la silueta de Adrián no cambian». Ponlo también en
+   `state.allowed_changes`. Así no choca con la regla fija de que la luz de la escena no cambia.
 8. **El estilo no se cuela donde no toca.** Si el estilo de la serie pide ceniza o humo violeta y en
    esta escena no hay, dilo («sin ceniza en el aire; solo humo de incienso»). Si la escena es de noche o
    de amanecer, sus colores se escriben en la descripción y mandan sobre la paleta.
@@ -738,3 +781,11 @@ cámara lo copia; el sonido en `sound` con su segundo; las frases en `lines`.
 17. **Las transformaciones son la acción del clip.** Petrificar, cambiar de ropa o formar un rostro de
     polvo se describe por fases en los tramos y se dice expresamente que la transformación es lo buscado.
     El compilador ya avisa al modelo de que esa es la excepción a mantener cara y ropa.
+
+**Disposición** (`20-continuidad-de-escena.md`)
+
+18. **La vista manda y el texto la repite igual.** La descripción y el «así termina» dicen lo mismo que
+    `state.view`: lo que está delante y detrás desde la cámara del plano, y quién a cada lado. Nunca «tras el
+    banco» sin decir de qué lado; las posiciones van respecto a los muebles.
+19. **Cada cambio del plano está en `state.allowed_changes`.** Todo lo que la acción mueve, enciende,
+    apaga, rompe, quita o pone. Lo que no esté ahí se mantiene: el compilador lo fija al modelo.

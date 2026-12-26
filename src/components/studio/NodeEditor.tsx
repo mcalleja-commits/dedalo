@@ -4,7 +4,7 @@
  * el vídeo final arriba y las pestañas Guion · Clips · Montaje (+ Decisiones en la interactiva).
  */
 import { useCallback, useMemo, useState } from "react";
-import { ArrowLeft, Clapperboard, FileText, GitBranch, Loader2, Scissors, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, Clapperboard, FileText, GitBranch, Image as ImageIcon, Loader2, Scissors, Sparkles, Trash2, X } from "lucide-react";
 import { useStudio } from "@/lib/store";
 import { useAdvanced, useUiMode } from "@/lib/ui-mode";
 import { episodeLabel, seasonLabel } from "@/lib/seasons";
@@ -18,13 +18,15 @@ import { ScriptDocument } from "./ScriptDocument";
 import { EpisodeScriptPanel } from "./EpisodeScriptPanel";
 import { EpisodeHero } from "./episode/EpisodeHero";
 import { ClipsTab } from "./episode/ClipsTab";
+import { StoryboardView } from "./storyboard/StoryboardView";
+import { storyboardActive } from "@/lib/storyboard/state";
 import { ClipDrawer } from "./episode/ClipDrawer";
 import { DecisionsTab } from "./episode/DecisionsTab";
 import { MoreMenu } from "./episode/MoreMenu";
 import { aliasNames, activeShotJob, episodeNumber, episodeState, finalVideo, nodeShots } from "./episode/episode-utils";
 import { episodeCost, useProviderCaps } from "./episode/useProviderCaps";
 
-type Tab = "guion" | "clips" | "montaje" | "decisiones";
+type Tab = "guion" | "fotogramas" | "clips" | "montaje" | "decisiones";
 
 export function NodeEditor({ node, onClose }: { node: StoryNode; onClose: () => void }) {
   const graph = useStudio((s) => s.graph)!;
@@ -130,6 +132,8 @@ export function NodeEditor({ node, onClose }: { node: StoryNode; onClose: () => 
 
   const tabs = [
     { id: "guion" as const, label: "Guion", icon: <FileText /> },
+    // «Fotograma primero» (26-12-2026): decorado por escena y fotograma por clip, antes de rodar.
+    ...(storyboardActive(graph.series.production_settings) ? [{ id: "fotogramas" as const, label: "Fotogramas", icon: <ImageIcon /> }] : []),
     { id: "clips" as const, label: "Clips", icon: <Clapperboard />, count: shots.length },
     { id: "montaje" as const, label: "Montaje", icon: <Scissors /> },
     ...(showDecisions ? [{ id: "decisiones" as const, label: "Decisiones", icon: <GitBranch />, count: outgoing.length || undefined }] : []),
@@ -221,6 +225,8 @@ export function NodeEditor({ node, onClose }: { node: StoryNode; onClose: () => 
                 {node.script_doc && <EpisodeScriptPanel node={node} graph={graph} />}
               </div>
             )}
+
+            {tab === "fotogramas" && <StoryboardView node={node} shots={shots} onAskDirector={askDirector} />}
 
             {tab === "clips" && <ClipsTab node={node} shots={shots} onOpenClip={setOpenShotId} onAskDirector={askDirector} />}
 

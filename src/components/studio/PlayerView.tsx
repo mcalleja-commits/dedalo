@@ -1,21 +1,30 @@
 "use client";
 import { episodePlayback } from "@/lib/playback";
 import { formatLabel, seasonNoun } from "@/lib/seasons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { episodeVideo, subtitleCues, subtitleLanguages } from "@/lib/i18n/subtitles";
+import { seriesLanguages } from "@/lib/i18n/languages";
 import { useStudio, type StudioView } from "@/lib/store";
-import { Play, RotateCcw, ChevronRight, Flag, Volume2, VolumeX, Pause, Captions, CaptionsOff, Loader2, Maximize2, Minimize2, Share2, Copy, Check, ExternalLink, SkipBack, SkipForward, Waypoints, X, Clapperboard } from "lucide-react";
+import { Play, RotateCcw, ChevronRight, Flag, Volume2, VolumeX, Pause, Captions, CaptionsOff, Loader2, Maximize2, Minimize2, Share2, Copy, Check, ExternalLink, SkipBack, SkipForward, Waypoints, X, Clapperboard, Languages } from "lucide-react";
 import type { Season, SeriesGraph, StoryNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAdvanced } from "@/lib/ui-mode";
 import { Button } from "@/components/ui/button";
 import { Card, EmptyState, IconButton } from "@/components/ui/primitives";
 import { episodeName, episodeTitle } from "./episodes/episode-meta";
+import { dubOutput, dubbedLanguages, languageName, languageShort, originalLanguage } from "./dubs/dub-utils";
+import { SubtitleOverlay } from "./player/SubtitleOverlay";
 
 interface PlayerViewCoreProps {
   graph: SeriesGraph;
   onPathChange?: (path: { nodeId: string; nodeCode: string; choiceId?: string }[]) => void;
   onNodeSelect?: (nodeId: string) => void;
   onViewChange?: (view: StudioView) => void;
+  /** Pestañas de la sección (Ver la serie · Doblajes), bajo la cabecera. */
+  headerSlot?: React.ReactNode;
+  /** Idioma del doblaje que se ve (null = el original). Si el episodio no está montado en él, se ve el original. */
+  lang?: string | null;
+  onLangChange?: (lang: string | null) => void;
 }
 
 type Vars = Record<string, number>;
@@ -94,7 +103,7 @@ function evalCondition(condition: string | null | undefined, vars: Vars): boolea
  * - Al elegir una opción: aplica `effect` sobre variables y salta al `to_node_id`
  * - Evalúa condiciones por variable para mostrar/ocultar opciones
  * - Registra la ruta recorrida y la expone por `onPathChange` */
-export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange }: PlayerViewCoreProps) {
+export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange, headerSlot, lang = null, onLangChange }: PlayerViewCoreProps) {
 
   const startNode = useMemo(() => graph.nodes.find((n) => n.is_start) ?? graph.nodes[0], [graph.nodes]);
   const [vars, setVars] = useState<Vars>(() => initVars(graph.variables));
@@ -113,8 +122,9 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   const [shotProgress, setShotProgress] = useState(0); // avance 0..1 del clip actual (para la barra)
   // Export / compartir: estado del enlace generado (snapshot HTML autocontenido subido a S3).
   const [sharing, setSharing] = useState(false);
-  const [share, setShare] = useState<{ url: string; warn: string[]; isPublic: boolean } | null>(null);
-  const [copied, setCopied] = useState(false);
+  // `urls`: un enlace por idioma (…/<locale>/index.html) si la publicación los trae; si no, solo `url`.
+  const [share, setShare] = useState<{ url: string; urls: ShareUrl[]; warn: string[]; isPublic: boolean } | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   // true cuando terminó el último clip del episodio actual (para la pantalla de final).
   const [episodeEnded, setEpisodeEnded] = useState(false);
@@ -131,18 +141,62 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   const [active, setActive] = useState<0 | 1>(0); // qué capa está en primer plano
   const activeRef = useRef<0 | 1>(0);
   activeRef.current = active;
-  const getActiveVideo = () => (activeRef.current === 0 ? vA.current : vB.current);
+  const getActiveVideo = useCallback(() => (activeRef.current === 0 ? vA.current : vB.current), []);
 
   const current: StoryNode | undefined = currentId ? graph.nodes.find((n) => n.id === currentId) : undefined;
   // Qué se ve del episodio: su montaje final (voces, música, rótulos y subtítulos ya dentro) o, si aún
   // no está montado, sus clips encadenados como vista previa. Ver src/lib/playback.ts.
-  const playback = useMemo(() => (current ? episodePlayback(current, graph.shots) : null), [current, graph.shots]);
+  // Con un doblaje elegido, el montaje de ese idioma (si el episodio lo tiene); si no, el original.
+  const dubbed = current && lang ? dubOutput(current, lang) : null;
+  const playback = useMemo(() => {
+    if (!current) return null;
+    const base = episodePlayback(current, graph.shots);
+    if (!dubbed || base.source !== "montage") return base;
+    return { source: "montage" as const, segments: [{ ...base.segments[0], id: `montage:${current.id}:${lang}`, clip_video_url: dubbed.url }] };
+  }, [current, graph.shots, dubbed, lang]);
+  const languages = useMemo(() => dubbedLanguages(graph), [graph]);
+  const [menu, setMenu] = useState<"audio" | "subs" | null>(null);
+  // Subtítulos: «auto» = en el idioma del audio elegido; «off» = sin; o un idioma concreto.
+  const [subChoice, setSubChoice] = useState<string>("auto");
+  // Al cambiar de idioma a mitad del episodio, el vídeo nuevo sigue en el mismo segundo.
+  const resumeAt = useRef<number | null>(null);
+  const changeLang = (next: string | null) => {
+    setMenu(null);
+    if (next === lang) return;
+    // Los subtítulos vuelven a seguir al audio (salvo si se quitaron).
+    if (subChoice !== "off") setSubChoice("auto");
+    const v = getActiveVideo();
+    const nextUrl = next && current ? (dubOutput(current, next)?.url ?? null) : null;
+    if (v && current && !v.ended && nextUrl !== (dubbed?.url ?? null)) resumeAt.current = v.currentTime;
+    onLangChange?.(next);
+  };
   const montaged = playback?.source === "montage";
   const shots = useMemo(() => playback?.segments ?? [], [playback]);
   // Con montaje, las voces y los subtítulos ya van en el vídeo: no se reproducen ni se pintan aparte.
   const lines = useMemo(
     () => (current && !montaged ? graph.lines.filter((l) => l.node_id === current.id).sort((a, b) => a.order_index - b.order_index) : []),
     [current, montaged, graph.lines],
+  );
+  // Subtítulos como pista (el vídeo maestro va limpio): tiempos del vídeo que se ve, texto en el idioma
+  // elegido. Solo con montaje final y si no van ya dibujados en el vídeo (`burn_subtitles`).
+  const originalLang = originalLanguage(graph).lang;
+  const allLangs = useMemo(() => seriesLanguages(graph.series, graph.languages ?? []).map((l) => l.lang), [graph.series, graph.languages]);
+  const nodeLines = useMemo(() => (current ? graph.lines.filter((l) => l.node_id === current.id) : []), [current, graph.lines]);
+  const burned = current?.montage?.mix?.burn_subtitles === true;
+  const videoLang = montaged && current ? episodeVideo(current, lang ?? originalLang, originalLang).lang : null;
+  const subOffer = useMemo(
+    () => (current && videoLang && !burned ? subtitleLanguages(current, nodeLines, videoLang, originalLang, allLangs) : []),
+    [current, videoLang, burned, nodeLines, originalLang, allLangs],
+  );
+  const subLang = (() => {
+    if (subChoice === "off" || !subOffer.length) return null;
+    const want = subChoice === "auto" ? (lang ?? originalLang) : subChoice;
+    if (subOffer.includes(want)) return want;
+    return videoLang && subOffer.includes(videoLang) ? videoLang : null;
+  })();
+  const cues = useMemo(
+    () => (current && videoLang && subLang ? subtitleCues(current, nodeLines, { videoLang, subLang, originalLang }).cues : []),
+    [current, videoLang, subLang, nodeLines, originalLang],
   );
   const outgoing = current ? graph.choices.filter((c) => c.from_node_id === current.id).sort((a, b) => a.order_index - b.order_index) : [];
 
@@ -267,7 +321,9 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
     const el = inactive === 0 ? vA.current : vB.current;
     if (!el) return;
     if (el.src !== clip) { el.src = clip; el.load(); }
-    el.currentTime = 0;
+    const resume = resumeAt.current;
+    resumeAt.current = null;
+    el.currentTime = resume ?? 0;
     el.muted = !soundOn;
     // setPaused(false): el onPlay de esta capa llega antes de que sea la activa y no lo marcaría.
     const onReady = () => { setPaused(false); void el.play().catch(() => setPaused(true)); setActive(inactive); };
@@ -324,14 +380,15 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
     setSharing(true);
     setShare(null);
     setShareError(null);
-    setCopied(false);
+    setCopied(null);
     try {
       const res = await fetch(`/api/series/${graph.series.id}/export`, { method: "POST" });
       const j = (await res.json()) as {
-        ok: boolean; url?: string; error?: string; nodesWithoutClips?: string[]; public?: boolean;
+        ok: boolean; url?: string; urls?: ShareUrl[]; error?: string; nodesWithoutClips?: string[]; public?: boolean;
       };
       if (!j.ok || !j.url) throw new Error(j.error || "Error al exportar");
-      setShare({ url: j.url, warn: j.nodesWithoutClips ?? [], isPublic: !!j.public });
+      const urls = (j.urls ?? []).filter((u) => !!u?.url);
+      setShare({ url: j.url, urls, warn: j.nodesWithoutClips ?? [], isPublic: !!j.public });
     } catch (e) {
       console.warn("[share] export", e);
       setShareError("No hemos podido crear el enlace. Inténtalo de nuevo en un momento.");
@@ -339,11 +396,10 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
       setSharing(false);
     }
   };
-  const copyLink = () => {
-    if (!share) return;
-    void navigator.clipboard.writeText(share.url).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+  const copyLink = (url: string) => {
+    void navigator.clipboard.writeText(url).then(() => {
+      setCopied(url);
+      setTimeout(() => setCopied((c) => (c === url ? null : c)), 1500);
     });
   };
 
@@ -415,13 +471,16 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
 
   if (!startNode) {
     return (
-      <div className="flex h-full items-center justify-center p-8">
+      <div className="flex h-full flex-col">
+        {headerSlot && <div className="mx-auto w-full max-w-[1120px] px-8 pt-6">{headerSlot}</div>}
+        <div className="flex flex-1 items-center justify-center p-8">
         <EmptyState
           icon={<Clapperboard />}
           title="Aún no hay nada que ver"
           description="Cuando tu serie tenga episodios con clips, podrás verla aquí de principio a fin, como la verá el espectador."
           className="w-full max-w-md"
         />
+        </div>
       </div>
     );
   }
@@ -469,6 +528,8 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
           </Button>
         </header>
 
+        {headerSlot && <div className="mt-5">{headerSlot}</div>}
+
         {(share || shareError) && (
           <Card className="mt-4 p-4">
             {shareError ? (
@@ -479,30 +540,27 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
               </div>
             ) : share ? (
               <>
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 text-sm font-medium text-foreground">Enlace para compartir</span>
-                  <input
-                    readOnly
-                    value={share.url}
-                    aria-label="Enlace para compartir"
-                    onFocus={(e) => e.currentTarget.select()}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background/60 px-3 text-sm text-foreground/90 outline-none focus:ring-2 focus:ring-ring"
-                  />
-                  <Button size="sm" className="h-9 shrink-0" onClick={copyLink}>
-                    {copied ? <Check /> : <Copy />} {copied ? "Copiado" : "Copiar"}
-                  </Button>
-                  <a
-                    href={share.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Abrir en una pestaña nueva"
-                    aria-label="Abrir en una pestaña nueva"
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <ExternalLink className="size-4" />
-                  </a>
-                  <IconButton label="Cerrar" onClick={() => setShare(null)}><X /></IconButton>
-                </div>
+                {share.urls.length > 1 ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 text-sm font-medium text-foreground">Enlaces para compartir · uno por idioma</span>
+                      <IconButton label="Cerrar" onClick={() => setShare(null)}><X /></IconButton>
+                    </div>
+                    <ul className="mt-2 space-y-2">
+                      {share.urls.map((u) => (
+                        <li key={u.url}>
+                          <ShareLinkRow label={languageName(u.lang)} url={u.url} copied={copied === u.url} onCopy={() => copyLink(u.url)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 text-sm font-medium text-foreground">Enlace para compartir</span>
+                    <ShareLinkRow url={share.urls[0]?.url ?? share.url} copied={copied === (share.urls[0]?.url ?? share.url)} onCopy={() => copyLink(share.urls[0]?.url ?? share.url)} />
+                    <IconButton label="Cerrar" onClick={() => setShare(null)}><X /></IconButton>
+                  </div>
+                )}
                 {!share.isPublic && (
                   <p className="mt-2 text-xs text-warning">
                     {advanced ? "URL local (solo este entorno). Configura S3 para un enlace realmente compartible." : "Por ahora este enlace solo se abre en este equipo."}
@@ -536,7 +594,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
                 "relative flex aspect-[9/16] shrink-0 flex-col overflow-hidden bg-black",
                 isFullscreen ? "h-[calc(100vh-6rem)] w-auto rounded-xl" : "rounded-2xl ring-1 ring-white/10 shadow-[0_32px_80px_-24px_rgba(0,0,0,0.9)]",
               )}
-              style={isFullscreen ? undefined : { width: "min(400px, calc((100vh - 22rem) * 9 / 16))", minWidth: 260 }}
+              style={isFullscreen ? undefined : { width: `min(400px, calc((100vh - ${headerSlot ? 25.75 : 22}rem) * 9 / 16))`, minWidth: 260 }}
             >
               {/* Capa de vídeo con CROSSFADE: dos buffers persistentes (A y B) que se funden al cambiar
                   de plano. Se cargan de forma imperativa (efecto) para precargar y fundir sin corte negro. */}
@@ -592,6 +650,8 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
               )}
               {/* Durante la reproducción: degradado para legibilidad del HUD/subtítulos */}
               {currentId && <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/50" />}
+              {/* Subtítulos de la pista elegida, sobre el vídeo */}
+              {currentId && cues.length > 0 && !showDecision && !showEnd && <SubtitleOverlay cues={cues} getVideo={getActiveVideo} />}
               {/* Pantalla de inicio: velo SOLO abajo (donde va el texto); arriba transparente para ver la portada */}
               {!currentId && <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />}
 
@@ -628,9 +688,15 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
                         Vista previa · episodio sin montar
                       </div>
                     )}
+                    {montaged && lang && !dubbed && (
+                      <div className="mt-1 inline-flex rounded-full bg-black/50 px-2 py-0.5 text-[11px] text-white/80 backdrop-blur-sm">
+                        Sin doblar al {languageName(lang).toLowerCase()} ·{" "}
+                        {subLang === lang ? `original con subtítulos en ${languageName(lang).toLowerCase()}` : "en versión original"}
+                      </div>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {/* Con montaje, los subtítulos van quemados en el vídeo: no hay nada que mostrar u ocultar. */}
+                    {/* Con montaje, los subtítulos se eligen en la barra de controles (pista por idioma). */}
                     {!montaged && (
                       <HudButton label={showSubs ? "Ocultar subtítulos" : "Mostrar subtítulos"} onClick={() => setShowSubs((s) => !s)}>
                         {showSubs ? <Captions /> : <CaptionsOff />}
@@ -731,6 +797,28 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
                     >
                       <Play className="size-4 fill-current" /> {linear ? "Ver desde el principio" : "Empezar"}
                     </button>
+                    {languages.length > 0 && (
+                      <div role="radiogroup" aria-label="Idioma" className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                        {[null, ...languages].map((code) => {
+                          const on = code === lang;
+                          return (
+                            <button
+                              key={code ?? "original"}
+                              type="button"
+                              role="radio"
+                              aria-checked={on}
+                              onClick={() => changeLang(code)}
+                              className={cn(
+                                "inline-flex h-7 items-center rounded-full px-3 text-xs font-medium ring-1 backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                on ? "bg-white text-black ring-white" : "bg-black/45 text-white/85 ring-white/15 hover:bg-black/65 hover:text-white",
+                              )}
+                            >
+                              {languageName(code ?? originalLang)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -757,7 +845,7 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
 
             {/* Controles del reproductor (debajo del vídeo; también en pantalla completa) */}
             {currentId && (
-              <div className="flex items-center gap-1 rounded-full border border-border bg-card/80 p-1 shadow-lg backdrop-blur">
+              <div className="relative z-10 flex items-center gap-1 rounded-full border border-border bg-card/80 p-1 shadow-lg backdrop-blur">
                 <IconButton label="Episodio anterior" onClick={prevEpisode} disabled={!canPrevEpisode} className="size-9 rounded-full">
                   <SkipBack />
                 </IconButton>
@@ -778,6 +866,61 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
                 <IconButton label="Volver a empezar" onClick={start} className="size-9 rounded-full">
                   <RotateCcw />
                 </IconButton>
+                {languages.length > 0 && (
+                  <div className="relative">
+                    <ControlChip
+                      open={menu === "audio"}
+                      active={!!lang}
+                      label={`Audio: ${languageName(lang ?? originalLang)}`}
+                      onClick={() => setMenu((m) => (m === "audio" ? null : "audio"))}
+                    >
+                      <Languages />
+                      {languageShort(lang ?? originalLang)}
+                    </ControlChip>
+                    {menu === "audio" && (
+                      <PopMenu
+                        title="Audio"
+                        onClose={() => setMenu(null)}
+                        onPick={(key) => changeLang(key === "original" ? null : key)}
+                        items={[null, ...languages].map((code) => ({
+                          key: code ?? "original",
+                          label: languageName(code ?? originalLang),
+                          hint: !code ? "Versión original" : current && !dubOutput(current, code) ? "Este episodio aún no está doblado" : undefined,
+                          on: code === lang,
+                        }))}
+                      />
+                    )}
+                  </div>
+                )}
+                {subOffer.length > 0 && (
+                  <div className="relative">
+                    <ControlChip
+                      open={menu === "subs"}
+                      active={!!subLang}
+                      label={subLang ? `Subtítulos: ${languageName(subLang)}` : "Subtítulos: no"}
+                      onClick={() => setMenu((m) => (m === "subs" ? null : "subs"))}
+                    >
+                      {subLang ? <Captions /> : <CaptionsOff />}
+                      {subLang ? languageShort(subLang) : null}
+                    </ControlChip>
+                    {menu === "subs" && (
+                      <PopMenu
+                        title="Subtítulos"
+                        onClose={() => setMenu(null)}
+                        onPick={(key) => { setSubChoice(key); setMenu(null); }}
+                        items={[
+                          { key: "off", label: "No", on: !subLang },
+                          ...subOffer.map((code) => ({
+                            key: code,
+                            label: languageName(code),
+                            hint: code === videoLang && code !== (lang ?? originalLang) ? "El idioma de lo que se oye" : undefined,
+                            on: code === subLang,
+                          })),
+                        ]}
+                      />
+                    )}
+                  </div>
+                )}
                 {advanced && audible.length > 0 && (
                   <IconButton label={playIdx >= 0 ? "Parar las voces" : "Escuchar las voces"} onClick={() => (playIdx >= 0 ? stopAudio() : playAudioFrom(0))} className="size-9 rounded-full">
                     {playIdx >= 0 ? <Pause /> : <Volume2 />}
@@ -826,6 +969,123 @@ export function PlayerViewCore({ graph, onPathChange, onNodeSelect, onViewChange
   );
 }
 
+interface ShareUrl {
+  lang: string;
+  locale: string;
+  url: string;
+}
+
+/** Un enlace para compartir: campo de solo lectura, Copiar y abrir en otra pestaña. */
+function ShareLinkRow({ label, url, copied, onCopy }: { label?: string; url: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      {label && <span className="w-24 shrink-0 truncate text-sm text-muted-foreground">{label}</span>}
+      <input
+        readOnly
+        value={url}
+        aria-label={label ? `Enlace en ${label.toLowerCase()}` : "Enlace para compartir"}
+        onFocus={(e) => e.currentTarget.select()}
+        className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background/60 px-3 text-sm text-foreground/90 outline-none focus:ring-2 focus:ring-ring"
+      />
+      <Button variant={label ? "outline" : "default"} size="sm" className="h-9 shrink-0" onClick={onCopy}>
+        {copied ? <Check /> : <Copy />} {copied ? "Copiado" : "Copiar"}
+      </Button>
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        title="Abrir en una pestaña nueva"
+        aria-label="Abrir en una pestaña nueva"
+        className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ExternalLink className="size-4" />
+      </a>
+    </div>
+  );
+}
+
+/** Botón de la barra de controles con su código de idioma («FR»). */
+function ControlChip({ open, active, label, onClick, children }: { open: boolean; active: boolean; label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      title={label}
+      aria-label={label}
+      className={cn(
+        "inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold tabular-nums text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
+        (open || active) && "text-foreground",
+        open && "bg-accent",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+interface PopMenuItem {
+  key: string;
+  label: string;
+  hint?: string;
+  on: boolean;
+}
+
+/** Menú de la barra de controles (Audio / Subtítulos): una opción marcada; Esc o clic fuera lo cierran. */
+function PopMenu({ title, items, onPick, onClose }: { title: string; items: PopMenuItem[]; onPick: (key: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // El reproductor se repinta varias veces por segundo: el efecto va una sola vez (sin robar el foco).
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.parentElement?.contains(e.target as Node)) close.current();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close.current();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus();
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label={title}
+      className="absolute bottom-full left-1/2 z-30 mb-2 w-60 -translate-x-1/2 rounded-lg border border-border bg-popover p-1 shadow-xl animate-in fade-in zoom-in-95 duration-100"
+    >
+      <div className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">{title}</div>
+      {items.map((it) => (
+        <button
+          key={it.key}
+          type="button"
+          role="menuitemradio"
+          aria-checked={it.on}
+          onClick={() => onPick(it.key)}
+          className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-sm text-foreground transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{it.label}</span>
+            {it.hint && <span className="block truncate text-xs text-muted-foreground">{it.hint}</span>}
+          </span>
+          {it.on && <Check className="size-4 shrink-0 text-primary" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Variables de la partida en curso (solo Avanzado: depurar las decisiones). */
 function VarsStrip({ vars, show }: { vars: Vars; show: boolean }) {
   if (!show) return null;
@@ -843,7 +1103,7 @@ function VarsStrip({ vars, show }: { vars: Vars; show: boolean }) {
 
 /** Wrapper que conecta PlayerViewCore con el store global del estudio.
  * Usado desde el estudio (mantiene compatibilidad con la implementación anterior). */
-export function PlayerView() {
+export function PlayerView({ headerSlot, lang, onLangChange }: Pick<PlayerViewCoreProps, "headerSlot" | "lang" | "onLangChange"> = {}) {
   const graph = useStudio((s) => s.graph);
   const setView = useStudio((s) => s.setView);
   const selectNode = useStudio((s) => s.selectNode);
@@ -861,6 +1121,9 @@ export function PlayerView() {
       graph={graph}
       onNodeSelect={selectNode}
       onViewChange={setView}
+      headerSlot={headerSlot}
+      lang={lang}
+      onLangChange={onLangChange}
     />
   );
 }

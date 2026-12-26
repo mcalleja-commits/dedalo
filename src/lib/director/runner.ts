@@ -14,7 +14,7 @@ import { DIRECTOR_CORE } from "./core";
 import { loadSkill, skillIdForSeries } from "@/lib/skills/loader";
 import { provisionalLabel, runningLabel, doneLabel, stepDetail, isHiddenStep } from "./step-labels";
 import { trimHistory, type HistoryMsg } from "./history";
-import { toolResetsApproval } from "./approval";
+import { approvalResetFor } from "./approval";
 import { extractJobsMarker } from "./jobs-marker";
 import { buildJobsReportBlock } from "./jobs-report";
 import type { DirectorEvent, DirectorStatus } from "./events";
@@ -222,9 +222,7 @@ function seriesFactsBlockExtended(series: Series | null): string {
     if (steps) lines.push(`- Estado del asistente: ${steps}`);
   }
   lines.push(
-    series.storyboard_approved_at
-      ? `- Storyboard: APROBADO por el usuario el ${series.storyboard_approved_at} (generate_shot/generate_episode disponibles si además confirma el coste).`
-      : `- Storyboard: NO aprobado todavía. generate_shot/generate_episode los rechazará: no los llames hasta que el usuario valide guion+episodios+planos y llames a approve_storyboard.`,
+    "- Rodaje: no hay que validar storyboard ni fotogramas. Con los planos listos y el QA en verde, generate_shot/generate_episode solo necesitan que el usuario confirme el coste.",
   );
   if (lines.length === 0) return "";
   return (
@@ -399,7 +397,7 @@ export async function runDirector({ runId, sessionId, seriesId, userText, emit, 
         }
         // Gate de aprobación del storyboard (sección 2 de la spec): si esta tool tocó guion/episodios/
         // biblia/producción tras una aprobación ya dada, la resetea para que el usuario revalide.
-        if (ok && ctx.state.seriesId && toolResetsApproval(call.name, call.input)) {
+        if (ok && ctx.state.seriesId && (await approvalResetFor(repo, ctx.state.seriesId, call.name, call.input))) {
           const s = await repo.getSeries(ctx.state.seriesId);
           if (s?.storyboard_approved_at) {
             await repo.updateSeries(ctx.state.seriesId, { storyboard_approved_at: null });

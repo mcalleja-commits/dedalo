@@ -14,7 +14,7 @@ import { WorldView } from "./WorldView";
 import { ScriptView } from "./ScriptView";
 import { CharactersView } from "./CharactersView";
 import { MusicKitView } from "./MusicKitView";
-import { PlayerView } from "./PlayerView";
+import { WatchView } from "./WatchView";
 import { Lightbox } from "./Lightbox";
 import { NodeModal } from "./NodeModal";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -134,7 +134,7 @@ export function StudioClient({ initialProjectId, skillUi }: StudioClientProps) {
  */
 function SectionContent({ view }: { view: StudioView }) {
   if (view === "episodes") return <div className="absolute inset-0"><SeriesGraph /></div>;
-  if (view === "watch") return <div className="absolute inset-0"><PlayerView /></div>;
+  if (view === "watch") return <div className="absolute inset-0"><WatchView /></div>;
   return (
     <div className="absolute inset-0 overflow-y-auto">
       {view === "story" ? <ScriptView /> : view === "cast" ? <CharactersView /> : view === "world" ? <WorldView /> : <MusicKitView />}

@@ -79,6 +79,9 @@ export function ShotEditor({ shot }: { shot: Shot }) {
   })();
   const failedKindLabel = failedJob?.kind === "image" ? "fotograma" : "vídeo";
   const failedReason = ((failedJob?.error ?? "") as string).replace(/^Error:\s*/, "").replace(/Vulcano no pudo:\s*/, "").slice(0, 160);
+  // Frenado ANTES de enviarlo (continuidad, escena parada…): no es el proveedor ni se ha cobrado.
+  const failedBlocked = /^(Envío bloqueado|Bloqueado|Escena parada)/.test(((failedJob?.error ?? "") as string).replace(/^Error:\s*/, ""));
+  const editedSinceFail = !!failedJob?.updated_at && !!shot.updated_at && shot.updated_at > failedJob.updated_at;
 
   // Estado local de los ajustes. El plano es el ÚNICO dueño de su producción: si no fija algo (planos
   // antiguos), cae a los ajustes de producción de la serie, NUNCA a un valor a fuego.
@@ -346,11 +349,15 @@ export function ShotEditor({ shot }: { shot: Shot }) {
             <div className="text-sm font-medium">{advanced ? `Falló la generación del ${failedKindLabel}` : "No se pudo generar este clip"}</div>
             {advanced && <div className="break-words text-muted-foreground">{failedReason || "Error del proveedor."}</div>}
             <div className="text-muted-foreground">
-              {advanced
-                ? shot.start_frame_url && failedJob.kind === "video"
-                  ? "El fotograma sí se generó; pulsa «Reintentar» para rehacer solo el vídeo."
-                  : "Revisa el proveedor/modelo y vuelve a generar."
-                : "Pulsa «Reintentar». Si vuelve a fallar, pídeselo al Director."}
+              {failedBlocked
+                ? editedSinceFail
+                  ? "No se envió ni se cobró. El plano ya se ha corregido desde entonces: pulsa «Reintentar»."
+                  : "No se envió ni se cobró: una comprobación lo paró antes. Corrige el plano (o pídeselo al Director) y vuelve a generar."
+                : advanced
+                  ? shot.start_frame_url && failedJob.kind === "video"
+                    ? "El fotograma sí se generó; pulsa «Reintentar» para rehacer solo el vídeo."
+                    : "Revisa el proveedor/modelo y vuelve a generar."
+                  : "Pulsa «Reintentar». Si vuelve a fallar, pídeselo al Director."}
             </div>
           </div>
         </div>

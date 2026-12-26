@@ -3,9 +3,11 @@
 Antes de gastar en un clip o en un episodio, cada clip pasa un QA. El Director **avisa** de lo que encuentre
 y, si el usuario se lo pide, **lo corrige** (`update_shot`) y vuelve a revisar (`review_shots`).
 
-Este documento sirve para dos cosas:
-- son las reglas que sigue el **revisor de coherencia** (un modelo de texto que lee el prompt compilado entero);
-- es la checklist con la que el planificador se revisa **antes de entregar** un episodio planificado.
+Este documento es **la única lista de criterios** y la leen los tres:
+- el **planificador**, ANTES de escribir los planos: escribe contra los mismos criterios con los que le van
+  a revisar;
+- el **revisor de coherencia** (un modelo de texto que lee el prompt compilado entero);
+- el **corrector interno** de `plan_shots`, que arregla lo que encuentra el revisor.
 
 ## Dos capas
 
@@ -21,6 +23,10 @@ Este documento sirve para dos cosas:
 - Una frase sin personaje que la diga (narración suelta): crea el **narrador** como personaje con su voz.
 - Más voces o imágenes de las que admite el modelo; voces que suman más segundos de los admitidos.
 - Start & end frame sin imagen de inicio o de final.
+- **Planos que el modelo sabe rodar** (bloqueo en `check_scene_continuity`): una mirada «por encima de la
+  cámara» o «hacia la cámara» (acaba mirando al objetivo), o más de 2 tramos en un clip de hasta 6 s (no
+  respeta los tiempos). Avisos: un tramo de menos de 1,5 s, alguien que entra durante el plano mientras
+  pasan otras cosas o que tiene que pararse al entrar, y un perfil con una mirada hacia un lado concreto.
 - Avisos: el diálogo no cabe en la duración, alguien habla «en voz baja» sin mover los labios, rótulo en
   la descripción, personajes del plano o de los tramos que la descripción no nombra con `@alias`.
 
@@ -89,6 +95,15 @@ lo esperado y NO es un error. Busca:
    en clips de más de 8 s. Lo mismo con lo que un tramo manda señalar o mirar («señala el estadio»): si
    SCENE no lo pone visible desde el primer fotograma con su sitio en el cuadro, es **warning**, porque el
    modelo recompone el plano para que quepa (caso real: clip 1 del E1 de «Puño de Tormenta», 14 s, Muse).
+11. **Disposición** (si el prompt trae «Camera placed in the set» y «Seen from this camera»): SCENE,
+   TIMELINE y END STATE dicen lo mismo que la vista y que la distribución fija: lo que está delante, en
+   medio y al fondo desde ESA cámara, y quién está a cada lado. «Tras el banco» cuando la vista pone el banco
+   detrás de los personajes, o el orden de izquierda a derecha al revés, es un **blocker** (caso real: clip
+   10 del E1 de «El Imperio Artificial», el banco salió delante). Un movimiento sin sitio de llegada en el
+   decorado («se acerca») es un **warning**.
+12. **Efectos de luz.** Si un tramo hace latir, brillar, encender o apagar una luz, SCENE dice cuál es la
+   fuente, dónde está y qué ilumina (y qué no: «el resto del cuarto sigue en penumbra»). Sin eso, el modelo
+   puede subir y bajar la luz de todo el plano: **warning**.
 
 ## Dónde se arregla cada sección
 
@@ -102,9 +117,10 @@ El `fix` siempre dice el **campo del clip** que hay que cambiar. Hay secciones q
 | DIALOGUE / VOICE-OVER | `lines` (texto y quién habla) | El texto y quién habla, sí. **Los segundos de cada frase los pone el compilador** según el tramo donde se dice que esa persona habla: si una frase no cabe en su tramo, alarga el tramo o acorta la frase. **Narración fuera del clip:** con `narration_mode: "montage"` o `null`, las líneas de narración NO van en el prompt del clip (se añaden en el montaje) |
 | CAMERA | `camera_motion` | Sí |
 | SOUND | `sound` | Sí |
-| START STATE | lo que **se ve en el último fotograma real** del clip anterior (o su «así termina» si aún no hay fotograma) | **No**: manda. Si choca con este clip, el arreglo es adaptar SCENE/TIMELINE de este clip a ese estado (o regenerar el anterior) |
+| START STATE | lo que **se ve en el último fotograma real** del clip anterior (o su «así termina» si aún no hay fotograma), la distribución del decorado de la escena y el **estado** del plano (`state`: vista desde la cámara, personajes, objetos) | El fotograma real y el decorado, **no** (mandan: adapta SCENE/TIMELINE a ellos). El estado del plano, **sí**: `state` |
 | VISUAL STYLE | el estilo de la serie (`set_visual_style`) | No por clip: si choca con la escena, el arreglo va en SCENE (decir la luz y el color del plano) |
-| REFERENCES, CONSTRAINTS | el compilador | No |
+| CAMERA (primera frase, «Camera placed in the set») | la cámara de la escena que elige `state.view.camera` | Sí: `state.view` |
+| REFERENCES, CONSTRAINTS | el compilador (más `state.allowed_changes` y `forbidden_changes`) | Las frases fijas, no; los cambios permitidos y prohibidos, sí: `state` |
 
 ## Gravedad
 
@@ -130,6 +146,12 @@ El `fix` siempre dice el **campo del clip** que hay que cambiar. Hay secciones q
   en el peor caso. Un detalle que un buen modelo de vídeo resuelve con sentido común (la mano libre que
   baja sola, el paso que se da hacia donde mira el personaje) no lo es.
 - Dos hallazgos con la misma causa: es uno solo, con el arreglo que quita la causa.
+- **Una frase fija del compilador frente a la acción del clip.** Las frases de CONSTRAINTS y REFERENCES
+  («Always true in this clip…», «The set contains only…», mantener caras, ropa y accesorios) ya dejan como
+  excepción lo que la acción hace a la vista: «la luz general es la misma, solo cambia el efecto de luz que
+  describe la acción», «el mobiliario no se mueve salvo lo que un personaje mueva». No es un hallazgo que una
+  de ellas «choque» con un tramo. Si de verdad el clip pide algo que una frase fija prohíbe sin excepción,
+  el arreglo nunca está en esa frase: está en la acción o en `state`.
 
 Cada hallazgo cita las palabras en conflicto y dice qué saldría mal en el vídeo. Si no puedes decir qué
 saldría mal, no es un hallazgo.
@@ -139,13 +161,15 @@ saldría mal, no es un hallazgo.
 - `where`: la sección del prompt ("SCENE", "TIMELINE 0-4 s" con los segundos del tramo, "END STATE",
   "DIALOGUE", "CAMERA", "STYLE", "CONTINUITY", "SOUND").
 - `message`: qué está mal, en una frase, en español, citando las palabras en conflicto.
-- `fix`: qué campo cambiar y con qué texto concreto (descripción, tramo, «así termina», frase…).
+- `fix`: qué campo cambiar y con qué texto concreto (descripción, tramo, «así termina», frase, `state`…).
+  **Arreglo mínimo**: sustituye las palabras en conflicto; no añadas frases ni detalles nuevos que nadie
+  pidió (cada detalle nuevo es algo más que puede contradecir otra sección en la siguiente revisión).
 
 ## Qué hace el Director con el QA
 
 0. **Al planificar, el objetivo es cero bloqueos y cero avisos, y no los ve el usuario.** `plan_shots` pasa
    el QA del episodio y hace un **repaso interno** (`src/lib/scene-autofix.ts`): corrige cada clip con
-   hallazgos, en paralelo, y vuelve a revisar lo que cambió, hasta 2 rondas. Devuelve lo que ha pulido y lo
+   hallazgos, en paralelo, y vuelve a revisar lo que cambió, hasta 4 rondas. Devuelve lo que ha pulido y lo
    que quede. Si queda algo de contenido, corrígelo tú (`update_shot` en una sola tanda y un
    `review_shots`). Nunca vuelvas a llamar a `plan_shots` para corregir. Cuenta al usuario, en una lista
    corta, qué se ha pulido. Solo le preguntas lo que no es del clip (estilo de la serie, voces, modelo) o

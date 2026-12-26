@@ -1,6 +1,6 @@
 import type {
   Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, SeriesLanguage, Translation, TranslationEntity, TranslationField, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 
 /** Contrato de persistencia. Lo implementan el backend JSON (demo) y MySQL (argo). */
@@ -70,6 +70,21 @@ export interface Repo {
   deleteLine(id: string): Promise<void>;
   /** Borra todas las líneas (narración/diálogo) de un plano, p. ej. antes de replanificarlas con `plan_shots`. */
   deleteLinesOfShot(shotId: string): Promise<void>;
+
+  // Idiomas de la serie y textos traducidos (multidioma, migración 0020; ver SeriesLanguage en types.ts)
+  /** Idiomas de una serie (original incluido si ya tiene fila). */
+  listSeriesLanguages(seriesId: string): Promise<SeriesLanguage[]>;
+  /** Idiomas de TODAS las series en `lang` (portal: «qué hay en francés»). */
+  listLanguageVersions(lang: string): Promise<SeriesLanguage[]>;
+  /** Crea o cambia la fila de un idioma (única por serie+lang). */
+  upsertSeriesLanguage(seriesId: string, lang: string, patch: Partial<SeriesLanguage> & { role?: SeriesLanguage["role"] }): Promise<SeriesLanguage>;
+  deleteSeriesLanguage(seriesId: string, lang: string): Promise<void>;
+  /** Textos traducidos de una serie (de un idioma, o de todos). */
+  listTranslations(seriesId: string, lang?: string): Promise<Translation[]>;
+  /** Crea o cambia un texto (único por entity+entity_id+field+lang). */
+  upsertTranslation(input: Omit<Translation, "id" | "updated_at">): Promise<Translation>;
+  /** Borra textos de un idioma (todos, o los de una entidad). */
+  deleteTranslations(seriesId: string, lang: string, filter?: { entity: TranslationEntity; entity_id: string; field?: TranslationField }): Promise<void>;
 
   // Character refs (referencias visuales)
   listCharacterRefs(characterId: string): Promise<CharacterRef[]>;

@@ -52,6 +52,8 @@ export interface LlmProvider {
 const PRICE: Record<string, { in: number; out: number }> = {
   "us.anthropic.claude-opus-5-5": { in: 5, out: 25 },
   "us.anthropic.claude-haiku-5-5": { in: 1, out: 5 },
+  "us.anthropic.claude-sonnet-5-5": { in: 2, out: 10 },
+  "claude-sonnet-5-5": { in: 2, out: 10 },
   default: { in: 5, out: 25 },
 };
 
@@ -303,10 +305,13 @@ export async function runOneShot(opts: {
   content: OneShotBlock[];
   maxTokens?: number;
   effort?: "low" | "medium" | "high";
+  /** Modelo concreto para esta llamada (por defecto, DEDALO_VISION_MODEL / DEDALO_LLM_MODEL / Opus). */
+  model?: string;
 }): Promise<{ text: string; model: string; costUsd: number; stopReason: string | null } | null> {
   const kind = (process.env.DEDALO_LLM || "demo").toLowerCase();
   if (kind !== "bedrock" && kind !== "anthropic") return null;
   const model =
+    opts.model ||
     process.env.DEDALO_VISION_MODEL || process.env.DEDALO_LLM_MODEL || (kind === "bedrock" ? "us.anthropic.claude-opus-5-5" : "claude-opus-5-5");
   type CreateClient = { messages: { create: (p: unknown) => Promise<{ content: unknown[]; stop_reason: string | null; usage?: Record<string, unknown> }> } };
   const client: CreateClient =

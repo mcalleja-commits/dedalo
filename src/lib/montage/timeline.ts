@@ -91,7 +91,7 @@ export function buildDefaultTimeline(
         narration: [],
         ambience: [],
         music: [],
-        mix: { ducking: true, loudness_lufs: -14, burn_subtitles: true },
+        mix: { ducking: true, loudness_lufs: -14, burn_subtitles: false },
         updated_at: new Date().toISOString(),
       },
       warnings,
@@ -299,7 +299,7 @@ export function buildDefaultTimeline(
       mix: {
         ducking: true,
         loudness_lufs: -14,
-        burn_subtitles: true,
+        burn_subtitles: false,
       },
       updated_at: new Date().toISOString(),
     },

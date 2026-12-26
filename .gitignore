@@ -26,3 +26,6 @@ npm-debug.log*
 # Claude: ajustes locales/personales (no compartir)
 .claude/settings.local.json
 .tmp/
+
+# Capturas de las pruebas de navegador
+.playwright-mcp/

@@ -2,7 +2,7 @@
  * Revisión de rodaje: QA de los clips generados (tool review_take).
  */
 import { z } from "zod";
-import { reviewTake } from "@/lib/clip-qa";
+import { reviewTake, storyboardReviewPlan, takeReviewReport } from "@/lib/clip-qa";
 import { def, needSeries, type ToolContext, type ToolDef } from "./shared";
 
 /**
@@ -67,6 +67,8 @@ const review_take = def({
     const findingsText = review.findings.length
       ? review.findings.map((f) => `${f.severity === "blocker" ? "🔴" : "⚠️"} ${f.message}${f.at_seconds ? ` (${f.at_seconds.toFixed(1)} s)` : ""}`).join("\n")
       : "Sin hallazgos.";
+    // Storyboard visual: informe punto por punto (✔/✘) contra el fotograma aprobado y el estado del plano.
+    const report = takeReviewReport(review, shot);
     const diagnosisText = review.diagnosis ? `\n\n**Diagnóstico:** ${review.diagnosis}` : "";
     const nextSteps =
       review.verdict === "ok"
@@ -77,7 +79,16 @@ const review_take = def({
             : "3.ª toma fallida: enseña al usuario el diagnóstico y que decida (cambios mayores en guion, referencias o duración, o aceptar con notas). No propongas una 4.ª toma igual."
           : "El clip es usable pero tiene advertencias: cuéntaselas al usuario y que decida si lo acepta o se regenera.";
 
-    return `**Revisión de toma ${attempt}/3** · Plano «${shot.description?.slice(0, 50) ?? shot.id}»\n\n**Veredicto:** ${verdictLabel}\n\n**Hallazgos:**\n${findingsText}${diagnosisText}\n\n**Coste de la revisión:** $${review.cost_usd?.toFixed(3) ?? "0.000"}\n\n${nextSteps}`;
+    const title = `**Revisión de toma ${attempt}/3** · Plano «${shot.description?.slice(0, 50) ?? shot.id}»`;
+    const cost = `**Coste de la revisión:** $${review.cost_usd?.toFixed(3) ?? "0.000"}`;
+    if (report) {
+      return `${title}\n\n${report}${diagnosisText}\n\n${cost}\n\n${nextSteps} Enséñale al usuario el informe tal cual (✔/✘) y las correcciones.`;
+    }
+    // Storyboard activo pero sin respuesta del revisor de visión (modo demo o fallo): se dice, no se inventa.
+    const noChecklist = storyboardReviewPlan(shot, graph)
+      ? "\n\n⚠️ La revisión por puntos del storyboard no se pudo hacer (sin respuesta del modelo de visión): solo van las comprobaciones fijas."
+      : "";
+    return `${title}\n\n**Veredicto:** ${verdictLabel}\n\n**Hallazgos:**\n${findingsText}${noChecklist}${diagnosisText}\n\n${cost}\n\n${nextSteps}`;
   },
 });
 

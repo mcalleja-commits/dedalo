@@ -2,10 +2,15 @@
  * Fase B · Planificación y generación de clips. Ver `references/09-planificacion-clips.md` y
  * `references/10-direccion-camara.md`.
  */
+import { keyframeBase } from "@/lib/storyboard/sheet-views";
 import { VOICE_FX } from "@/lib/voice-fx";
 import { approvalCount, isApproved } from "@/lib/shot-approval";
-import { autoTakeReviewMode } from "@/lib/clip-qa";
+import { isStoryboardApprovalMessage } from "@/lib/director/approval";
+import { autoTakeReviewMode, strictGenerationOrder } from "@/lib/clip-qa";
 import { continuityFrameOn } from "@/lib/continuity-check";
+import { continuityCase, framesAutoApproved, keyframeGate, keyframeNeedsImage, previousShot, sceneSetupFor, storyboardActive } from "@/lib/storyboard/state";
+import { buildSceneMasterJob, STORYBOARD_IMAGE_COST_USD, STORYBOARD_IMAGE_MODEL } from "@/lib/storyboard/prompts";
+import type { SceneSetup } from "@/lib/types";
 import { continuityReportText, ensureSceneContinuity, sceneShots } from "@/lib/scene-continuity";
 import { oneOffCharacterWarnings } from "@/lib/director/one-off-characters";
 import { z } from "zod";
@@ -14,7 +19,8 @@ import {
   isDefaultLook, findWardrobeVariant, characterLookSheet, shotsMissingLookSheets, estimateShotCost,
   planClipFrames, resolveVideoModelCaps, shotHasMentionReferences, type ClipFramePlan,
 } from "@/lib/production";
-import type { Character, Shot, SeriesLocation, Prop, SeriesGraph } from "@/lib/types";
+import type { Character, Shot, SeriesLocation, Prop, SeriesGraph, ShotState } from "@/lib/types";
+import { runSplitShot } from "./split-shot";
 import { scriptNarrationsFor, speechKey } from "@/lib/script-room/narration";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
 import {
@@ -25,8 +31,9 @@ import { resolveMentions } from "@/lib/elements/alias";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
-import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
+import { qaReportText, qaShots, withContinuityGate, type ShotQA } from "@/lib/scene-qa";
 import { reviewAndFixNode } from "@/lib/scene-autofix";
+import { FRAMING_ANGLE_KEYS, FRAMING_SIDE_KEYS, FRAMING_SIZE_KEYS, framingLabel } from "@/lib/framing";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -141,7 +148,7 @@ const TIMELINE_SCHEMA = z
   .max(5)
   .optional()
   .describe(
-    "LÍNEA DE TIEMPO del clip: 2-4 tramos seguidos que cubren de 0 a la duración (máx. 1 tramo cada ~2 s). Dice al modelo QUÉ " +
+    "LÍNEA DE TIEMPO del clip: 1 o 2 tramos seguidos que cubren de 0 a la duración, de al menos 1,5 s cada uno (en un clip de hasta 6 s, más de 2 es un bloqueo de la QA: el modelo no respeta tiempos tan justos). Dice al modelo QUÉ " +
       "pasa y CUÁNDO. Escríbela en todos los clips de más de 3 s. Ver references/09-planificacion-clips.md, punto 6.",
   );
 const SOUND_SCHEMA = z
@@ -187,6 +194,16 @@ function lineSpeaker(
   return { character_id: null, speaker: line.character ?? null };
 }
 
+/** Clips cortos (26-12-2026): más de 6 s sin que el habla lo pida → aviso (el modelo deriva y se inventa cortes). */
+export const SHORT_CLIP_MAX_S = 6;
+export function longClipWarning(duration: number, speechNeeded: number, modelMin: number | null): string | null {
+  const floor = Math.max(SHORT_CLIP_MAX_S, modelMin ?? 0);
+  if (duration <= floor) return null;
+  // ~1 s de cola de silencio tras la última frase.
+  if (speechNeeded > 0 && speechNeeded + 1 > floor) return null;
+  return `dura ${duration} s; mejor 5-6 s (una acción, una cámara): en los clips largos el modelo se inventa cortes y cambia caras, ropa o encuadre. Pártelo en dos planos con su cámara.`;
+}
+
 function normalizeTimeline(
   beats: { from: number; to: number; action: string }[] | undefined,
   duration: number,
@@ -203,7 +220,7 @@ function normalizeTimeline(
   for (let k = 1; k < list.length; k++) {
     if (list[k].from < list[k - 1].to - 0.05) warnings.push(`${label}: los tramos ${k} y ${k + 1} de la línea de tiempo se solapan.`);
   }
-  if (list.length > Math.max(2, Math.ceil(duration / 2))) warnings.push(`${label}: ${list.length} tramos para ${duration} s son demasiados; deja 2-4 (uno cada ~2 s como mucho).`);
+  if (list.length > Math.max(2, Math.ceil(duration / 3))) warnings.push(`${label}: ${list.length} tramos para ${duration} s son demasiados; en un clip de 5–6 s deja 1 o 2 (el modelo no respeta tiempos más justos).`);
   for (const b of list) if (/"|«|»/.test(b.action) && /dice|grita|responde|pregunta/i.test(b.action)) {
     warnings.push(`${label}: un tramo de la línea de tiempo parece llevar diálogo; las frases van en \`lines\` (el compilador las coloca en su tramo).`);
     break;
@@ -211,16 +228,116 @@ function normalizeTimeline(
   return list;
 }
 
+const SET_ITEM_SCHEMA = z.object({
+  item: z.string().describe("elemento del decorado («puerta del fondo», «lámpara de cobre»)"),
+  state: z.string().describe("cómo está («abierta», «encendida, sobre el banco, a la izquierda»)"),
+});
+
+const CHARACTER_STATE_FIELDS = {
+  look: z.string().describe("vestuario: 'default' o el nombre de un vestuario de su ficha"),
+  accessories: z.array(z.string()).describe("accesorios y cómo los lleva («gafas rectangulares negras, puestas»); [] = ninguno"),
+  injuries: z.array(z.string()).describe("heridas, manchas o marcas visibles («corte en la mejilla izquierda»); [] = ninguna"),
+  hands: z.object({ left: z.string(), right: z.string() }).describe("qué tiene en cada mano («vacía», «@guante_resonancia, filamentos apagados»)"),
+  position: z
+    .string()
+    .describe(
+      "dónde está y cómo, respecto a los MUEBLES y la habitación, nunca al cuadro («sentado en el lado del banco que da a la ventana, " +
+        "en su extremo izquierdo»). Lo que se ve delante o a la izquierda va en view",
+    ),
+  emotion: z.string().nullable().optional().describe("emoción visible («preocupado»)"),
+};
+
+const VIEW_FIELDS = {
+  foreground: z.string().describe("lo más cercano a la cámara al empezar («@elian y @oren, de cintura para arriba»)"),
+  midground: z.string().nullable().optional().describe("plano medio, si lo hay («el banco de cobre con la lámpara encendida»)"),
+  background: z.string().describe("al fondo («la ventana redonda con la ciudad de neón»)"),
+  left_to_right: z.array(z.string()).describe("@alias de quien sale en cuadro, de izquierda a derecha visto desde esta cámara"),
+};
+
+const SHOT_VIEW_SCHEMA = z
+  .object({ camera: z.string().describe("cámara de la escena (SceneSetup.cameras[].id: «A», «B»…)"), ...VIEW_FIELDS })
+  .describe(
+    "Cámara del plano y cómo se ve el decorado desde ella al EMPEZAR: qué queda delante, en medio y al fondo, y el orden de " +
+      "izquierda a derecha. Coherente con la distribución de la escena y con la posición de cada personaje respecto a los muebles.",
+  );
+
+/**
+ * Estado ESTRUCTURADO del plano (`ShotState`). En español y con @alias. Sustituye en el prompt a
+ * `continuity_states` y fija la disposición: cámara situada (view), posiciones respecto a los muebles y cómo acaba.
+ */
+export const SHOT_STATE_SCHEMA = z
+  .object({
+    characters: z
+      .array(z.object({ ref: z.string().describe("@alias del personaje"), ...CHARACTER_STATE_FIELDS }))
+      .describe("Estado de cada personaje en cuadro al EMPEZAR el plano (el final del plano anterior de la escena)"),
+    props: z.array(z.object({ ref: z.string().describe("@alias del objeto"), state: z.string() })).describe("Objetos fuera de las manos y cómo están"),
+    environment: z.array(SET_ITEM_SCHEMA).describe("Solo lo que difiere del decorado de la escena (SceneSetup.environment)"),
+    view: SHOT_VIEW_SCHEMA.nullable().optional(),
+    allowed_changes: z.array(z.string()).describe("Lo que PASA en el plano, lo único que puede cambiar («Elian se pone de pie»)"),
+    forbidden_changes: z.array(z.string()).describe("Lo que NO puede pasar, además de los de serie («quitarse las gafas», «cambiar el guante de mano»)"),
+    end: z
+      .object({
+        characters: z
+          .array(
+            z.object({
+              ref: z.string(),
+              look: CHARACTER_STATE_FIELDS.look.optional(),
+              accessories: CHARACTER_STATE_FIELDS.accessories.optional(),
+              injuries: CHARACTER_STATE_FIELDS.injuries.optional(),
+              hands: z.object({ left: z.string().optional(), right: z.string().optional() }).optional(),
+              position: CHARACTER_STATE_FIELDS.position.optional(),
+              emotion: z.string().nullable().optional(),
+            }),
+          )
+          .nullable()
+          .optional(),
+        props: z.array(z.object({ ref: z.string(), state: z.string() })).nullable().optional(),
+        environment: z.array(SET_ITEM_SCHEMA).nullable().optional(),
+        view: z
+          .object({
+            foreground: VIEW_FIELDS.foreground.optional(),
+            midground: VIEW_FIELDS.midground,
+            background: VIEW_FIELDS.background.optional(),
+            left_to_right: VIEW_FIELDS.left_to_right.optional(),
+          })
+          .nullable()
+          .optional()
+          .describe("Cómo se ve al acabar desde la misma cámara, si alguien se mueve (solo lo que cambia)"),
+      })
+      .nullable()
+      .optional()
+      .describe("Cómo ACABA: solo lo que cambia respecto al inicio (null = acaba igual, salvo poses). Es el inicio del plano siguiente"),
+  })
+  .describe(
+    "Estado estructurado del plano: cámara y qué se ve delante y detrás (view); vestuario, accesorios, heridas, manos, posición " +
+      "(respecto a los muebles) y emoción de cada personaje; objetos, entorno, cambios permitidos y prohibidos, y cómo acaba (end). " +
+      "Obligatorio en todos los planos. El vídeo y la revisión de la toma se miden contra él.",
+  );
+
+const FRAMING_SCHEMA = z
+  .object({
+    size: z.enum(FRAMING_SIZE_KEYS).describe("tamaño de plano al EMPEZAR el clip (references/10c-encuadres-y-angulos.md)"),
+    angle: z.enum(FRAMING_ANGLE_KEYS).optional().describe("altura de la cámara; por defecto altura_ojos. Raros (holandes, vista_gusano, cenital): 1-2 por episodio"),
+    side: z.enum(FRAMING_SIDE_KEYS).optional().describe("posición respecto al personaje; por defecto tres_cuartos. subjetivo = no se ve a quien mira"),
+  })
+  .optional()
+  .describe(
+    "ENCUADRE de partida del plano: tamaño, altura y lado. Obligatorio en todos los planos. Varía el tamaño dentro de la escena " +
+      "(un plano abierto para situar, cerrados para la emoción) y no cortes entre dos planos de la misma cámara con el mismo " +
+      "tamaño y ángulo. Si el movimiento cambia el tamaño, el final va en el End de camera_motion.",
+  );
+
 const SHOT_SCHEMA = z.object({
-  duration_seconds: z.number().optional(),
+  duration_seconds: z.number().optional().describe("5-6 s por clip (una acción, una cámara); más, hasta ~8 s, solo si una frase no cabe. Lo que dure más son dos planos"),
   description: z
     .string()
     .describe(
-      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: empieza por el tamaño de plano y el ángulo con lo que se ve " +
-        "(«Plano medio corto, de pecho hacia arriba, en contrapicado suave»; vocabulario en references/10c-encuadres-y-angulos.md), quién sale y " +
-        "dónde (posición en el plano), qué hace, los objetos que importan, el lugar, el momento del día y la luz " +
+      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: quién sale y dónde está respecto a los MUEBLES del mapa de la " +
+        "escena («de pie junto al banco de herramientas»), qué hace, los objetos que importan, el momento del día y la luz " +
         "(con LAS MISMAS PALABRAS en todos los clips de la misma escena), el estado de la ropa si cambia (mojada, " +
-        "rota); en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
+        "rota); en español con @alias. El sitio, SOLO por su @alias: no describas la habitación (paredes, ventana, puerta, " +
+        "muebles), ya la pone la hoja de referencia; nombra un mueble solo para situar a alguien. NADA MÁS: ni encuadre " +
+        "(`framing`), ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
         "ni sonido (`sound`), ni rótulos (`on_screen_text`), ni tiempos (`timeline`), ni el «así termina» (`last_frame_context`): " +
         "todo eso tiene su campo y lo coloca el compilador. En un \"continue\", parte " +
         "del «así termina» del clip anterior: no hagas entrar ni sentarse a quien ya está.",
@@ -228,6 +345,7 @@ const SHOT_SCHEMA = z.object({
   characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
   props: z.array(z.string()).optional().describe("nombres (exactos) de los objetos del inventario que aparecen en el plano (máx. 1-2)"),
   wardrobe: WARDROBE_SCHEMA,
+  framing: FRAMING_SCHEMA,
   camera_motion: z.string().optional().describe("el movimiento de cámara, EN INGLÉS y uno solo: copia el prompt del movimiento de references/10b-catalogo-movimientos.md (Camera… Movement… Speed… Framing… End…); para elegirlo, references/10-direccion-camara.md. Va aquí y NO en la descripción: el compilador lo pone justo detrás del estilo"),
   requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
   audio_mode: z
@@ -261,6 +379,7 @@ const SHOT_SCHEMA = z.object({
   timeline: TIMELINE_SCHEMA,
   sound: SOUND_SCHEMA,
   on_screen_text: ON_SCREEN_TEXT_SCHEMA,
+  state: SHOT_STATE_SCHEMA.optional(),
 });
 
 /**
@@ -345,6 +464,11 @@ interface GenerateInput {
 }
 
 /** Cuántos clips de vídeo se generan a la vez, según el motor (DEDALO_MAX_VIDEO_JOBS y el tope por lote). */
+/** Lo del estado del plano que se ve en su fotograma (el inicio): sirve para saber si el fotograma sigue valiendo. */
+function startStateKey(st: Pick<ShotState, "characters" | "props" | "environment"> | null | undefined): string {
+  return st ? JSON.stringify({ c: st.characters ?? [], p: st.props ?? [], e: st.environment ?? [] }) : "null";
+}
+
 async function videoConcurrencyLabel(): Promise<string> {
   const { maxVideoJobs, maxBatchClips } = await import("@/lib/jobs/scheduler");
   const n = Math.max(1, Math.min(maxVideoJobs(), maxBatchClips()));
@@ -359,10 +483,17 @@ export const SHOT_TOOLS: ToolDef[] = [
       "Cada plano lleva scene_id y beat_ids que indican qué escena y beats del guion cubre. El diálogo sale " +
       "de los beats (on_screen=true → línea de diálogo en el clip; on_screen=false → narración en el montaje). " +
       "El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos los planos del nodo (pásale siempre " +
-      "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). Lee `references/09-planificacion-clips.md` " +
-      "antes de llamarla y repasa cada clip con su «Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA " +
-      "de la escena y cada hallazgo cuesta una ronda más. Para corregir planos ya creados usa update_shot, no vuelvas " +
-      "a llamar a plan_shots.",
+      "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). ANTES de llamarla: lee " +
+      "`references/09-planificacion-clips.md`, `references/15-qa-escena.md` (los criterios EXACTOS con los que se revisará " +
+      "cada clip) y `references/20-continuidad-de-escena.md`, y fija el decorado y las cámaras de cada escena con " +
+      "set_scene_setup. Cada plano lleva su `framing` (tamaño, altura y lado) y su `state` (cámara y vista, posiciones respecto a los muebles, vestuario, " +
+      "accesorios, manos, objetos, cambios permitidos y cómo acaba). Un plano solo enseña lo que ve su cámara: si la acción tiene que " +
+      "enseñar algo de otra vista, corta a la cámara que lo ve. Planos que el modelo sabe rodar: 1 o 2 tramos por clip de 5–6 s, " +
+      "lo que alguien mira en cuadro o a un lado (nunca «hacia la cámara»: la QA lo bloquea) y quien entra durante el plano solo en " +
+      "state.end.characters, no en state.characters, y no se para al entrar (el modelo lo hace seguir andando: o el plano acaba cuando " +
+      "aparece, o entra hasta su sitio final). Si alguien tiene que mirar hacia algo, encuadre de tres cuartos, no de perfil. Escribe escena a escena y repasa cada clip con el " +
+      "«Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA y un repaso interno de hasta 4 rondas. Para " +
+      "corregir planos ya creados usa update_shot, no vuelvas a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
       replace: z
@@ -504,6 +635,8 @@ export const SHOT_TOOLS: ToolDef[] = [
         if (speechNeeded > duration + 0.2) {
           warnings.push(`Clip ${order + 1}: el habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${duration} s: alárgalo, acorta las réplicas o repártelas.`);
         }
+        const longWarning = longClipWarning(duration, speechNeeded, limits?.min_duration_seconds ?? null);
+        if (longWarning) warnings.push(`Clip ${order + 1}: ${longWarning}`);
         if (limits) {
           if (duration < limits.min_duration_seconds || duration > limits.max_duration_seconds) {
             warnings.push(
@@ -536,6 +669,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
           camera_motion: sh.camera_motion,
+          shot_type: sh.framing ? framingLabel(sh.framing) : null,
           character_ids: shotCharIds.length ? shotCharIds : null,
           wardrobe_looks: wardrobeLooks,
           prop_ids: shotPropIds.length ? shotPropIds : null,
@@ -552,6 +686,8 @@ export const SHOT_TOOLS: ToolDef[] = [
           scene_id: sh.scene_id,
           beat_ids: sh.beat_ids?.length ? sh.beat_ids : null,
           continuity_states: continuityStates,
+          // Storyboard visual: estado estructurado del plano (lo usa el compilador con `visual_storyboard: "on"`).
+          state: (sh.state as ShotState | undefined) ?? null,
           // El plano es el ÚNICO dueño de su producción desde que se crea: se estampan aquí los
           // ajustes de la serie (paso 7) como valores de partida; cambiarlos luego en el plano no
           // vuelve a mirar la serie (resolución: plano > ajustes de la serie, ver `production.ts`).
@@ -659,7 +795,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       description: z
         .string()
         .optional()
-        .describe("Solo la descripción de la escena (encuadre, quién, dónde, qué hace, lugar, momento del día y luz, con @alias); sin estilo, movimiento de cámara ni diálogo"),
+        .describe("Solo la descripción de la escena (quién, dónde respecto a los muebles, qué hace, momento del día y luz, con @alias; el sitio solo por su @alias, sin describirlo); sin encuadre (framing), estilo, movimiento de cámara ni diálogo"),
       characters: z.array(z.string()).optional(),
       lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas de ESTE plano (narración o diálogo), en orden; reemplaza las que tuviera."),
       wardrobe: WARDROBE_SCHEMA.describe(
@@ -667,6 +803,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           "Si cambias la descripción y cambia lo que lleva alguien, actualízalo también.",
       ),
       props: z.array(z.string()).optional(),
+      framing: FRAMING_SCHEMA.describe("Encuadre de partida del plano (tamaño, altura y lado). Ver plan_shots."),
       camera_motion: z.string().optional().describe("El movimiento de cámara en inglés, del catálogo references/10b-catalogo-movimientos.md; nunca en la descripción"),
       requires_lip_sync: z.boolean().optional(),
       audio_mode: z
@@ -703,6 +840,9 @@ export const SHOT_TOOLS: ToolDef[] = [
       timeline: TIMELINE_SCHEMA.describe("Línea de tiempo del clip (sustituye a la anterior; [] = sin tramos). Ver plan_shots."),
       sound: SOUND_SCHEMA,
       on_screen_text: ON_SCREEN_TEXT_SCHEMA,
+      state: SHOT_STATE_SCHEMA.optional().describe(
+        "Estado estructurado del plano (sustituye al anterior entero): cámara y vista (view), personajes, objetos y cómo acaba. Ver plan_shots.",
+      ),
       ignore_continuity_conflicts: z
         .boolean()
         .optional()
@@ -720,9 +860,10 @@ export const SHOT_TOOLS: ToolDef[] = [
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
-      const { shot_id, characters, props, location, wardrobe, lines, ignore_continuity_conflicts, ignore_review_blockers, ...rest } = i;
+      const { shot_id, characters, props, location, wardrobe, lines, ignore_continuity_conflicts, ignore_review_blockers, framing, ...rest } = i;
       const warnings0: string[] = [];
       const patch: Record<string, unknown> = { ...rest };
+      if (framing !== undefined) patch.shot_type = framingLabel(framing);
       if (rest.last_frame_context !== undefined) patch.last_frame_context = rest.last_frame_context.trim() || null;
       if (rest.sound !== undefined) patch.sound = rest.sound.trim() || null;
       if (rest.on_screen_text !== undefined) patch.on_screen_text = rest.on_screen_text.trim() || null;
@@ -741,7 +882,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         else warnings0.push("ignore_review_blockers: este clip aún no tiene revisión de coherencia (usa review_shots); no hay nada que ignorar.");
       }
       const warnings: string[] = warnings0;
-      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
+      const affectsImage = ["description", "framing", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
         (k) => (i as Record<string, unknown>)[k] !== undefined,
       );
 
@@ -806,6 +947,34 @@ export const SHOT_TOOLS: ToolDef[] = [
         }
       }
       if (affectsImage || lines !== undefined) patch.clip_stale = true;
+
+      // Storyboard visual: el fotograma aprobado se compuso con el estado, la descripción (encuadre) y la cámara
+      // de antes. Si cambian, deja de estar aprobado (hay que rehacerlo y volver a aprobarlo antes de rodar).
+      let keyframeNote = "";
+      if (i.state !== undefined || i.description !== undefined || i.camera_motion !== undefined || framing !== undefined) {
+        const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
+        // El estado entra en el prompt del vídeo (con storyboard visual): un clip hecho con el anterior queda desfasado.
+        if (i.state !== undefined && current?.clip_video_url && JSON.stringify(i.state) !== JSON.stringify(current.state ?? null)) patch.clip_stale = true;
+        const kf = current?.keyframe;
+        if (kf) {
+          const changed = [
+            // Solo el estado INICIAL (personajes, objetos, entorno) se ve en el fotograma; el final, los cambios
+            // permitidos y los prohibidos no cambian cómo empieza el plano.
+            i.state !== undefined && startStateKey(i.state) !== startStateKey(current?.state ?? null) ? "el estado inicial" : null,
+            i.description !== undefined && i.description.trim() !== (current?.description ?? "").trim() ? "la descripción" : null,
+            i.camera_motion !== undefined && i.camera_motion.trim() !== (current?.camera_motion ?? "").trim() ? "el movimiento de cámara" : null,
+            framing !== undefined && framingLabel(framing) !== (current?.shot_type ?? "") ? "el encuadre" : null,
+          ].filter((x): x is string => !!x);
+          if (changed.length) {
+            // `stale`: la viñeta ya no cuenta el plano actual; prepare_storyboard la rehace.
+            patch.keyframe = { ...kf, approved_at: null, approved_by: null, stale: kf.url ? true : kf.stale ?? null };
+            keyframeNote =
+              ` Fotograma del storyboard a rehacer: ha cambiado ${changed.join(", ")}` +
+              `${kf.approved_at ? " y pierde la aprobación" : ""}; genéralo de nuevo y que el usuario lo apruebe antes de rodar el plano.`;
+          }
+        }
+      }
+      if (i.state !== undefined) patch.state = i.state as ShotState;
 
       const shot = await ctx.repo.updateShot(shot_id, patch);
 
@@ -880,7 +1049,7 @@ export const SHOT_TOOLS: ToolDef[] = [
 
       ctx.emit({ type: "patch", seriesId: sid });
       const warnBlock = warnings.length ? `\n\n⚠️ Avisos:\n- ${warnings.join("\n- ")}` : "";
-      return `Plano actualizado (orden ${shot.order_index}).${warnBlock}`;
+      return `Plano actualizado (orden ${shot.order_index}).${keyframeNote}${warnBlock}`;
     },
   }),
 
@@ -909,7 +1078,10 @@ export const SHOT_TOOLS: ToolDef[] = [
         .filter((s) => s.node_id === node.id && (i.shot_order === undefined || s.order_index === i.shot_order))
         .sort((a, b) => a.order_index - b.order_index);
       if (!shots.length) return `No hay clip${i.shot_order !== undefined ? ` con orden ${i.shot_order}` : "s"} en ${i.node_code}.`;
-      const results: ShotQA[] = await qaShots({ graph, shots, review: "run", force: i.force, updateShot: (id, patch) => ctx.repo.updateShot(id, patch) });
+      const results: ShotQA[] = withContinuityGate(
+        await qaShots({ graph, shots, review: "run", force: i.force, updateShot: (id, patch) => ctx.repo.updateShot(id, patch) }),
+        graph,
+      );
       ctx.emit({ type: "patch", seriesId: sid });
       return (
         qaReportText(results, i.node_code) +
@@ -972,6 +1144,15 @@ export const SHOT_TOOLS: ToolDef[] = [
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);
+      // Desde el Director, el ÚLTIMO mensaje del usuario tiene que validar el storyboard por su nombre
+      // (no vale la confirmación de un coste ni un «sí» a otra pregunta). Ver `isStoryboardApprovalMessage`.
+      if (ctx.actor === "director" && !isStoryboardApprovalMessage(ctx.lastUserText)) {
+        return (
+          "❌ No apruebo el storyboard: el último mensaje del usuario no lo valida (no lo nombra o confirma otra cosa, " +
+          "como el coste de una repetición). Pregúntaselo de forma explícita («¿Das por bueno el storyboard tal como está?») " +
+          "y llama a approve_storyboard solo cuando responda que sí nombrándolo, o que lo apruebe con el botón del estudio."
+        );
+      }
       const s = await ctx.repo.updateSeries(sid, { storyboard_approved_at: new Date().toISOString() });
       ctx.emit({ type: "patch", seriesId: sid });
       const g = await ctx.repo.getGraph(sid);
@@ -1028,6 +1209,26 @@ export const SHOT_TOOLS: ToolDef[] = [
   }),
 
   def({
+    name: "split_shot",
+    description:
+      "Parte un plano en DOS planos seguidos (p. ej. un plano largo en el que el modelo deriva la cámara). El primero conserva " +
+      "el id y queda con `first_duration_seconds`; el segundo es un plano nuevo justo detrás con el resto de la duración, la " +
+      "misma escena, personajes, objetos, localización y modelo, y `transition` (por defecto `cut`). La línea de tiempo se reparte " +
+      "por el segundo de corte (rebasada a 0 en el segundo) y las frases van al primero salvo las de `lines_to_second` " +
+      "(índices 0-based entre las frases del plano). Los dos quedan sin clip vigente (a rehacer) y sin fotograma; los planos " +
+      "siguientes se renumeran. Gratis. DESPUÉS reescribe la descripción, la cámara, el estado (`state`) y el «así termina» de " +
+      "cada mitad con update_shot: la descripción copiada sigue hablando del plano entero. Solo cuando el usuario lo pida o acepte.",
+    schema: z.object({
+      node_code: z.string(),
+      shot_order: z.number().int().describe("Índice (0-based) del plano a partir"),
+      first_duration_seconds: z.number().positive().describe("Duración del primer plano; el segundo dura el resto"),
+      lines_to_second: z.array(z.number().int()).optional().describe("Índices (0-based, en orden) de las frases del plano que pasan al segundo"),
+      second_transition: z.enum(["cut", "continue"]).optional().describe("Cómo entra el segundo: cut (por defecto) o continue"),
+    }),
+    run: (i, ctx) => runSplitShot(i, ctx),
+  }),
+
+  def({
     name: "generate_shot",
     description:
       "💰 Genera fotograma + clip de UN plano (indica shot_order). Por defecto, si el plano YA tiene " +
@@ -1038,7 +1239,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       "los ajustes de producción de la serie): nunca pases un proveedor distinto aquí. NO la llames por " +
       "iniciativa propia ni \"para probar\": solo cuando el usuario haya pedido explícitamente producir y, " +
       "antes de llamarla, hayas enseñado el coste con estimate_production_cost y el usuario lo haya " +
-      "aceptado. Requiere el storyboard aprobado (approve_storyboard). Para generar el episodio entero " +
+      "aceptado. Para generar el episodio entero " +
       "en orden, usa mejor generate_episode.",
     schema: GENERATE_SHOT_SCHEMA,
     async run(i, ctx) {
@@ -1061,7 +1262,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       "producción de la serie): nunca pases un proveedor distinto aquí. NO la llames por iniciativa " +
       "propia: solo cuando el usuario haya pedido explícitamente producir (la serie entera, varios " +
       "episodios o una escena) y, antes, le hayas enseñado el coste con estimate_production_cost y lo " +
-      "haya aceptado. Requiere el storyboard aprobado (approve_storyboard). Pasa antes la checklist " +
+      "haya aceptado. Pasa antes la checklist " +
       "`checklists/antes-de-generar-episodio.md`.",
     schema: GENERATE_EPISODE_SCHEMA,
     async run(i, ctx) {
@@ -1078,7 +1279,7 @@ export const SHOT_TOOLS: ToolDef[] = [
     description:
       "💰 Genera varios episodios (o la serie entera) en UN solo encargo: un lote POR episodio, pero " +
       "los episodios se procesan en orden (el siguiente no empieza hasta que el anterior esté montado) " +
-      "y el motor sigue topando los clips a la vez EN TOTAL entre todos los lotes del encargo (DEDALO_MAX_VIDEO_JOBS, 1 por defecto). Solo " +
+      "y el motor sigue topando los clips a la vez EN TOTAL entre todos los lotes del encargo (DEDALO_MAX_VIDEO_JOBS, 3 por defecto). Solo " +
       "planos pendientes (sin clip, o `clip_stale`); no regenera lo ya hecho. Requiere el storyboard " +
       "aprobado y el coste confirmado, igual que generate_episode (primero sin confirmar para ver el " +
       "coste TOTAL de todos los episodios; confirmado, encola todo de una vez).",
@@ -1147,7 +1348,7 @@ async function runGenerateEpisodesBatch(ctx: ToolContext, input: GenerateEpisode
     return {
       status: "needs_confirmation",
       code: "ready",
-      message: `Listo para generar ${codes.length} episodio(s) (${codes.join(", ")}), de 2 en 2 clips.`,
+      message: `Listo para generar ${codes.length} episodio(s) (${codes.join(", ")}), máx. ${await videoConcurrencyLabel()}.`,
       cost_usd: total,
       warnings,
       options: [{ id: "confirm", label: "Generar todos", input_patch: { user_confirmed_cost: true, estimated_cost_usd: total, dry_run: false } }],
@@ -1320,6 +1521,60 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     }
   }
 
+  // Storyboard visual (docs/storyboard-visual-y-continuidad.md): orden efectivo "plan". Un plano B/C (corte o
+  // escena nueva) se rueda contra su fotograma APROBADO: sin él no se encola (se lista con el motivo y se
+  // encolan los demás). Los A ("continue") no llevan fotograma propio y Start & end frame usa sus imágenes.
+  const storyboardOn = storyboardActive(graph.series.production_settings);
+  // «Fotograma primero» automático (por defecto, `frame_review` != "manual"): lo que falte (decorado de la
+  // escena, viñeta del corte) se hace en la MISMA cadena que el vídeo y se aprueba solo al llegar. Así se
+  // planifica y se rueda, sin pasar por la pestaña Fotogramas (como Higgsfield o Buzzy).
+  const autoFrames = storyboardOn && framesAutoApproved(graph.series.production_settings);
+  const masterScenes = new Map<string, SceneSetup>();
+  const frameShotIds = new Set<string>();
+  const keyframeRejected: { shot: Shot; reason: string }[] = [];
+  if (storyboardOn) {
+    const rejectedIds = new Set<string>();
+    targetShots = targetShots.filter((s) => {
+      if (s.generation_mode === "first_last") return true;
+      const prev = previousShot(s, allShots);
+      let reason: string | null = null;
+      if (autoFrames && continuityCase(s, prev) !== "A") {
+        const setup = sceneSetupFor(node, s.scene_id);
+        if (!setup) reason = `El plano ${s.order_index + 1} no tiene decorado de escena (set_scene_setup).`;
+        else {
+          // Si la cámara del plano es una vista de la hoja, la viñeta parte de ella: no hace falta maestra.
+          const masterMissing = keyframeBase(setup, s)?.source !== "sheet_view" && (!setup.master?.url || !!setup.master.notes?.trim());
+          if (masterMissing) masterScenes.set(setup.scene_id, setup);
+          if (masterMissing || keyframeNeedsImage(s, setup)) frameShotIds.add(s.id);
+        }
+      } else {
+        reason = keyframeGate(s, prev);
+      }
+      // Un A que continúa a un plano que no se rueda ahora (y no tiene clip válido) se queda sin su inicio.
+      if (!reason && prev && continuityCase(s, prev) === "A" && rejectedIds.has(prev.id) && (!prev.clip_video_url || prev.clip_stale)) {
+        reason = `El plano ${s.order_index + 1} continúa el ${prev.order_index + 1}, que no se rueda todavía.`;
+      }
+      if (reason) {
+        keyframeRejected.push({ shot: s, reason });
+        rejectedIds.add(s.id);
+      }
+      return !reason;
+    });
+    if (targetShots.length === 0) {
+      return {
+        status: "blocked",
+        code: "storyboard_frames_missing",
+        message:
+          `No hay nada que rodar en ${input.node_code}: ${keyframeRejected.map((r) => r.reason).join(" ")} ` +
+          "Con el storyboard visual, cada plano de corte o de escena nueva necesita su fotograma aprobado antes de rodarse " +
+          "(prepare_storyboard y que el usuario los apruebe en la pestaña Fotogramas).",
+      };
+    }
+  }
+  const keyframeNote = keyframeRejected.length
+    ? `Fotograma primero: NO se encolan ${keyframeRejected.length} plano(s) sin fotograma aprobado: ${keyframeRejected.map((r) => r.reason).join(" ")}`
+    : null;
+
   // Buzzy requiere login; se comprueba por cada proveedor efectivo distinto entre los planos a generar.
   const providers = new Set(targetShots.map((s) => resolveEffectiveProduction(s, graph.series).provider));
   if (providers.has("buzzy") && !(await hasBuzzyAuth())) {
@@ -1352,9 +1607,20 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     };
   }
 
-  const { total: cost, warnings: costWarnings } = estimateTargetCost(targetShots, graph, caps, breakChainShotId);
+  const { total: videoCost, warnings: costWarnings } = estimateTargetCost(targetShots, graph, caps, breakChainShotId);
+  // Fotograma primero automático: el coste incluye los decorados y las viñetas que se harán en la cadena.
+  const imagesCount = masterScenes.size + frameShotIds.size;
+  const cost = videoCost + imagesCount * STORYBOARD_IMAGE_COST_USD;
   const missingLooks = shotsMissingLookSheets(graph).filter((m) => targetShots.some((s) => s.node_id === node.id && s.order_index === m.shot_order));
   const warnings = [...costWarnings];
+  if (keyframeNote) warnings.push(keyframeNote);
+  if (imagesCount > 0) {
+    warnings.push(
+      `Fotograma primero: antes de cada vídeo se dibujan ${masterScenes.size ? `${masterScenes.size} decorado(s) de escena y ` : ""}` +
+        `${frameShotIds.size} viñeta(s) (~$${(imagesCount * STORYBOARD_IMAGE_COST_USD).toFixed(2)}, incluido en el coste). Cada viñeta se revisa contra el plano antes del vídeo y, ` +
+        `si no cuadra, se rehace sola (hasta 2 veces más, ~$${STORYBOARD_IMAGE_COST_USD.toFixed(2)} cada una); el vídeo solo se rueda con una que cuadre.`,
+    );
+  }
   if (missingLooks.length) {
     warnings.push(
       `${missingLooks.length} plano(s) piden un vestuario sin hoja (${[...new Set(missingLooks.map((m) => `${m.character} · ${m.look}`))].join(", ")}): se compondrán con la hoja por defecto.`,
@@ -1454,6 +1720,9 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
       }
     }
   }
+  // Continuidad de escena (26-12-2026): con decorados de escena, ningún plano se rueda sin su estado, su
+  // cámara situada y la cadena de estados sin bloqueos. Comprobación fija: no se puede ignorar.
+  withContinuityGate(qa, { ...graph, shots: graph.shots.map((s) => qaTargets.find((t) => t.id === s.id) ?? s) });
   const qaBlocked = qa.filter((r) => r.blockers.length > 0);
   if (qaBlocked.length) {
     const onlyReview = qaBlocked.every((r) => r.blockers.every((b) => b.source === "review"));
@@ -1518,42 +1787,9 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     };
   }
 
-  if (!series.storyboard_approved_at) {
-    if (ctx.actor === "director") {
-      return {
-        status: "blocked",
-        code: "storyboard_not_approved",
-        message:
-          "No puedo generar todavía: el storyboard de esta serie no está aprobado por el usuario. Repasa con " +
-          "él guion, episodios y planificación de planos y, SOLO cuando confirme explícitamente y con sus " +
-          "palabras que lo valida tal cual está, llama a approve_storyboard. Después podrás generar.",
-      };
-    }
-    if (!hasConfirmedCost) {
-      return {
-        status: "needs_confirmation",
-        code: "storyboard_not_approved",
-        message: `El storyboard de esta serie todavía no está validado. Vas a generar ${scopeLabel}.`,
-        cost_usd: cost,
-        warnings,
-        options: [
-          {
-            id: "approve_and_generate",
-            label: "Validar storyboard y generar",
-            input_patch: { approve_and_generate: true, dry_run: false, user_confirmed_cost: true, estimated_cost_usd: cost },
-          },
-          {
-            id: "only_this",
-            label: "Generar solo esta prueba",
-            description: "Genera sin validar el storyboard completo todavía.",
-            input_patch: { dry_run: false, user_confirmed_cost: true, estimated_cost_usd: cost },
-          },
-        ],
-      };
-    }
-    // "Generar solo esta prueba": el usuario ya confirmó el coste sin validar el storyboard. Se
-    // permite esta vez (sigue sin quedar aprobado para el resto de la serie).
-  } else if (!hasConfirmedCost) {
+  // Sin validación del storyboard (26-12-2026, «el storyboard lo eliminábamos del todo»): como en Higgsfield
+  // o Buzzy, se planifica y se rueda. Lo único que se confirma antes de gastar es el coste.
+  if (!hasConfirmedCost) {
     if (ctx.actor === "director") {
       return {
         status: "blocked",
@@ -1616,6 +1852,66 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   let orderIndex = 0;
   const videoJobIdByShotId = new Map<string, string>();
   let isFirstShot = true;
+  // Vídeos YA en cola o en marcha de este episodio (de llamadas anteriores): con orden estricto, un plano
+  // lanzado aparte espera también a ellos. Si no, el Director relanzaba planos sueltos (generate_shot uno a
+  // uno) que no esperaban a nadie y adelantaban a los del lote (25-12-2026: salieron 10, 12-19 antes que 5-8).
+  // Con storyboard visual el orden efectivo es "plan" (ver `ProductionSettings.generation_order`): solo los A
+  // esperan al vídeo del anterior (también si está en cola de una llamada previa); los B/C van en paralelo.
+  // Orden "plan" (26-12-2026, también sin storyboard visual): un «continúa» espera al vídeo del anterior
+  // (necesita su último fotograma); los cortes no esperan a nadie y avanzan en paralelo hasta el tope del
+  // motor (3 vídeos). Su continuidad la fijan el decorado, la cámara y el estado del plano; si el anterior ya
+  // tiene clip al enviarse, su último fotograma va además como referencia.
+  const planOrder = storyboardOn || graph.series.production_settings?.generation_order === "plan";
+  const strictOrder = !planOrder && strictGenerationOrder(graph.series.production_settings);
+  const activeVideoJobByShotId = new Map<string, string>();
+  /** Orden "plan": qué se lanza en paralelo y qué espera (para el aviso del resultado). */
+  const planParallel: number[] = [];
+  const planWaiting: { order: number; after: number }[] = [];
+  if (strictOrder || planOrder) {
+    const nodeShotIds = new Set(allShots.filter((o) => o.node_id === node.id).map((o) => o.id));
+    const active = (await ctx.repo.listJobs(sid))
+      .filter((j) => j.kind === "video" && j.shot_id && nodeShotIds.has(j.shot_id) && !["done", "failed", "canceled"].includes(j.status))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    for (const j of active) activeVideoJobByShotId.set(j.shot_id as string, j.id);
+  }
+  /** Job de vídeo del plano: el de esta tanda o, si no, uno que ya estuviera en cola o en marcha. */
+  const videoJobFor = (shotId: string) => videoJobIdByShotId.get(shotId) ?? activeVideoJobByShotId.get(shotId);
+
+  // Fotograma primero automático: los decorados y viñetas que ya estaban dibujados (p. ej. con
+  // prepare_storyboard) y sin aprobar valen tal cual, como si acabaran de llegar.
+  if (autoFrames) {
+    const at = new Date().toISOString();
+    const setups = node.scene_setups ?? [];
+    let setupsChanged = false;
+    const nextSetups = setups.map((su) => {
+      if (masterScenes.has(su.scene_id) || !su.master?.url || su.master.approved_at) return su;
+      if (!targetShots.some((s) => s.scene_id === su.scene_id)) return su;
+      setupsChanged = true;
+      return { ...su, master: { ...su.master, approved_at: at, approved_by: "auto" } };
+    });
+    if (setupsChanged) await ctx.repo.updateNode(node.id, { scene_setups: nextSetups });
+    for (const s of targetShots) {
+      const kf = s.keyframe;
+      if (frameShotIds.has(s.id) || !kf?.url || kf.approved_at || s.generation_mode === "first_last") continue;
+      if (continuityCase(s, previousShot(s, allShots)) === "A") continue;
+      await ctx.repo.updateShot(s.id, { keyframe: { ...kf, approved_at: at, approved_by: "auto" } });
+    }
+  }
+
+  // Después, los decorados que falten (sin esperar a nadie: son imágenes).
+  const masterJobByScene = new Map<string, string>();
+  for (const setup of masterScenes.values()) {
+    const built = buildSceneMasterJob(graph, node, setup);
+    const mj = await ctx.repo.createJob({
+      series_id: sid, kind: "image", provider: STORYBOARD_IMAGE_MODEL.vulcano_provider, model: STORYBOARD_IMAGE_MODEL.model,
+      node_id: node.id, label: `${input.node_code} · decorado de ${setup.scene_id}`,
+      target: { entity: "scene_master", id: node.id, slot: setup.scene_id }, cost_usd: STORYBOARD_IMAGE_COST_USD,
+      payload: built.payload, batch_id: batch?.id ?? null, order_index: batch ? orderIndex++ : null,
+    });
+    jobsCreated.push(mj.id);
+    masterJobByScene.set(setup.scene_id, mj.id);
+    totalCost += STORYBOARD_IMAGE_COST_USD;
+  }
 
   for (const shot of targetShots) {
     const shotForJob = breakChainShotId === shot.id ? ({ ...shot, transition: "cut" as const }) : shot;
@@ -1634,7 +1930,9 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     totalCost += est.cost_usd ?? 0;
     const shotLabel = `${input.node_code} · plano ${shot.order_index + 1}`;
 
-    const extraDeps = isFirstShot && priorDependsOnJobIds?.length ? priorDependsOnJobIds : [];
+    // Dentro de `generate_episodes`, el primer plano espera al episodio anterior; con el orden "plan" (sin
+    // cadena entre planos) todos, para que los episodios sigan yendo uno detrás de otro.
+    const extraDeps = (isFirstShot || planOrder) && priorDependsOnJobIds?.length ? priorDependsOnJobIds : [];
     isFirstShot = false;
 
     let frameJobId: string | null = null;
@@ -1656,20 +1954,58 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     // el primer plano de un episodio dentro de `generate_episodes`, además espera al episodio anterior.
     const dependsOn: string[] = [...(frameJobId ? [] : extraDeps)];
     if (frameJobId) dependsOn.push(frameJobId);
+    // Fotograma primero automático: la viñeta del corte, después de su decorado. Su prompt se compone al
+    // enviarla (`lazy_keyframe`, ver jobs/submit.ts), cuando el decorado ya existe. El vídeo espera a la viñeta.
+    if (frameShotIds.has(shot.id)) {
+      const setup = sceneSetupFor(node, shot.scene_id)!;
+      const mj = masterJobByScene.get(setup.scene_id);
+      const kj = await ctx.repo.createJob({
+        series_id: sid, kind: "image", provider: STORYBOARD_IMAGE_MODEL.vulcano_provider, model: STORYBOARD_IMAGE_MODEL.model,
+        node_id: node.id, shot_id: shot.id, label: `Viñeta · ${shotLabel}`,
+        target: { entity: "shot_keyframe", id: shot.id }, cost_usd: STORYBOARD_IMAGE_COST_USD,
+        payload: { ...STORYBOARD_IMAGE_MODEL, lazy_keyframe: true, node_id: node.id, scene_id: setup.scene_id },
+        batch_id: batch?.id ?? null, order_index: batch ? orderIndex++ : null,
+        depends_on_job_ids: mj ? [mj] : null,
+      });
+      jobsCreated.push(kj.id);
+      dependsOn.push(kj.id);
+      totalCost += STORYBOARD_IMAGE_COST_USD;
+    }
     else if (waitsForPrevVideo) {
       const dependsOnShotId = chainDependsOnShotId(shotForJob, graph, caps);
-      const prevVideoId = dependsOnShotId ? videoJobIdByShotId.get(dependsOnShotId) : undefined;
+      const prevVideoId = dependsOnShotId ? videoJobFor(dependsOnShotId) : undefined;
       if (prevVideoId) dependsOn.push(prevVideoId);
     }
-    // En orden DENTRO de la escena (las escenas distintas, en paralelo): con la revisión automática de cada
-    // toma, el plano siguiente espera al veredicto del anterior (si pide rehacerlo, la escena se para); con
-    // el fotograma de continuidad en los cortes, necesita el último fotograma real del anterior.
+    // Orden de generación (`generation_order`): "strict" (por defecto) = de uno en uno, 1 → 2 → … → N, cada
+    // clip espera al anterior del episodio aunque cambie de escena; "by_scene" = en orden DENTRO de la escena
+    // y las escenas en paralelo. Con la revisión automática de cada toma, el plano siguiente espera al
+    // veredicto del anterior (si pide rehacerlo, se para todo lo que viene detrás); con el fotograma de
+    // continuidad en los cortes, necesita el último fotograma real del anterior.
     const prevInScene = allShots
       .filter((o) => o.node_id === shot.node_id && o.order_index < shot.order_index)
       .sort((a, b) => b.order_index - a.order_index)[0];
     const sameScene = !!prevInScene && (!shot.scene_id || !prevInScene.scene_id || prevInScene.scene_id === shot.scene_id);
     const sequential = autoTakeReviewMode(graph) !== "off" || continuityFrameOn(graph.series.production_settings, shot.id);
-    if (sequential && sameScene) {
+    if (planOrder) {
+      // Orden "plan": un A ("continue") espera al vídeo del anterior, de esta tanda o ya en cola; un B/C no
+      // espera a ningún vídeo (con storyboard visual se mide contra su fotograma aprobado).
+      const prev = previousShot(shot, allShots);
+      if (prev && continuityCase(shotForJob, prev) === "A") {
+        const prevJob = videoJobFor(prev.id);
+        if (prevJob && !dependsOn.includes(prevJob)) dependsOn.push(prevJob);
+        if (prevJob) planWaiting.push({ order: shot.order_index + 1, after: prev.order_index + 1 });
+        else planParallel.push(shot.order_index + 1);
+      } else {
+        planParallel.push(shot.order_index + 1);
+      }
+    } else if (strictOrder) {
+      // El vídeo pendiente del plano anterior MÁS CERCANO que tenga uno (de esta tanda o de antes).
+      const earlier = allShots
+        .filter((o) => o.node_id === shot.node_id && o.order_index < shot.order_index)
+        .sort((a, b) => b.order_index - a.order_index);
+      const prevJob = earlier.map((o) => videoJobFor(o.id)).find(Boolean);
+      if (prevJob && !dependsOn.includes(prevJob)) dependsOn.push(prevJob);
+    } else if (prevInScene && sequential && sameScene) {
       const prevJob = videoJobIdByShotId.get(prevInScene.id);
       if (prevJob && !dependsOn.includes(prevJob)) dependsOn.push(prevJob);
     }
@@ -1689,7 +2025,17 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   // motor lo deja esperando hasta que TODOS los vídeos de los que depende estén `done`.
   let mergeNote = "";
   let mergeJobId: string | null = null;
-  if (isBatch && batch) {
+  // Solo si al acabar este lote TODOS los planos del episodio tendrán un clip vigente: con el storyboard
+  // visual se ruedan escenas sueltas y montar el episodio mezclaría clips nuevos con otros desfasados
+  // (25-12-2026, prueba de la S3: el lote de 4 clips encoló el montaje del episodio entero).
+  const missingForMerge = allShots
+    .filter((o) => o.node_id === node.id)
+    .filter((o) => !videoJobIdByShotId.has(o.id) && (!o.clip_video_url || o.clip_stale))
+    .sort((a, b) => a.order_index - b.order_index);
+  if (isBatch && batch && missingForMerge.length > 0) {
+    mergeNote = ` El montaje del episodio no se lanza: faltan clips vigentes de los planos ${missingForMerge.map((o) => `#${o.order_index + 1}`).join(", ")}.`;
+  }
+  if (isBatch && batch && missingForMerge.length === 0) {
     const mergeJob = await ctx.repo.createJob({
       series_id: sid, kind: "merge", node_id: node.id, payload: {},
       label: `Montaje · ${input.node_code}`, target: { entity: "episode_merge", id: node.id },
@@ -1707,9 +2053,15 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
 
   ctx.emit({ type: "patch", seriesId: sid });
   const batchNote = batch ? ` Lote ${batch.id} (máx. ${await videoConcurrencyLabel()}).` : "";
+  // Orden "plan": qué va en paralelo, qué espera al vídeo anterior y qué no se ha encolado.
+  const planNote = planOrder
+    ? ` Orden por dependencias: ${planParallel.length ? `en paralelo (sin esperar a ningún vídeo) ${planParallel.map((n) => `#${n}`).join(", ")}` : "nada en paralelo"}` +
+      `${planWaiting.length ? `; esperan al vídeo anterior ${planWaiting.map((w) => `#${w.order} (al #${w.after})`).join(", ")}` : ""}` +
+      `${keyframeRejected.length ? `; no encolados por falta de fotograma aprobado ${keyframeRejected.map((r) => `#${r.shot.order_index + 1}`).join(", ")}` : ""}.`
+    : "";
   return {
     status: "ok",
-    message: `Encolados ${jobsCreated.length} job(s) para ${targetShots.length} plano(s) de ${input.node_code}. Coste estimado: ~$${totalCost.toFixed(3)}.${batchNote}${mergeNote}`,
+    message: `Encolados ${jobsCreated.length} job(s) para ${targetShots.length} plano(s) de ${input.node_code}. Coste estimado: ~$${totalCost.toFixed(3)}.${batchNote}${planNote}${mergeNote}`,
     cost_usd: totalCost,
     warnings,
     // `target_shot_ids` (compatibilidad UI) + `job_ids`/`batch_id` para que el Director pueda seguir

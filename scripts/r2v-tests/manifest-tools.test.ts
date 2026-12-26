@@ -15,6 +15,9 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts"))) {
   for (const m of src.matchAll(/def\(\{\s*\n?\s*name:\s*"([a-z0-9_]+)"/g)) names.add(m[1]);
 }
 assert.ok(names.size > 40, `se esperaban muchas tools, encontradas ${names.size}`);
-const missing = [...names].filter((n) => !listed.has(n)).sort();
+// Retiradas del Director a propósito (ninguna ahora: las del storyboard volvieron el 26-12-2026 con «fotograma primero»).
+const RETIRED = new Set<string>(["approve_storyboard"]); // sin validación del storyboard (26-12-2026)
+for (const n of RETIRED) assert.ok(!listed.has(n), `${n} está retirada: no debe estar en el manifest`);
+const missing = [...names].filter((n) => !listed.has(n) && !RETIRED.has(n)).sort();
 assert.deepEqual(missing, [], `Tools que el Director no verá (añádelas a skills/micro-series/manifest.json): ${missing.join(", ")}`);
 console.log(`manifest-tools: las ${names.size} tools están en el manifest OK`);

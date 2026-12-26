@@ -299,6 +299,10 @@ const ASSEMBLE_EPISODE_SCHEMA = z.object({
   node_id: z.string().describe("ID del nodo (episodio) a montar"),
   dry_run: z.boolean().optional().describe("true para ver qué haría y cuánto cuesta el audio pendiente, sin encargar nada."),
   user_confirmed_cost: z.boolean().optional().describe("true SOLO si el usuario acaba de confirmar el coste del audio en este turno."),
+  language: z
+    .string()
+    .optional()
+    .describe('Idioma de un DOBLAJE ya creado (BCP-47, p. ej. "fr-FR"): renderiza el episodio en ese idioma. Exige el original montado y todas las frases con su toma de voz vigente. Sin él, el original.'),
 });
 
 /**
@@ -342,10 +346,26 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
   if (!kit) return { status: "blocked", code: "no_music_kit", message: "La serie no tiene kit musical. Créalo en la pestaña «Música» (o pídeselo al Director) y apruébalo antes de montar." };
   if (!kit.approved_at) return { status: "blocked", code: "music_kit_not_approved", message: "El kit musical está pendiente de aprobar. Escúchalo y apruébalo en la pestaña «Música» antes de montar." };
 
+  // 1a. Doblaje (24-12-2026): el idioma tiene que ser uno de los doblajes de la serie.
+  let lang: string | null = null;
+  if (i.language) {
+    const want = i.language.trim().toLowerCase();
+    const dubs = await import("@/lib/dub/store").then((m) => m.listSeriesDubs(ctx.repo, series.id));
+    lang = dubs.find((d) => d.lang.toLowerCase() === want)?.lang ?? dubs.find((d) => d.lang.toLowerCase().split("-")[0] === want.split("-")[0])?.lang ?? null;
+    if (!lang) {
+      const list = dubs.map((d) => d.lang).join(", ");
+      return { status: "error", code: "no_dub", message: `No hay doblaje en ${i.language}.${list ? ` Doblajes: ${list}.` : " Créalo con create_dub."}` };
+    }
+  }
+
   // 1b. ¿Ya se está montando? (render final en cola o en marcha): no se duplica; se informa del progreso
-  // con los jobs del montaje en curso para que la UI los siga.
+  // con los jobs del montaje en curso para que la UI los siga. Cada idioma es un render distinto: el del
+  // original no bloquea el de un doblaje ni al revés.
   const nodeJobs = (await ctx.repo.listJobs(node.series_id)).filter((j) => j.node_id === node.id);
-  const activeRender = nodeJobs.find((j) => j.kind === "merge" && isActiveJobStatus(j.status) && (j.payload as { mode?: string } | null)?.mode === "final");
+  const activeRender = nodeJobs.find((j) => {
+    const p = j.payload as { mode?: string; lang?: string | null } | null;
+    return j.kind === "merge" && isActiveJobStatus(j.status) && p?.mode === "final" && (p?.lang ?? null) === lang;
+  });
   if (activeRender) {
     const deps = (activeRender.depends_on_job_ids ?? []).map((id) => nodeJobs.find((j) => j.id === id)).filter((j): j is NonNullable<typeof j> => !!j);
     const pending = deps.filter((j) => isActiveJobStatus(j.status)).length;
@@ -364,7 +384,47 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
     node.montage.clips.map((c) => c.shot_id).join(",") === shots.map((s) => s.id).join(",") &&
     node.montage.clips.every((c) => !!c.src_url && c.src_url === shots.find((s) => s.id === c.shot_id)?.clip_video_url);
   const steps: string[] = [];
-  if (!sameShots) {
+  const dubWarnings: string[] = [];
+  if (lang) {
+    // El doblaje se monta sobre el montaje del ORIGINAL (recortes, tiempos de cada voz): no se reconstruye aquí.
+    if (!node.montage || !sameShots) {
+      return {
+        status: "blocked",
+        code: "original_not_assembled",
+        message: `El montaje original de ${node.code} ${node.montage ? "no está al día (cambiaron los planos o los clips)" : "no existe"}. Monta primero el original (assemble_episode sin idioma) y después el doblaje.`,
+      };
+    }
+    const { spokenLines, takeIsCurrent, dubLineState } = await import("@/lib/dub/text");
+    const lines = spokenLines((await ctx.repo.listLines(node.series_id)).filter((l) => l.node_id === node.id));
+    const shotNum = new Map(shots.map((s, k) => [s.id, k + 1]));
+    const missingTakes = lines.filter((l) => !takeIsCurrent(l.translations?.[lang!]));
+    if (missingTakes.length) {
+      const why = (l: (typeof lines)[number]) => {
+        const st = dubLineState(l.translations?.[lang!], false);
+        return st === "untranslated" ? "sin traducir" : st === "stale_take" ? "toma vieja" : st === "failed" ? "toma fallida" : "sin voz";
+      };
+      const list = missingTakes
+        .slice(0, 15)
+        .map((l) => `- plano #${shotNum.get(l.shot_id ?? "") ?? "?"} · ${l.speaker ?? "Narrador"}: «${(l.translations?.[lang!]?.text ?? l.text).slice(0, 60)}» (${why(l)})`)
+        .join("\n");
+      return {
+        status: "blocked",
+        code: "dub_lines_missing",
+        message: `${missingTakes.length} de ${lines.length} frase(s) de ${node.code} no tienen su toma vigente en ${lang}:\n${list}${missingTakes.length > 15 ? `\n- … y ${missingTakes.length - 15} más` : ""}\n\nGenéralas con generate_dub_voices (o tradúcelas con create_dub) antes de montar el doblaje.`,
+        data: { line_ids: missingTakes.map((l) => l.id) },
+      };
+    }
+    const m = node.montage;
+    const tt = m.title_translations?.[lang] ?? {};
+    const untitled = m.titles.filter((t) => t.text?.trim() && !tt[t.id]).length;
+    if (untitled) dubWarnings.push(`${untitled} rótulo(s) sin traducir: saldrán en el idioma original (create_dub los traduce).`);
+    if (!m.output) dubWarnings.push("El original aún no se ha renderizado: los tiempos de cada voz se estiman en vez de medirse.");
+    const withEvents = shots.filter((s) => s.audio_stems?.clip_url === s.clip_video_url && s.audio_stems?.under_voice_events?.length);
+    if (withEvents.length && !m.ambience.some((a) => a.dub_only)) {
+      dubWarnings.push(`${withEvents.length} plano(s) tienen golpes bajo la voz que el fondo sin voz pierde: repónlos con prepare_dub_sfx.`);
+    }
+    steps.push(`Doblaje en ${lang}: las ${lines.length} frase(s) tienen su toma.`);
+  } else if (!sameShots) {
     // También en dry_run: construir el montaje es gratis y no destruye nada (conserva recortes y audios ya
     // generados), y sin él no se puede calcular qué audio falta ni su coste. La UI siempre llama primero
     // con dry_run para enseñar el diálogo de confirmación: si no se construyera aquí, fallaría con
@@ -375,7 +435,7 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
     ctx.emit({ type: "patch", seriesId: node.series_id });
     steps.push(node.montage ? "Montaje reconstruido: cambiaron los planos; se conservan recortes y audios." : "Montaje construido.");
   } else steps.push("Se conserva el montaje actual con sus retoques.");
-  const header = `**Montar ${node.code}**\n\n${steps.map((s) => `- ${s}`).join("\n")}`;
+  const header = `**Montar ${node.code}${lang ? ` · ${lang}` : ""}**\n\n${steps.map((s) => `- ${s}`).join("\n")}`;
 
   // 3. Audio pendiente (de pago, con confirmación). Mismo contrato de confirmación que generate_montage_audio.
   const { runGenerateMontageAudio } = await import("./music");
@@ -383,6 +443,7 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
   if (audio.status === "needs_confirmation") {
     return {
       ...audio,
+      warnings: [...(audio.warnings ?? []), ...dubWarnings],
       message: `${header}\n- Después del audio se renderiza el episodio final (gratis).\n\n${audio.message}\n\n¿Genero el audio y monto el episodio?`,
     };
   }
@@ -394,7 +455,7 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
       status: "needs_confirmation",
       message: `${header}\n- ${audio.message}\n\n¿Renderizo el episodio final? (gratis)`,
       cost_usd: 0,
-      warnings: audio.warnings ?? [],
+      warnings: [...(audio.warnings ?? []), ...dubWarnings],
       options: [
         { id: "yes", label: "Sí, montar", input_patch: { dry_run: false } },
         { id: "no", label: "No", input_patch: {} },
@@ -410,8 +471,10 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
     kind: "merge",
     status: "queued",
     order_index: 0,
-    payload: { mode: "final" },
-    label: `Render final ${node.code}`,
+    // Con idioma, el render del doblaje (bloque A: voces de `line.translations[lang]`, rótulos traducidos,
+    // efectos `dub_only`; salida en `montage.outputs[lang]`).
+    payload: lang ? { mode: "final", lang } : { mode: "final" },
+    label: lang ? `Render ${lang} ${node.code}` : `Render final ${node.code}`,
     depends_on_job_ids: audioJobs.length ? audioJobs : null,
     cost_usd: 0,
     cost_real_usd: 0,
@@ -422,8 +485,8 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
   const wait = audioJobs.length ? ` El render final (job ${job.id}) empieza solo cuando terminen los ${audioJobs.length} audio(s).` : ` Render final en cola (job ${job.id}).`;
   return {
     status: "ok",
-    message: `Montando ${node.code}: ${steps.join(" ")} ${audio.message}${wait}`,
-    warnings: audio.warnings,
+    message: `Montando ${node.code}${lang ? ` en ${lang}` : ""}: ${steps.join(" ")} ${audio.message}${wait}`,
+    warnings: lang ? [...(audio.warnings ?? []), ...dubWarnings] : audio.warnings,
     data: { job_ids: [...audioJobs, job.id], render_job_id: job.id },
   };
 }
@@ -434,7 +497,8 @@ const ASSEMBLE_EPISODE = def({
     "«Montar episodio» en un paso: comprueba que estén todos los clips y el kit musical aprobado, construye el montaje " +
     "si hace falta (conserva los retoques), encarga el audio pendiente (narración, ambiente, música: DE PAGO, con " +
     "confirmación del coste) y encola el render final, que arranca solo al terminar el audio. Úsala cuando el usuario " +
-    "pida montar o terminar un episodio; las tools sueltas quedan para retoques.",
+    "pida montar o terminar un episodio; las tools sueltas quedan para retoques. Con `language` (un doblaje ya creado) renderiza el " +
+    "episodio en ese idioma sobre el montaje del original: exige todas las frases con su toma de voz vigente (si no, devuelve la lista).",
   schema: ASSEMBLE_EPISODE_SCHEMA,
   run: async (i, ctx) => outcomeToText(await runAssembleEpisode(i as z.infer<typeof ASSEMBLE_EPISODE_SCHEMA>, ctx), "assemble_episode"),
   runStructured: (i, ctx) => runAssembleEpisode(i as z.infer<typeof ASSEMBLE_EPISODE_SCHEMA>, ctx),

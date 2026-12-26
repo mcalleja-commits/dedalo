@@ -11,9 +11,12 @@ formato vertical de las micro-series.
 
 ## Dónde se escriben
 
-- **Tamaño y ángulo van al empezar la descripción**, en español, con la geometría y no solo el nombre:
-  *«Plano medio corto, de pecho hacia arriba, en contrapicado suave: …»*. El modelo obedece mejor qué se
-  ve y desde dónde que el término técnico solo.
+- **Tamaño y ángulo van en el campo `framing`** del plano, nunca en la descripción:
+  `{"size": "plano_medio_corto", "angle": "contrapicado", "side": "tres_cuartos"}`. Las claves son las de
+  las tablas de abajo (`size`: tamaños; `angle`: altura de la cámara y holandés; `side`: posición respecto
+  al personaje). El compilador lo traduce con la geometría («medium close-up (from the chest up)…») para
+  el fotograma y el vídeo, y el QA de la escena lo comprueba. Plano de dos, plano de un personaje y plano
+  de situación no son claves: salen del tamaño y de quién está en cuadro (`state.characters`).
 - **El movimiento va en `camera_motion`**, nunca en la descripción (ver `10-direccion-camara.md`).
 - **Un tamaño y un ángulo de partida por clip.** Si el movimiento cambia el tamaño (un *dolly in* de
   plano medio a primer plano), el tamaño final se escribe en el *End* de `camera_motion` y en el «así
@@ -68,7 +71,7 @@ Reglas de tamaño:
 | Ángulo | Término (EN) | Desde dónde mira | Qué transmite |
 |---|---|---|---|
 | **Tres cuartos** | three-quarter angle | A unos 45° de la cara: se ven el frente y el lado | Volumen y naturalidad; el ángulo de retrato habitual |
-| **De perfil** | profile | Totalmente de lado; se lee la silueta de la cara | Claridad gráfica; dos personajes enfrentados |
+| **De perfil** | profile | Totalmente de lado; se lee la silueta de la cara | Claridad gráfica; dos personajes enfrentados. **Ojo:** el modelo de imagen no lo dibuja hacia el lado pedido (sale de frente o de tres cuartos). Si el personaje tiene que mirar hacia algo concreto, usa tres cuartos y que mire hacia un borde del cuadro (la QA avisa) |
 | **Por detrás** | from-behind angle | Detrás del personaje, mirando hacia donde él mira | Anticipación; descubrir algo con él |
 | **Sobre el hombro** | over-the-shoulder | Detrás de un personaje, con su hombro o su cabeza en primer término, mirando al otro | Diálogo con profundidad; la atención en quien está enfrente |
 | **Plano subjetivo** | point of view (POV) | Desde los ojos del personaje, lo que él ve | Inmersión; ver lo que él ve |
@@ -97,18 +100,20 @@ Reglas de ángulo:
 - **Los ángulos raros cansan.** Holandés, del revés, vista de gusano y cenital: como mucho uno o dos por
   episodio.
 - **Contraplano y sobre el hombro respetan el eje.** Si en el clip anterior A miraba a la derecha, en el
-  contraplano B mira a la izquierda. Escríbelo en la descripción (*«@b a la izquierda del cuadro, mirando
-  a la derecha»*).
+  contraplano B mira a la izquierda. Lo fija `state.view.left_to_right` y la mirada en la descripción
+  (*«@b mira hacia @a, a su izquierda»*). El contraplano no es una clave de `framing`: es elegir la cámara
+  opuesta de la escena (en la hoja, B frente a A y D frente a C); desde ella el orden de izquierda a
+  derecha se invierte, y el QA avisa si no lo pones así.
 - **El plano subjetivo no muestra a quien mira.** Como mucho, se ven sus manos. En un subjetivo no
   escribas al personaje en el cuadro.
-- **Picado y contrapicado son ángulos, no movimientos.** Van en la descripción. Si además la cámara se
+- **Picado y contrapicado son ángulos, no movimientos.** Van en `framing.angle`. Si además la cámara se
   mueve (*tilt up* para presentar a alguien que impone), el movimiento va en `camera_motion`.
 
 ## Cómo combinar los tres
 
-Orden en la descripción: **tamaño → ángulo → quién y dónde**. Después, el movimiento en su campo.
+Tamaño y ángulo en `framing`; quién y dónde en la descripción; el movimiento en `camera_motion`.
 
-| Intención | Tamaño + ángulo (descripción) | Movimiento (`camera_motion`) |
+| Intención | Tamaño + ángulo (`framing`) | Movimiento (`camera_motion`) |
 |---|---|---|
 | Presentar al antagonista | Plano americano en contrapicado | `tilt_up` lento, o `static` |
 | La frase clave de un diálogo | Plano medio corto, tres cuartos, a la altura de los ojos | `dolly_in` muy lento, o `static` |
@@ -121,9 +126,12 @@ Orden en la descripción: **tamaño → ángulo → quién y dónde**. Después,
 
 Errores típicos:
 
-- Solo el término (*«primer plano»*) sin decir qué se ve. Añade la geometría: *«primer plano, la cara
-  llena el cuadro»*.
+- El encuadre escrito en la descripción en lugar de en `framing` (o en los dos con palabras distintas).
 - Un tamaño en la descripción y otro distinto en el *End* de la cámara o en el «así termina» sin un
   movimiento que lo explique.
 - Dos personajes que hablan en un primer plano: no caben.
-- Todos los clips del episodio con el mismo tamaño y el mismo ángulo: el episodio se vuelve plano.
+- Todos los clips de una escena con el mismo tamaño: el episodio se vuelve plano. El QA avisa.
+- Una escena de 3 o más planos sin ningún plano abierto (general o entero): nadie sabe dónde está cada
+  uno. El QA avisa.
+- Un corte entre dos planos de la misma cámara con el mismo tamaño y ángulo: parece un salto de montaje.
+  Cambia el tamaño, el ángulo o la cámara. El QA avisa.

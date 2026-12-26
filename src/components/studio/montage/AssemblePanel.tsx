@@ -52,7 +52,8 @@ export function AssemblePanel({ node }: { node: StoryNode }) {
   const shots = graph.shots.filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
   const withClip = shots.filter((s) => s.clip_video_url).length;
   const kit = graph.series.music_spec;
-  const montage = node.montage;
+  // Los efectos «solo doblaje» no suenan en el original: no cuentan como sonido pendiente de este montaje.
+  const montage = node.montage ? { ...node.montage, ambience: node.montage.ambience.filter((a) => !a.dub_only) } : node.montage;
   const pending = montage ? [...montage.narration, ...montage.ambience, ...montage.music].filter((x) => !x.asset).length : null;
   const estimate = montage && pending ? estimateMontageAudioCost(montage).total_cost_usd : 0;
 
@@ -71,7 +72,8 @@ export function AssemblePanel({ node }: { node: StoryNode }) {
 
   // Montaje en curso (o el último): el render final y los audios de los que depende (polling del store).
   const render = jobs
-    .filter((j) => j.node_id === node.id && j.kind === "merge" && (j.payload as { mode?: string } | null)?.mode === "final")
+    // Solo el original: los montajes de un doblaje llevan `payload.lang` (ver DubAssemblePanel).
+    .filter((j) => j.node_id === node.id && j.kind === "merge" && (j.payload as { mode?: string } | null)?.mode === "final" && !(j.payload as { lang?: string } | null)?.lang)
     .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
   const renderActive = !!render && isActiveJobStatus(render.status);
   const renderFailed = !!render && (render.status === "failed" || render.status === "canceled");

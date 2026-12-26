@@ -21,7 +21,7 @@ function stripCostLine(message: string): string {
  * Diálogo de confirmación de una tool con coste/avisos/varias opciones (ver `ToolOutcome` en
  * `src/lib/director/tool-groups/shared.ts` y el flujo en `src/lib/tools-client.ts`). Lo dispara
  * `useStudio().runTool(name, input)` cuando la tool devuelve `needs_confirmation`. Cada botón es una
- * opción de la tool (p. ej. «Validar storyboard y generar»); «Cancelar» siempre está disponible.
+ * opción de la tool (p. ej. «Generar episodio»); «Cancelar» siempre está disponible.
  * El coste va arriba y grande: nadie debería gastar sin verlo.
  */
 export function ToolConfirmDialog() {

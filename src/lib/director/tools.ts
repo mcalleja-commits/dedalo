@@ -18,8 +18,11 @@ import { SHOT_TOOLS } from "./tool-groups/shots";
 import { TAKE_TOOLS } from "./tool-groups/takes";
 import { MUSIC_TOOLS } from "./tool-groups/music";
 import { MONTAGE_TOOLS } from "./tool-groups/montage";
+import { DUB_TOOLS } from "./tool-groups/dub";
+import { LOCALIZATION_TOOLS } from "./tool-groups/localization";
 import { SHARE_TOOLS } from "./tool-groups/share";
 import { JOBS_TOOLS } from "./tool-groups/jobs";
+import { SCENE_CONTINUITY_TOOLS, STORYBOARD_IMAGE_TOOLS } from "./tool-groups/storyboard";
 
 export type { ToolContext, ToolDef } from "./tool-groups/shared";
 import { RETIRED_TOOLS } from "./retired-tools";
@@ -39,9 +42,13 @@ export const TOOLS: ToolDef[] = [
   ...PRODUCTION_TOOLS,
   ...COVER_TOOLS,
   ...SHOT_TOOLS,
+  ...SCENE_CONTINUITY_TOOLS,
+  ...STORYBOARD_IMAGE_TOOLS,
   ...TAKE_TOOLS,
   ...MUSIC_TOOLS,
   ...MONTAGE_TOOLS,
+  ...DUB_TOOLS,
+  ...LOCALIZATION_TOOLS,
   ...SHARE_TOOLS,
   ...JOBS_TOOLS,
 ];

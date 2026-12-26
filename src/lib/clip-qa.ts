@@ -18,11 +18,12 @@ import { promises as fs } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawn } from "child_process";
-import type { TakeReview, TakeFinding, Shot, DialogueLine, SeriesGraph } from "@/lib/types";
+import type { TakeReview, TakeFinding, Shot, DialogueLine, SeriesGraph, ProductionSettings } from "@/lib/types";
 import { runOneShot, type OneShotBlock } from "@/lib/director/llm";
 import { previousShotInNode } from "@/lib/continuity-check";
 import { alignLineTimings } from "@/lib/r2v/compiler";
 import { characterLookSheet, characterRefImage, shotLooksFor } from "@/lib/production";
+import { sceneSetupFor, stateChecklist, storyboardActive, type ChecklistItem } from "@/lib/storyboard/state";
 
 /**
  * Extrae fotogramas del clip en los momentos clave: inicio (0 s), cada punto de entrada de un tramo de la
@@ -423,6 +424,9 @@ export async function detectMotionDefects(clipUrl: string, options?: {
  * - Texto visible que no debería aparecer.
  * - Duplicados de personas u objetos.
  *
+ * Con storyboard visual (`storyboardReviewPlan`), en la MISMA llamada: la lista de comprobación punto por
+ * punto y el fotograma aprobado del plano (frente al primer fotograma del clip).
+ *
  * Devuelve hallazgos o null si falla (nunca bloquea la generación por un fallo del revisor).
  */
 export async function reviewClipWithVision(opts: {
@@ -430,11 +434,48 @@ export async function reviewClipWithVision(opts: {
   shot: Shot;
   lines: DialogueLine[];
   graph: SeriesGraph;
+  /** Inyectable en tests (por defecto, `runOneShot`; con él no se mira DEDALO_LLM). */
+  llm?: typeof runOneShot;
+  /** Inyectable en tests (por defecto, descarga/lee la imagen). */
+  loadImage?: ImageLoader;
 }): Promise<VisionResult | null> {
-  const { frames, shot, lines, graph } = opts;
-  if (!["bedrock", "anthropic"].includes((process.env.DEDALO_LLM || "demo").toLowerCase())) return null;
+  if (!opts.llm && !["bedrock", "anthropic"].includes((process.env.DEDALO_LLM || "demo").toLowerCase())) return null;
+  const llm = opts.llm ?? runOneShot;
 
   try {
+    const plan = storyboardReviewPlan(opts.shot, opts.graph);
+    const req = await buildVisionRequest({ ...opts, plan }, opts.loadImage ?? imageBlock);
+    const result = await llm({ system: req.system, content: req.content, maxTokens: req.maxTokens, effort: "low" });
+    if (!result) return null;
+    const parsed = parseVisionAnswer(result.text, plan);
+    if (!parsed) return null;
+    // El veredicto final lo decide `reviewTake` con TODOS los hallazgos (movimiento + visión).
+    return { ...parsed, model: result.model, costUsd: result.costUsd };
+  } catch {
+    return null;
+  }
+}
+
+/** Carga una imagen (URL o ruta local) como bloque para el modelo; null si no se puede. */
+export type ImageLoader = (urlOrPath: string, isLocal?: boolean) => Promise<OneShotBlock | null>;
+
+/**
+ * Petición al modelo de visión (system + contenido). Sin storyboard es exactamente la de siempre; con él
+ * añade el fotograma aprobado (en lugar del último fotograma del clip anterior: el plan manda), la lista de
+ * comprobación y su formato de respuesta.
+ */
+export async function buildVisionRequest(
+  opts: {
+    frames: Array<{ at_seconds: number; path: string }>;
+    shot: Shot;
+    lines: DialogueLine[];
+    graph: SeriesGraph;
+    plan: StoryboardReviewPlan | null;
+  },
+  loadImage: ImageLoader = imageBlock,
+): Promise<{ system: string; content: OneShotBlock[]; maxTokens: number }> {
+  const { frames, shot, lines, graph, plan } = opts;
+  {
     const content: OneShotBlock[] = [];
 
     // 1. Hojas de referencia de los personajes que aparecen (como mucho 6).
@@ -447,7 +488,7 @@ export async function reviewClipWithVision(opts: {
       const look = shotLooksFor(shot, c!.id)[0] ?? null;
       const sheet = (look ? characterLookSheet(c!, look) : null) ?? characterRefImage(c!) ?? c!.portrait_url ?? c!.base_image_url;
       if (sheet) {
-        const img = await imageBlock(sheet);
+        const img = await loadImage(sheet);
         if (img) content.push({ type: "text", text: `[Character reference] ${c!.name}:` }, img);
       }
     }
@@ -461,17 +502,29 @@ export async function reviewClipWithVision(opts: {
     for (const p of props) {
       const ref = p.image_url || p.sheet_url;
       if (!ref) continue;
-      const img = await imageBlock(ref);
+      const img = await loadImage(ref);
       const notes = [p.shape_size, p.distinctive_trait].filter(Boolean).join(" ");
       if (img) content.push({ type: "text", text: `[Prop reference] ${p.name}${notes ? ` — ${notes}` : ""}:` }, img);
     }
 
-    // 1c. Último fotograma del clip anterior de la MISMA escena (o encadenado): el corte cambia la cámara,
+    // 1c. Storyboard visual (casos B/C): el fotograma APROBADO del plano, contra el que se mide el primer
+    // fotograma del clip. Sustituye al último del clip anterior (el plan manda, no el clip vecino): misma
+    // cantidad de imágenes, mismo coste.
+    let keyframeShown = false;
+    if (plan?.keyframeUrl) {
+      const img = await loadImage(plan.keyframeUrl);
+      if (img) {
+        content.push({ type: "text", text: "[Approved storyboard frame] (the clip's FIRST frame must match this composition: framing, positions, set layout, wardrobe, accessories):" }, img);
+        keyframeShown = true;
+      }
+    }
+
+    // 1d. Último fotograma del clip anterior de la MISMA escena (o encadenado): el corte cambia la cámara,
     // no el estado (vestuario, gafas, objetos en la mano). 23-12-2026: las gafas cambiaban de clip a clip.
-    const prev = previousShotInNode(shot, graph.shots);
+    const prev = keyframeShown ? null : previousShotInNode(shot, graph.shots);
     const sameScene = !!prev && ((shot.transition ?? "continue") === "continue" || (!!shot.scene_id && prev.scene_id === shot.scene_id));
     if (prev && sameScene && prev.last_frame_url) {
-      const img = await imageBlock(prev.last_frame_url);
+      const img = await loadImage(prev.last_frame_url);
       if (img) {
         const how = (shot.transition ?? "continue") === "continue" ? "continuous: this clip should open on it" : "a camera cut within the same scene";
         content.push({ type: "text", text: `[Previous clip, last frame] (${how}):` }, img);
@@ -480,7 +533,7 @@ export async function reviewClipWithVision(opts: {
 
     // 2. Fotogramas del clip.
     for (const f of frames) {
-      const img = await imageBlock(f.path, true);
+      const img = await loadImage(f.path, true);
       if (img) content.push({ type: "text", text: `[Clip frame at ${f.at_seconds.toFixed(1)} s]:` }, img);
     }
 
@@ -507,17 +560,26 @@ export async function reviewClipWithVision(opts: {
     }
     content.push({ type: "text", text: scriptLines.join("\n") });
 
+    // 3b. Storyboard visual: lista de comprobación punto por punto (clave + qué tiene que verse).
+    const items = plan ? plan.items.filter((i) => i.check !== "keyframe" || keyframeShown) : [];
+    if (items.length) {
+      content.push({
+        type: "text",
+        text: ["**Storyboard checklist** (answer EVERY check by its key, in the \"checklist\" array):", ...items.map((i) => `- \`${i.check}\`: ${i.expected}`)].join("\n"),
+      });
+    }
+
     // 4. Revisión con LLM.
     const system = `You review the generated video clip against its script. The clip is shown as extracted frames at key moments (start, timeline beats, end). Check:
 - Character identity (face, hair, outfit) vs. reference sheets.
 - Plot objects vs. their [Prop reference] images (shape, material, engraving). Judge an object ONLY against its own prop reference, never against how it looks small in a character sheet.
-- Action: does each frame match what the script says happens at that time?
+- Action: does each frame match what the script says happens at that time? Timing is approximate: if the action happens but up to about 1.5 s early or late, it is a warning, not a blocker. It is a blocker when the action does not happen, happens in a different way, or breaks the story (someone who should come in is already there, the wrong person does it).
 - Initial states (crown worn, sword sheathed…): are they visible at the start as stated?
 - Visible text artifacts (logos, watermarks, unreadable text that should not be there).
 - Duplicated characters or objects (the same person appears twice, two crowns when there should be one).
 - Extra people not in the script, and stray hands or arms that do not clearly belong to a visible character (they suggest someone hidden behind or beside them): blocker, kind "extra_people".
 - Removable accessories (goggles over the eyes / pushed up / hanging at the neck, masks, helmets, hats): their position must stay the same in every frame unless the timeline has a hand move them. A change without that action is a blocker, kind "continuity". Look at the eyes: if eyes and eyebrows are uncovered, the goggles are not over the eyes.
-- Objects and set pieces that vanish or appear: anything clearly visible in one frame (a magnifier on an arm, a lamp, a cup, a tool, a prop the script names) that is gone in a later frame while that part of the set is still in view, or that pops up from nowhere, with no action in the timeline moving it: blocker, kind "continuity". Say what it is and between which seconds it goes.
+- Objects and set pieces that vanish or appear: anything clearly visible in one frame that is gone in a later frame while that part of the set is still in view, or that pops up from nowhere, with no action in the timeline moving it, kind "continuity". Say what it is and between which seconds it goes. It is a blocker only for a prop the script names, anything in a character's hands, or a big piece of the set (a window, a door, a wall, a piece of furniture); small set dressing (a magnifier, a cup, a loose tool) is a warning.
 - Hidden cuts: the script is one continuous shot; if the camera angle or framing jumps between consecutive frames (not a smooth camera move), it is a blocker, kind "continuity". The frames are seconds apart: when the script has a **Camera move** (dolly in, pull back, crane), the framing tightening or widening along that move is expected, not a cut. Only report a hidden cut when the camera side, the angle or the layout of the set changes in a way that move cannot explain.
 - If a [Previous clip, last frame] is given: the first frame must keep the same wardrobe and accessory state (and, for a continuous clip, the same pose and framing). Any mismatch is a blocker, kind "continuity". The script text may be wrong: judge what the images show.
 
@@ -529,42 +591,181 @@ Answer ONLY with one JSON object, no prose, no code fences:
 - at_seconds: frame time where the issue is visible (optional).
 Return [] when there are no issues.`;
 
-    const result = await runOneShot({
-      system,
-      content,
-      maxTokens: 2000,
-      effort: "low",
-    });
-
-    if (!result) return null;
-    const json = parseJsonObject(result.text);
-    const meta = { model: result.model, costUsd: result.costUsd };
-    if (!json) return null;
-
-    const findingsRaw = (json.findings as Array<Record<string, unknown>>) ?? [];
-    const findings: TakeFinding[] = findingsRaw.map((f) => ({
-      severity: (f.severity === "blocker" || f.severity === "warning") ? f.severity as "blocker" | "warning" : "warning",
-      kind: (f.kind as string) ?? "script_mismatch",
-      message: (f.message as string) ?? "Unknown issue.",
-      at_seconds: typeof f.at_seconds === "number" ? f.at_seconds : undefined,
-    }));
-
-    // El veredicto final lo decide `reviewTake` con TODOS los hallazgos (movimiento + visión).
-    return { findings, ...meta };
-  } catch {
-    return null;
+    if (!items.length) return { system, content, maxTokens: 2000 };
+    return { system: system + STORYBOARD_CHECKLIST_SYSTEM, content, maxTokens: 3500 };
   }
 }
+
+/** Instrucciones de la lista de comprobación del storyboard (se añaden al system de la revisión). */
+const STORYBOARD_CHECKLIST_SYSTEM = `
+
+STORYBOARD CHECKLIST. This shot has an approved plan: the user message ends with a **Storyboard checklist**, one check per line as \`key\`: what must be seen. Judge EVERY check against the images:
+- \`keyframe\`: compare the [Approved storyboard frame] with the [Clip frame at 0.0 s]: same framing, camera side, character positions and set layout. Small differences in pose or expression are fine.
+- identity, wardrobe (look), accessories, injuries, hands, props: as stated, in EVERY frame (not just the first) unless the timeline has an action that changes it.
+- \`layout\` and \`lighting\`: the set pieces stay where the plan puts them, nothing that is not in the plan appears (no extra furniture or objects), and the light does not change.
+- \`view\`: judge it on the [Clip frame at 0.0 s] (and that nobody swaps sides without moving on screen): what is in front, in the middle and at the back as seen from the camera, and the left-to-right order of the people. A piece of furniture in front of the characters when the plan puts it behind them is a failure.
+- \`forbidden:N\`: the forbidden change must NOT happen in any frame.
+Add a "checklist" key to the same JSON object:
+"checklist": [{"check": "<key exactly as given>", "ok": true|false, "at_seconds"?: number, "note"?: string, "severe"?: true}]
+- One entry per check, ALL of them, in the given order. If a check cannot be judged from the frames (the character is off screen, the hand is not visible), set ok to true only if nothing contradicts it, and say so in note.
+- at_seconds: the first frame time where the failure is visible. note (Spanish, a few words): what is seen instead, e.g. "desaparecen", "en la mano izquierda", "la ventana pasa a la izquierda".
+- severe: only for a hands, prop, lighting, layout or keyframe failure that is gross (another object, another set, night turned into day, a window or door that moves to another wall or vanishes). A small missing object of the set is not severe.
+- Do NOT repeat a checklist failure in "findings": "findings" is only for issues the checklist does not cover.`;
 
 /** Resultado de la revisión con visión: hallazgos y lo que costó de verdad. */
 export interface VisionResult {
   findings: TakeFinding[];
+  /** Storyboard visual: resultado punto por punto (solo los puntos que el revisor contestó). */
+  checklist?: NonNullable<TakeReview["checklist"]>;
   model: string;
   costUsd: number;
 }
 
+/**
+ * Plan de la revisión por puntos: la lista de `stateChecklist` del plano (estado, decorado, cámara y qué queda
+ * delante y detrás) y, solo con storyboard visual, su fotograma aprobado. null = plano sin `state`.
+ */
+export interface StoryboardReviewPlan {
+  items: ChecklistItem[];
+  keyframeUrl: string | null;
+}
+
+export function storyboardReviewPlan(shot: Shot, graph: Pick<SeriesGraph, "series" | "nodes">): StoryboardReviewPlan | null {
+  // Desde el 26-12-2026 va siempre que el plano tenga estado (la disposición de la escena se fija por texto);
+  // el punto `keyframe` solo sale con el storyboard visual (fotograma aprobado).
+  if (!shot.state) return null;
+  const node = graph.nodes.find((n) => n.id === shot.node_id) ?? null;
+  const sbOn = storyboardActive(graph.series.production_settings);
+  const items = stateChecklist(shot, sceneSetupFor(node, shot.scene_id)).filter((i) => sbOn || i.check !== "keyframe");
+  if (!items.length) return null;
+  const keyframeUrl = items.some((i) => i.check === "keyframe") ? shot.keyframe?.url ?? null : null;
+  return { items, keyframeUrl };
+}
+
+/** Categoría de un punto: "accessory:@elian:0" → "accessory". */
+function checkCategory(check: string): string {
+  const c = check.split(":")[0];
+  return c === "accessories" ? "accessory" : c === "injuries" ? "injury" : c;
+}
+
+/** Identidad, vestuario, accesorios, heridas, prohibiciones y vista (quién y qué a cada lado): fallo = rehacer. Lo demás, aviso. */
+// «layout» (distribución del decorado) es aviso salvo fallo grave (`severe`): una lupa que falta no es motivo de
+// rehacer la toma (prueba del 26-12-2026); una ventana que cambia de pared sí.
+const BLOCKER_CHECKS = new Set(["identity", "look", "accessory", "injury", "forbidden", "view"]);
+
+export function checkSeverity(check: string, severe = false): "blocker" | "warning" {
+  return BLOCKER_CHECKS.has(checkCategory(check)) || severe ? "blocker" : "warning";
+}
+
+const secs = (n: number) => n.toFixed(1).replace(".", ",");
+
+/** Mensaje del hallazgo de un punto fallido: «@elian: gafas negras, puestas — desaparecen». */
+function checkFindingMessage(label: string, note: string | null | undefined): string {
+  return `${label} — ${note?.trim() || "no se cumple"}`;
+}
+
+/**
+ * Convierte la respuesta del revisor a la lista de comprobación en `checklist` + hallazgos. Tolera respuestas
+ * incompletas o mal formadas: un punto que no vuelve (o vuelve sin `ok` booleano) queda SIN COMPROBAR, nunca
+ * «ok», y se avisa de ellos en un único hallazgo (kind "unchecked").
+ */
+export function parseChecklistAnswer(raw: unknown, items: ChecklistItem[]): {
+  checklist: NonNullable<TakeReview["checklist"]>;
+  findings: TakeFinding[];
+  unchecked: ChecklistItem[];
+} {
+  const byKey = new Map<string, Record<string, unknown>>();
+  const keyOf = (s: string) => s.trim().replace(/^`|`$/g, "").toLowerCase();
+  for (const e of Array.isArray(raw) ? raw : []) {
+    if (!e || typeof e !== "object" || typeof (e as Record<string, unknown>).check !== "string") continue;
+    const k = keyOf((e as Record<string, string>).check);
+    if (!byKey.has(k)) byKey.set(k, e as Record<string, unknown>);
+  }
+  const checklist: NonNullable<TakeReview["checklist"]> = [];
+  const findings: TakeFinding[] = [];
+  const unchecked: ChecklistItem[] = [];
+  for (const item of items) {
+    const e = byKey.get(keyOf(item.check));
+    const ok = e?.ok === true || e?.ok === "true" ? true : e?.ok === false || e?.ok === "false" ? false : null;
+    if (!e || ok === null) {
+      unchecked.push(item);
+      continue;
+    }
+    const at = typeof e.at_seconds === "number" ? e.at_seconds : typeof e.at_seconds === "string" ? parseFloat(e.at_seconds) : NaN;
+    const at_seconds = Number.isFinite(at) && at >= 0 ? Math.round(at * 10) / 10 : null;
+    const note = typeof e.note === "string" && e.note.trim() ? e.note.trim().slice(0, 200) : null;
+    checklist.push({ check: item.check, label: item.label, ok, at_seconds, note });
+    if (!ok) {
+      findings.push({
+        severity: checkSeverity(item.check, e.severe === true),
+        check: item.check,
+        kind: checkCategory(item.check) === "identity" ? "identity" : "continuity",
+        message: checkFindingMessage(item.label, note),
+        at_seconds,
+      });
+    }
+  }
+  if (unchecked.length) {
+    findings.push({
+      severity: "warning",
+      check: null,
+      kind: "unchecked",
+      message: `El revisor no comprobó ${unchecked.length} punto(s) del storyboard: ${unchecked.map((i) => i.label).join("; ")}. Míralos en el clip.`,
+    });
+  }
+  return { checklist, findings, unchecked };
+}
+
+/** Hallazgos generales de la respuesta del revisor (null si `findings` no es una lista). */
+function parseFindings(raw: unknown): TakeFinding[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) return null;
+  return (raw as Array<Record<string, unknown>>).filter((f) => f && typeof f === "object").map((f) => ({
+    severity: (f.severity === "blocker" || f.severity === "warning") ? f.severity as "blocker" | "warning" : "warning",
+    kind: (f.kind as string) ?? "script_mismatch",
+    message: (f.message as string) ?? "Unknown issue.",
+    at_seconds: typeof f.at_seconds === "number" ? f.at_seconds : undefined,
+  }));
+}
+
+/**
+ * Respuesta del revisor → hallazgos (y `checklist` con storyboard). null si no se puede leer (la revisión
+ * sigue solo con las comprobaciones fijas). Con storyboard, si el JSON llega cortado (se acabaron los
+ * tokens), se rescatan los objetos sueltos que sí se leen.
+ */
+export function parseVisionAnswer(text: string, plan: StoryboardReviewPlan | null): Omit<VisionResult, "model" | "costUsd"> | null {
+  const json = parseJsonObject(text);
+  if (!plan) {
+    if (!json) return null;
+    const findings = parseFindings(json.findings);
+    return findings ? { findings } : null;
+  }
+  let rawFindings: unknown;
+  let rawChecklist: unknown;
+  if (json) {
+    rawFindings = json.findings;
+    rawChecklist = json.checklist;
+  } else {
+    // Rescate: objetos planos `{…}` del texto (los de la lista llevan "check" y "ok"; los hallazgos, "message").
+    const objs = [...text.matchAll(/\{[^{}]*\}/g)]
+      .map((m) => { try { return JSON.parse(m[0]) as unknown; } catch { return null; } })
+      .filter((o): o is Record<string, unknown> => !!o && typeof o === "object" && !Array.isArray(o));
+    if (!objs.length) return null;
+    rawChecklist = objs.filter((o) => typeof o.check === "string" && "ok" in o);
+    rawFindings = objs.filter((o) => !("ok" in o) && typeof o.message === "string");
+  }
+  // Un hallazgo general que el modelo ata a un punto de la lista ya va como punto: no se duplica.
+  const keys = new Set(plan.items.map((i) => i.check));
+  const generalRaw = Array.isArray(rawFindings)
+    ? rawFindings.filter((f) => !(f && typeof f === "object" && typeof (f as Record<string, unknown>).check === "string" && keys.has((f as Record<string, string>).check)))
+    : rawFindings;
+  const general = parseFindings(generalRaw) ?? [];
+  const parsed = parseChecklistAnswer(rawChecklist, plan.items);
+  return { findings: [...parsed.findings, ...general], checklist: parsed.checklist };
+}
+
 /** Descarga una imagen (URL o path local) y la devuelve como bloque base64 (null si falla). */
-async function imageBlock(urlOrPath: string, isLocal = false): Promise<OneShotBlock | null> {
+export async function imageBlock(urlOrPath: string, isLocal = false): Promise<OneShotBlock | null> {
   try {
     let buf: Buffer;
     if (isLocal) {
@@ -585,7 +786,7 @@ async function imageBlock(urlOrPath: string, isLocal = false): Promise<OneShotBl
 }
 
 /** Saca el primer objeto JSON del texto (tolera vallas de código o texto alrededor). */
-function parseJsonObject(text: string): Record<string, unknown> | null {
+export function parseJsonObject(text: string): Record<string, unknown> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
@@ -630,8 +831,7 @@ export async function reviewTake(opts: {
   if (visionResult) findings.push(...visionResult.findings);
 
   // 4. Veredicto: "ok" si no hay bloqueadores, "retake" si los hay, "accept_with_notes" si solo warnings.
-  const hasBlockers = findings.some((f) => f.severity === "blocker");
-  const verdict = hasBlockers ? "retake" : findings.length === 0 ? "ok" : "accept_with_notes";
+  const verdict = takeVerdict(findings);
 
   // 5. Diagnóstico en el 3.º intento fallido.
   let diagnosis: string | null = null;
@@ -647,11 +847,93 @@ export async function reviewTake(opts: {
     findings,
     diagnosis,
     frames: frames.map((f) => ({ at_seconds: f.at_seconds, url: undefined })), // No guardamos las rutas locales.
+    // Storyboard visual: el resultado punto por punto (solo si el revisor lo contestó).
+    ...(visionResult?.checklist ? { checklist: visionResult.checklist } : {}),
     // Sin visión (LLM en modo demo o fallo), la revisión es solo de movimiento: sin modelo ni coste.
     model: visionResult?.model ?? null,
     cost_usd: visionResult?.costUsd ?? 0,
     checked_at: new Date().toISOString(),
   };
+}
+
+/** Veredicto de una toma: algún bloqueo → "retake"; solo avisos → "accept_with_notes"; nada → "ok". */
+export function takeVerdict(findings: TakeFinding[]): TakeReview["verdict"] {
+  if (findings.some((f) => f.severity === "blocker")) return "retake";
+  return findings.length === 0 ? "ok" : "accept_with_notes";
+}
+
+const VERDICT_REPORT: Record<TakeReview["verdict"], string> = {
+  ok: "OK",
+  retake: "RECHAZADO",
+  accept_with_notes: "ACEPTABLE CON NOTAS",
+};
+
+/** Corrección propuesta para un punto fallido (qué tocar en el plano antes de repetirlo). */
+function checkFix(check: string, label: string): string {
+  const ref = check.split(":")[1] ?? "";
+  switch (checkCategory(check)) {
+    case "keyframe":
+      return "No arranca como el fotograma aprobado: comprueba que la descripción y el movimiento de cámara no piden otro encuadre; si el fotograma ya no vale, rehazlo en el storyboard.";
+    case "identity":
+      return `Identidad de ${ref}: que su ficha vaya como referencia y sea neutra; si se repite, prueba otro modelo.`;
+    case "look":
+      return `Vestuario de ${ref}: adjunta la hoja de ese vestuario (wardrobe_looks del plano) y que el estado lo nombre.`;
+    case "accessory":
+    case "injury":
+      return `${label} — déjalo en el estado del plano («durante todo el plano») y que ninguna acción del timeline lo toque.`;
+    case "hand":
+      return `${label} — di en el timeline qué lleva esa mano y no la cambies sin una acción que lo explique.`;
+    case "prop":
+      return `${label} — pon el objeto como referencia del plano y su estado en el estado del plano.`;
+    case "layout":
+      return "Distribución del decorado: que la descripción no recoloque el decorado; si el fotograma aprobado lo muestra bien, el clip debe arrancar de él.";
+    case "lighting":
+      return "Luz: repite la luz de la escena en la descripción y no pidas cambios de luz en el plano.";
+    case "forbidden":
+      return `${label} — quita de la descripción y del timeline lo que lleva a ello.`;
+    default:
+      return `${label} — revísalo en el plano.`;
+  }
+}
+
+/**
+ * Informe de la revisión por puntos del storyboard visual para el Director (review_take y el aviso
+ * automático), p. ej.:
+ *
+ *   Clip 12 · RECHAZADO
+ *   ✔ Identidad de @elian   ✔ Vestuario de @elian   ✘ @elian: gafas negras, puestas (desaparecen en 4,2 s)
+ *
+ * más los demás hallazgos y las correcciones propuestas. "" si la revisión no tiene lista de comprobación.
+ */
+export function takeReviewReport(review: Pick<TakeReview, "verdict" | "findings" | "checklist">, shot: Pick<Shot, "order_index">): string {
+  const list = review.checklist ?? [];
+  if (!list.length) return "";
+  const mark = (c: (typeof list)[number]) => {
+    if (c.ok) return `✔ ${c.label}`;
+    const detail = [c.note, c.at_seconds != null ? `${c.note ? "en " : ""}${secs(c.at_seconds)} s` : null].filter(Boolean).join(" ");
+    return `✘ ${c.label}${detail ? ` (${detail})` : ""}`;
+  };
+  // Una fila por sujeto: plano y decorado, cada personaje, objetos, prohibiciones.
+  const groupOf = (check: string) => {
+    const cat = checkCategory(check);
+    if (["identity", "look", "accessory", "injury", "hand"].includes(cat)) return `char:${check.split(":")[1] ?? ""}`;
+    return cat === "prop" || cat === "forbidden" ? cat : "set";
+  };
+  const groups = new Map<string, string[]>();
+  for (const c of list) groups.set(groupOf(c.check), [...(groups.get(groupOf(c.check)) ?? []), mark(c)]);
+  const rows = [...groups.values()].map((g) => g.join("   "));
+  const out = [`Clip ${shot.order_index + 1} · ${VERDICT_REPORT[review.verdict]}`, ...rows];
+  const others = review.findings.filter((f) => !f.check);
+  if (others.length) {
+    out.push("", "Otros hallazgos:");
+    for (const f of others) out.push(`${f.severity === "blocker" ? "🔴" : "⚠️"} ${f.message}${f.at_seconds ? ` (${secs(f.at_seconds)} s)` : ""}`);
+  }
+  const fixes = [...new Set(list.filter((c) => !c.ok).map((c) => checkFix(c.check, c.label)))];
+  if (fixes.length) {
+    out.push("", "Correcciones propuestas:", ...fixes.map((f) => `- ${f}`));
+    if (review.verdict === "retake") out.push("- Repite solo este plano: los demás no dependen de él, salvo los que lo continúan sin corte.");
+  }
+  return out.join("\n");
 }
 
 /**
@@ -745,15 +1027,35 @@ export async function reviewAndStoreTake(opts: {
   return review;
 }
 
+/** ¿Se generan los clips en orden estricto (1 → 2 → … también entre escenas)? Por defecto sí. */
+export function strictGenerationOrder(ps: Pick<ProductionSettings, "generation_order"> | null | undefined): boolean {
+  return ps?.generation_order !== "by_scene";
+}
+
 /**
- * ¿Está parada la escena antes de este plano? Sí si el plano ANTERIOR de la misma escena tiene clip, su última
- * revisión (de ese mismo clip) pide rehacerlo y nadie lo ha aprobado. Devuelve el mensaje de bloqueo o null.
+ * ¿Está parada la escena antes de este plano? Sí si el plano ANTERIOR (de la misma escena; con orden estricto,
+ * el anterior del episodio aunque sea de otra) tiene clip, su última revisión (de ese mismo clip) pide
+ * rehacerlo y nadie lo ha aprobado. También si el anterior está pendiente de rehacer (`clip_stale`): su clip
+ * viejo y su revisión vieja no sirven para juzgar (25-12-2026: el plano 3 se paró por la revisión de ayer del
+ * plano 2, que se estaba rehaciendo). Devuelve el mensaje de bloqueo o null.
  */
-export function sceneStopFor(shot: Shot, graph: Pick<SeriesGraph, "shots">): string | null {
+export function sceneStopFor(shot: Shot, graph: Pick<SeriesGraph, "shots">, opts: { strict?: boolean } = {}): string | null {
   const prev = previousShotInNode(shot, graph.shots as Shot[]);
-  if (!prev || !prev.clip_video_url) return null;
-  if (shot.scene_id && prev.scene_id && shot.scene_id !== prev.scene_id) return null;
+  if (!prev) return null;
+  if (!prev.clip_video_url) {
+    // Orden estricto: no se rueda un plano si el anterior no tiene clip todavía (falló o no se ha lanzado).
+    return opts.strict
+      ? `Rodaje parado: el plano ${prev.order_index + 1} aún no tiene clip y los clips se generan en orden. Genera antes el plano ${prev.order_index + 1}.`
+      : null;
+  }
+  if (!opts.strict && shot.scene_id && prev.scene_id && shot.scene_id !== prev.scene_id) return null;
   if (prev.approved_at) return null;
+  if (prev.clip_stale) {
+    return (
+      `Escena parada: el plano ${prev.order_index + 1} está pendiente de rehacer y este parte de él. ` +
+      `Genera antes el plano ${prev.order_index + 1} (o apruébalo tal cual con approve_shots) y vuelve a generar este.`
+    );
+  }
   const review = (prev.take_reviews ?? []).filter((r) => r.clip_url === prev.clip_video_url).pop();
   if (!review || review.verdict !== "retake") return null;
   const blockers = review.findings.filter((f) => f.severity === "blocker").map((f) => f.message);

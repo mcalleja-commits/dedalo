@@ -237,6 +237,27 @@ console.log("voice-sync: OK");
   console.log("✓ varias frases en un mismo tramo: palabra a palabra, en orden y sin pisarse");
 }
 
+// ── Corte por las pausas reales (E1, clip 2, voz aislada, 24-12-2026): una frase lenta no se come la siguiente ──
+{
+  const m = base({
+    clips: [clip("a", 20), clip("b", 10)],
+    subtitles: [
+      { id: "s1", shot_id: "b", text: "Todo lo que fuimos tiene que caber aquí.", speaker: "Elian", from: 20, to: 30 },
+      { id: "s2", shot_id: "b", text: "¿Qué… soy?", speaker: "MATER", from: 20, to: 30 },
+      { id: "s3", shot_id: "b", text: "Eres nuestra memoria.", speaker: "Elian", from: 20, to: 30 },
+    ],
+  });
+  const voiced: [number, number][] = [[2.09, 4.133], [5.224, 5.317], [6.084, 6.536], [7.233, 8.51]];
+  const a = { has_audio: true, speech: [[2.09, 8.51]] as [number, number][], texts: ["Todo lo que fuimos tiene que caber aquí. ¿Qué soy? Eres nuestra memoria."], voiced };
+  const [x, y, z] = syncVoices(m, [{ has_audio: true, speech: [] }, a]).montage.subtitles;
+  const v = (s: { voice_from?: number | null; voice_to?: number | null }) => [+(s.voice_from! - 20).toFixed(2), +(s.voice_to! - 20).toFixed(2)];
+  assert.deepEqual(v(x), [2.09, 4.13], "1.ª frase = su trozo de voz");
+  assert.deepEqual(v(y), [5.22, 6.54], "«¿Qué… soy?» = sus dos trozos, con la pausa");
+  assert.deepEqual(v(z), [7.23, 8.51], "«Eres nuestra memoria» empieza con su voz, no antes");
+  assert.ok(y.to <= z.from && x.to <= y.from, "sin pisarse");
+  console.log("✓ el corte entre frases cae en las pausas reales de la voz");
+}
+
 // ── Una exclamación que el transcriptor deja vacía ocupa su hueco de voz entre las frases encontradas ──
 {
   const m = base({

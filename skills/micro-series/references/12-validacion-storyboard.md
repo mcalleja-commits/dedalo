@@ -8,8 +8,9 @@ regenerar (y a pagar otra vez).
 
 **Regla de oro:** después de `plan_shots` **nunca** se genera nada por iniciativa tuya. `generate_episode`
 y `generate_shot` solo se llaman cuando el usuario, **después de ver el coste**, pide expresamente
-producir. El sistema además lo bloquea: sin storyboard validado (`approve_storyboard`) y sin coste
-confirmado, esas tools se niegan.
+producir. El sistema además lo bloquea: sin coste confirmado, esas tools se niegan. Desde el 26-12-2026
+NO hay validación del storyboard (ni de fotogramas): el usuario revisa lo que quiera y, cuando pide rodar,
+se le enseña el coste y se genera.
 
 ## El orden, sin saltarse pasos (nuevo flujo desde el 21-12-2026)
 
@@ -38,9 +39,10 @@ Ver *Presentar el storyboard* abajo.
 
 Hasta que el usuario diga que no quiere más cambios. Ver *El bucle de cambios* abajo.
 
-### 5. Validación explícita del storyboard completo
+### 5. Sin validación del storyboard
 
-Si valida, `approve_storyboard`. Si pide cambios, vuelve al paso 4. Ver *La validación* abajo.
+Cuando el usuario no quiera más cambios o pida rodar, sigue al paso 6. No le pidas que valide el
+storyboard: lo único que se confirma antes de gastar es el coste.
 
 ### 6. Componer el resumen de cada episodio (opcional)
 
@@ -108,22 +110,9 @@ Cuida la coherencia en cadena: si cambias un personaje, revisa los clips donde s
 duración de un episodio, replanifica sus clips; si cambias una decisión, revisa los episodios a los
 que lleva.
 
-## La validación
-
-Cuando el usuario diga que no quiere más cambios, pregunta **explícitamente**:
-
-> ¿Validas el storyboard completo de la serie (guion, episodios y planificación de clips)?
-
-- «Sí, lo valido»
-- «Todavía quiero cambiar algo»
-
-Solo si responde que sí, llama a `approve_storyboard` con sus palabras en `user_confirmation`. Si pide
-cambios, vuelve al bucle. Cualquier modificación de contenido después de validar **anula la
-validación**: avisa al usuario y vuelve a pedirla al terminar los cambios.
-
 ## Producir
 
-Con el storyboard validado, el resumen de los episodios compuesto, la checklist pasada y el coste
+Con el resumen de los episodios compuesto, la checklist pasada y el coste
 presentado (desglose por episodio y total, con el modelo y la resolución), pregunta con
 `present_options`:
 
