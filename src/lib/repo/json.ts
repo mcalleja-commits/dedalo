@@ -768,7 +768,7 @@ export class JsonRepo implements Repo {
       last_frame_url: input.last_frame_url ?? null,
       last_frame_context: input.last_frame_context ?? null,
       axis: input.axis ?? null,
-      clip_kind: input.clip_kind ?? null,
+      clip_kind: input.clip_kind ?? "scene", // escena montada por defecto en todo plano nuevo
       timeline: input.timeline ?? null,
       sound: input.sound ?? null,
       on_screen_text: input.on_screen_text ?? null,

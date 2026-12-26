@@ -1037,8 +1037,9 @@ export interface Shot {
   /**
    * Tipo de clip: "scene" = ESCENA MONTADA (una generación con varios planos dentro: cada tramo de
    * `timeline` es un plano con su encuadre en `ShotBeat.shot`, y el modelo corta entre ellos); "shot" o
-   * null = plano a plano (una toma continua, sin cortes). Lo fija `plan_shots` según
-   * `production_settings.clip_unit`.
+   * null = plano a plano (una toma continua, sin cortes). Todo plano NUEVO nace "scene" (por defecto
+   * siempre, 26-12-2026); `plan_shots` usa "shot" solo si se pide o con `production_settings.clip_unit`
+   * "shot". null = planos anteriores a la escena montada.
    */
   clip_kind?: "scene" | "shot" | null;
   /**

@@ -544,7 +544,7 @@ export class MysqlRepo implements Repo {
       last_frame_url: i.last_frame_url ?? null,
       last_frame_context: i.last_frame_context ?? null,
       axis: i.axis ?? null, // 0021_shot_axis.sql
-      clip_kind: i.clip_kind ?? null, // 0022_shot_clip_kind.sql
+      clip_kind: i.clip_kind ?? "scene", // escena montada por defecto en todo plano nuevo // 0022_shot_clip_kind.sql
       timeline: i.timeline ? JSON.stringify(i.timeline) : null,
       sound: i.sound ?? null,
       on_screen_text: i.on_screen_text ?? null,

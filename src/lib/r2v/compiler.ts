@@ -431,7 +431,13 @@ export function compileShot(opts: {
   // Solo hay imagen de referencia de lo que la DESCRIPCIÓN nombra con @alias (decisión del 20-12-2026):
   // ni los personajes fijados en el plano sin nombrar, ni los de la escena, ni los del texto de las frases.
   // Excepción: la localización y los objetos fijados en el plano (ver `withShotLocation`).
-  const mentions = withShotLocation(graph, shot, extractMentions(shot.description ?? ""));
+  // Escena montada: también lo que nombran sus planos (`timeline[].shot`/`action`), porque alguien u algo
+  // puede salir solo en uno de ellos (el detalle del guante, la reacción de un tercero).
+  const mentionText =
+    shot.clip_kind === "scene"
+      ? [shot.description ?? "", ...(shot.timeline ?? []).flatMap((b) => [b.shot ?? "", b.action])].join("\n")
+      : (shot.description ?? "");
+  const mentions = withShotLocation(graph, shot, extractMentions(mentionText));
   const built = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
   // Start & end frame: solo los dos fotogramas (`image` + `last_frame`) y las voces; ninguna imagen de
   // referencia (fichas, localización, objetos). Los @alias quedan como nombres en el prompt y la falta de

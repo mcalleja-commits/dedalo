@@ -555,7 +555,10 @@ export const SHOT_TOOLS: ToolDef[] = [
         // Sincroniza las @menciones de la descripción con el inventario del plano: añaden personajes/
         // objetos que el guión nombra y no están en `characters`/`props`; `characters`/`props`/`location`
         // (explícitos) mandan siempre sobre lo que diga la descripción.
-        const mentionSync = syncMentionsIntoShot(sh.description, chars, locs, props, warnings, `Clip ${order + 1}`);
+        const kind: "scene" | "shot" = sh.clip_kind ?? (ps?.clip_unit === "shot" ? "shot" : "scene");
+        // Escena montada: también lo que nombran sus planos (alguien puede salir solo en uno).
+        const mentionText = kind === "scene" ? [sh.description, ...(sh.timeline ?? []).flatMap((b) => [b.shot ?? "", b.action])].join("\n") : sh.description;
+        const mentionSync = syncMentionsIntoShot(mentionText, chars, locs, props, warnings, `Clip ${order + 1}`);
         for (const id of mentionSync.character_ids) if (!shotCharIds.includes(id)) shotCharIds.push(id);
         for (const id of mentionSync.prop_ids) if (!shotPropIds.includes(id)) shotPropIds.push(id);
         const wardrobeLooks = resolveWardrobe(`Clip ${order + 1}`, sh.wardrobe, chars, shotCharIds, sh.description, warnings);
@@ -577,7 +580,6 @@ export const SHOT_TOOLS: ToolDef[] = [
           }
         }
 
-        const kind: "scene" | "shot" = sh.clip_kind ?? (ps?.clip_unit === "shot" ? "shot" : "scene");
         const duration = sh.duration_seconds ?? (kind === "scene" ? 10 : 5);
         totalDuration += duration;
         if (kind === "scene" && duration > 15.05) {

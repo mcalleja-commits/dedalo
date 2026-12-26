@@ -26,6 +26,10 @@ las tres condiciones:
 Pon en `lines` cada réplica en el orden en que se oye, con su `character`. El texto de **todas** las
 réplicas tiene que caber en la duración del clip (punto 3), con ~0,5 s de pausa entre turnos.
 
+En una **escena montada** (por defecto) varios personajes hablan en el mismo clip, pero **cada frase en
+su plano** (plano y contraplano): una frase por plano, en el plano de quien la dice, y el compilador la
+escribe dentro de ese plano. Lo que sigue sobre hablantes por clip es para **plano a plano**.
+
 Usa **un solo hablante** por clip cuando:
 
 - La escena solo muestra a un personaje (un monólogo, un primer plano).

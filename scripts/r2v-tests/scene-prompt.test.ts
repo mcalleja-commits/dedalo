@@ -92,6 +92,24 @@ const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
   assert.ok(c.warnings.some((w) => /Plano 3 de la escena sin encuadre/.test(w)), "plano sin encuadre");
 }
 
+// Lo que solo sale en un plano (un objeto en un detalle) también lleva su ficha.
+{
+  const shot = makeShot({
+    clip_kind: "scene",
+    duration_seconds: 6,
+    description: "En el @apiary: @maria trabaja junto a la colmena.",
+    timeline: [
+      { from: 0, to: 3, shot: "Medium shot of @maria, static", action: "@maria levanta la tapa." },
+      { from: 3, to: 6, shot: "Insert of @smoker, static", action: "El @smoker humea sobre la tapa." },
+    ],
+  });
+  const c = compileShot({ graph: graphOf([shot]), node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.match(c.prompt, /is Smoker: the same shape/, "el objeto del detalle va como referencia");
+  const plain = makeShot({ ...shot, clip_kind: null });
+  const c2 = compileShot({ graph: graphOf([plain]), node, shot: plain, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(!/is Smoker:/.test(c2.prompt), "plano a plano: solo lo que nombra la descripción");
+}
+
 // Avisos del planificador para una escena montada: la escena admite 50 palabras y no exige cámara.
 {
   assert.deepEqual(

@@ -96,9 +96,16 @@ Al entrar en un lugar nuevo, **el primer plano lo sitúa**: UN plano general cor
 quieta o lenta y los personajes ya en su sitio. Es el único general de la escena (v5, como Buzzy): el resto,
 planos medios, primeros planos y detalles, que no enseñan la habitación y no dan pie a que el modelo la invente.
 
-### Diálogos: plano de dos por defecto, contraplano solo cuando importa
+### Diálogos
 
-Una conversación entre personajes que están juntos se rueda por defecto en **un plano de dos** (o de
+**Escena montada (por defecto):** plano y contraplano dentro del clip. Cada réplica en el primer plano o
+plano medio corto de quien habla (o sobre el hombro del que escucha), una frase por plano, y la reacción
+del otro cuando importa. El modelo genera todos los planos juntos, así que cortar ya no rompe la
+continuidad. Cada encuadre va en `timeline[].shot`, en inglés («Close-up of @bibo, static»,
+«Over-the-shoulder of @elian toward @bibo»). Respeta el eje: quien está a la izquierda mira a la derecha
+del cuadro en su primer plano, y al revés.
+
+**Plano a plano:** una conversación entre personajes que están juntos se rueda por defecto en **un plano de dos** (o de
 grupo), con un solo movimiento de cámara que acompañe la tensión: un acercamiento lento hacia la frase
 clave, un paneo suave entre los dos o un plano fijo. Caben varias réplicas y el clip dura lo que dure ese
 plano (hasta el máximo del modelo; ver `09-planificacion-clips.md`, «Un clip = un plano»). Escribe dónde

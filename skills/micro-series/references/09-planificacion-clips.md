@@ -8,80 +8,176 @@ Es la fase que más decide si el episodio funciona. Léela antes de cada `plan_s
 Partir el episodio en clips que, montados, se vean como **una película continua**: sin saltos de cara,
 de ropa, de luz ni de posición, con el diálogo completo y con lip-sync.
 
-## Escena montada (por defecto, 26-12-2026): una generación por escena, con sus planos dentro
+## Escena montada (por defecto, 26-12-2026): cómo se planifica ahora
+
+**Esta sección manda sobre el resto del documento.** Las secciones 0-7 y el repaso de coherencia vienen de
+cuando cada clip era un solo plano: sus reglas de oficio (encuadre, eje, miradas, manos, luz, accesorios,
+estados, nada aparece de la nada…) siguen valiendo **para cada plano dentro del clip**. Donde choquen con lo
+de aquí, gana esto (resumen en «Qué cambia respecto a plano a plano», al final de esta sección).
+
+### Qué es
 
 Como Buzzy (micro-drama) y WaveSpeed: los modelos de vídeo actuales (Muse, HappyWan, Seedance, Kling)
 generan **un solo vídeo con varios planos y cortes dentro**. Como lo hacen todo de una vez, mantienen la
-cara, el decorado, las posiciones y la luz entre planos mucho mejor que con un clip por plano. Así que cada
-clip (`clip_kind: "scene"`, el valor por defecto) es **una escena entera, o un tramo de ≤ 15 s** de una
-escena larga:
+cara, el decorado, las posiciones y la luz entre planos mucho mejor que con un clip por plano. Cada clip
+(`clip_kind: "scene"`, el valor por defecto) es **una escena del guion, o un tramo de ≤ 15 s** de una
+escena larga, con **2-6 planos dentro** que el modelo corta solo en los segundos que le marcas.
 
-1. **La escena en `description`** (≤ 50 palabras, español con `@alias`): dónde (`@alias` del sitio), quién
-   sale y en qué lado del cuadro, qué pasa y la luz. **Sin tamaños de plano ni cámara**: eso va en cada plano.
-2. **Las referencias**: nombra con `@alias` a todos los que salen, el sitio y el objeto que importa (el
-   compilador pone una línea de uso por imagen). No describas la habitación: la pone la hoja del sitio.
-3. **El eje en `axis`**, una frase; el compilador añade «mantenlo en todos los planos».
-4. **Los planos en `timeline`**: 2-6 tramos seguidos de 0 a la duración, **cada uno de 1,5 a 4 s**, con:
-   - `shot`: el encuadre **en inglés** y en ≤ 10 palabras (tamaño, ángulo y cámara): «Wide shot, static»,
-     «Close-up of @bibo, static», «Over-the-shoulder of @elian toward @bibo», «Insert of the toy, slow push-in».
-   - `action`: lo que pasa en ese plano, ≤ 20 palabras. Si alguien habla en él, escríbelo con un verbo
-     («@bibo le pregunta, preocupado»): el compilador pone su frase dentro de ese plano.
-   - Cada plano con **otro tamaño o ángulo** que el anterior. Un general como mucho, para situar; el resto
-     medios, primeros planos, contraplanos y detalles. Plano y contraplano para el diálogo.
-   - Una frase por plano como mucho, y que quepa: ~2,5 palabras por segundo.
-5. **Duración** = la suma de los planos, ≤ 15 s. Una escena más larga se parte en dos clips: el segundo con
-   `transition: "continue"` (arranca en el último fotograma del primero) y el mismo eje.
-6. **`camera_motion` no se usa**: la cámara de cada plano va en su `shot`.
-7. **«Así termina»** (`last_frame_context`): cómo queda el último plano, una frase.
-8. **Lo técnico lo pone el compilador**, no lo escribas: frases literales en su idioma, cortes secos en los
-   tiempos marcados, mismo sitio y posiciones en todos los planos, sonido sin música, sin subtítulos ni texto.
+Probado el 26-12-2026 (taller de Elian, 15 s, 5 planos, 3 frases): Muse cortó a 3,0 / 7,0 / 9,4 / 12,5 s
+para un plan de 3 / 7 / 9,5 / 12,5; HappyWan hizo también los 5 planos. Los dos mantuvieron el decorado
+de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
 
-Ejemplo (una escena de 12 s en el taller):
+### Paso a paso, escena por escena del guion
+
+1. **Lee la escena del guion entera** (objetivo, conflicto, cambio, beats, diálogo) y decide su
+   **intención**: qué tiene que sentir o entender el espectador al acabar. Gobierna los encuadres.
+2. **Presupuesta el tiempo.** Suma lo que necesita cada beat: el diálogo a **~2,5 palabras/s** (más 0,3 s
+   entre réplicas) y cada gesto o reacción sin habla 1,5-3 s. Añade **~1 s de silencio al final** del clip.
+3. **Parte la escena en clips de ≤ 15 s** (casi siempre de 8 a 15 s; nunca por debajo del mínimo del
+   modelo). Corta entre beats, nunca en mitad de una réplica, y mejor en un momento de pausa (una mirada,
+   un gesto) que en plena acción. Una escena corta = un clip.
+4. **Elige la cobertura de cada clip** (qué planos y en qué orden), con 2-6 planos de **1,5 a 4 s**:
+   - **Situar**: el primer clip de una escena puede abrir con un plano general o medio de conjunto corto
+     (2-3 s) que enseñe quién está y dónde. **Uno por escena**, no uno por clip.
+   - **Diálogo = plano y contraplano**: cada réplica en el primer plano o plano medio corto de quien
+     habla (o sobre el hombro del que escucha). Ya no hace falta un plano de dos para que la continuidad
+     aguante: el modelo lo hace todo junto. Un plano de dos sirve para un intercambio rápido o para ver la
+     relación.
+   - **Reacción**: el primer plano de quien escucha después de una frase con peso.
+   - **Inserto o detalle**: el objeto que importa en el momento en que importa (el guante que se enciende).
+   - **Cierre**: el plano que deja el estado del «así termina».
+   - Cada plano con **otro tamaño o ángulo** que el anterior; casi todos medios, primeros planos y
+     detalles.
+5. **Escribe cada plano** en `timeline` (ver «Campos», abajo): su encuadre en `shot` y lo que pasa en
+   `action`. **Una frase por plano como mucho**, y que quepa en su duración.
+6. **Une los clips de una misma escena** (`transition`): si el primer plano del clip siguiente sigue en el
+   mismo encuadre en el que acabó el anterior, `continue` (arranca en su último fotograma); si abre con
+   otro encuadre (lo normal), `cut`: el último fotograma del anterior viaja igual como referencia de
+   continuidad. Mismo `axis` y misma luz en los dos. Escena nueva = `cut`.
+7. **Escribe el «así termina»** de cada clip (una frase) y, antes de seguir, comprueba que el clip
+   siguiente parte de ese estado.
+
+### Campos de un clip de escena montada
+
+| Campo | Qué poner |
+|---|---|
+| `clip_kind` | `"scene"` (por defecto; puedes omitirlo) |
+| `description` | **La escena**, ≤ 50 palabras en español con `@alias`: dónde (`@alias` del sitio), quién sale y en qué lado del cuadro, qué pasa en conjunto y la luz. **Sin tamaños de plano ni cámara** (van en cada plano) y sin describir la habitación (la pone la hoja del sitio) |
+| `axis` | El eje en una frase: dónde está la cámara y quién queda a cada lado. El mismo en todos los clips de la escena; el compilador pide mantenerlo en todos los planos |
+| `timeline` | **Los planos**: 2-6 tramos `{from, to, shot, action}` seguidos de 0 a la duración, cada uno de 1,5-4 s |
+| `timeline[].shot` | El encuadre **en inglés**, ≤ 10 palabras: tamaño, ángulo y cámara. Puede llevar `@alias` («Close-up of @bibo, static») |
+| `timeline[].action` | Lo que pasa en ese plano, ≤ 20 palabras en español con `@alias`: un gesto, una mirada, una reacción. Si alguien habla en él, con un verbo y sin la frase («@bibo le pregunta, preocupado») |
+| `lines` | Las frases del clip, en orden. Cada una cae en el plano donde su personaje habla (el compilador la escribe dentro de ese plano: `Bibo says: "…"`) |
+| `duration_seconds` | La suma de los planos, ≤ 15 s |
+| `camera_motion` | **No se usa** (se ignora): la cámara de cada plano va en su `shot` |
+| `characters` / `props` / `wardrobe` / `location` | Todos los que salen en algún plano del clip, como siempre |
+| `last_frame_context` | Cómo queda el último plano, una frase de ≤ 25 palabras |
+| `transition` | Ver el paso 6 |
+| `sound`, `on_screen_text`, `audio_mode`, `requires_lip_sync` | Como siempre (sin música; el rótulo no se envía al modelo) |
+
+**Vocabulario del encuadre (`shot`)** — en inglés, porque así lo entienden mejor los modelos:
+
+| Lo que quieres | `shot` |
+|---|---|
+| Situar, plano general | `Wide shot, three-quarter angle, static` |
+| Dos personajes | `Two-shot of @a and @b, static` |
+| Plano medio | `Medium shot of @a, static` |
+| Plano medio corto (pecho) | `Medium close-up of @a, static` |
+| Primer plano | `Close-up of @a, static` |
+| Sobre el hombro | `Over-the-shoulder of @a toward @b, static` |
+| Detalle de un objeto | `Insert of @objeto, slow push-in` |
+| Acercamiento lento | `Medium shot of @a, slow push-in to a close-up` |
+| Contrapicado / picado | `Low-angle medium shot of @a` / `High-angle wide shot` |
+
+Casi siempre `static`; como mucho un movimiento lento (`slow push-in`, `slow pan`) en uno o dos planos.
+Más vocabulario en `10c-encuadres-y-angulos.md` (la columna en inglés).
+
+### Ejemplo completo: una escena del guion en un clip
 
 ```
-clip_kind: "scene", duration_seconds: 12
-description: "De noche en el @taller_elian, bajo la lámpara: @elian, a la izquierda ante el banco, repara el
-  @juguete_bibo; @bibo le mira desde su taburete a la derecha."
-axis: "La cámara junto a la puerta; @elian a la izquierda, @bibo a la derecha."
+clip_kind: "scene", scene_id: "S1", beat_ids: ["S1.B1", "S1.B2", "S1.B3"], duration_seconds: 15,
+transition: "cut"
+description: "De noche en el @taller_elian, bajo la lámpara: @elian, sentado a la izquierda ante el banco,
+  repara el @juguete_bibo con el @guante_resonancia; @bibo le mira desde su taburete a la derecha,
+  retorciendo su bufanda."
+axis: "La cámara junto a la puerta, mirando hacia la ventana redonda; @elian ante el banco a la izquierda
+  del cuadro, @bibo en su taburete a la derecha."
 timeline:
-  0-3  shot "Wide shot, three-quarter angle, static"   action "@elian gira el bailarín bajo la lupa; @bibo se inclina."
-  3-6  shot "Close-up of @bibo, static"                action "@bibo le pregunta, preocupado, retorciendo la bufanda."
-  6-9  shot "Insert of @guante_resonancia on the toy"  action "Los filamentos del guante se encienden en turquesa."
-  9-12 shot "Medium close-up of @elian, static"        action "@elian levanta la vista hacia @bibo y le contesta con media sonrisa."
-lines: Bibo «¿Tiene arreglo, Elian?» · Elian «Todo tiene arreglo, Bibo.»
+  0-3      shot "Wide shot, three-quarter angle, static"
+           action "@elian gira el bailarín roto bajo la lupa; @bibo se inclina hacia él."
+  3-7      shot "Close-up of @bibo, static"
+           action "@bibo le pregunta, preocupado, retorciendo la bufanda."
+  7-9.5    shot "Insert of @guante_resonancia on the toy, slow push-in"
+           action "Los filamentos del guante se encienden en turquesa sobre el engranaje."
+  9.5-12.5 shot "Medium close-up of @elian, static"
+           action "@elian levanta la vista hacia @bibo y le contesta con media sonrisa."
+  12.5-15  shot "Medium shot over the bench toward @bibo, static"
+           action "El bailarín gira solo sobre el banco; @bibo grita de alegría, con las orejas brillando."
+lines:
+  Bibo  «¿Tiene arreglo, Elian? Es el favorito de mis crías.»   → plano 2
+  Elian «Todo tiene arreglo, Bibo. Casi todo.»                  → plano 4
+  Bibo  «¡Baila! ¡Ha vuelto a bailar!»                          → plano 5
+last_frame_context: "@bibo a la derecha, sonriendo con las orejas brillando; el bailarín girando sobre el banco."
+sound: "Lluvia en la ventana redonda y tictac suave de mecanismos."
 ```
 
-**Plano a plano** (`clip_kind: "shot"`) queda para repetir un plano concreto o para un plano especial (un
-plano secuencia, un Start & end frame): una toma continua sin cortes, con las reglas de la sección siguiente.
+Una escena de ~25 s se parte en dos clips de ~12 s: el segundo con el mismo `axis`, `transition: "cut"`
+(abre con otro encuadre) y su primer plano partiendo del «así termina» del primero.
+
+### Lo que pone el compilador (no lo escribas)
+
+El prompt sale en este orden: la escena (con quién sale, «cada uno una vez») → una línea de uso por cada
+imagen de referencia y las voces → el estilo en una línea y el eje → `Shot n (a-b s): <encuadre>. <acción>.
+<Nombre> says: "<frase>"` → el final → lo técnico: frases literales en su idioma y en su plano, quién no
+habla, «cortes secos en esos tiempos, cada plano de otro tamaño o ángulo, mismo sitio, posiciones,
+objetos, vestuario y luz en todos», sonido sin música, «sin subtítulos, sin texto, sin logos». No escribas
+etiquetas de imagen, el idioma, la palabra «corte» ni reglas de montaje en ningún campo.
+
+### Qué cambia respecto a plano a plano
+
+| Tema | Plano a plano (`"shot"`) | Escena montada (`"scene"`) |
+|---|---|---|
+| Unidad | Un clip = un plano, toma continua | Un clip = una escena o un tramo de ≤ 15 s, con 2-6 planos |
+| `description` | El plano (≤ 40 palabras, empieza por el encuadre) | La escena (≤ 50 palabras, sin encuadres) |
+| Encuadre y cámara | Encuadre en `description`, cámara en `camera_motion` | Los dos en `timeline[].shot`, uno por plano |
+| `timeline` | 1-2 tramos de una sola toma | 2-6 planos con su encuadre |
+| Diálogo | Plano de dos por defecto; contraplano = otro clip | Plano y contraplano dentro del clip, una frase por plano |
+| Corte dentro de la escena | Clip nuevo con `cut` | Lo hace el modelo dentro del clip |
+| Cortes detectados en el vídeo | «Corte escondido» = fallo | Esperados; no se avisan |
+
+**Plano a plano** queda para repetir un plano concreto, un plano secuencia o un Start & end frame. Para
+esos, las reglas de la sección siguiente y las de 1-6 tal cual.
 
 ## Planificar como Buzzy (v5, 26-12-2026): reglas de cada plano (también dentro de una escena montada)
 
 El modelo de vídeo sigue las IMÁGENES de referencia mucho más que el texto. Cuanto más texto espacial,
 más se contradice y más se inventa (con ~2.400 palabras Muse rehacía el decorado; con ~200 acertaba).
-Así que cada clip es corto y sencillo y el compilador lo manda en un prompt de ~150-250 palabras:
+Así que cada plano es corto y sencillo, y el prompt también:
 
 1. **Referencias, cada una con su uso.** Nombra con `@alias` a quien sale, el sitio y el objeto que importa:
    el compilador pone «usa su cara, pelo y ropa; no uses el fondo blanco ni la hoja» y «usa el sitio, no la
    cuadrícula». La hoja de la localización ya dice dónde está cada mueble: **no lo describas**.
-2. **El eje en una frase** (`axis`), la MISMA en todos los planos de la escena: dónde está la cámara y quién
+2. **El eje en una frase** (`axis`), la MISMA en toda la escena: dónde está la cámara y quién
    queda a cada lado. «La cámara al sur del banco de trabajo; @elian a la izquierda, @bibo a la derecha.»
    No cruces el eje: si hace falta el otro lado, un plano de transición o un detalle en medio.
-3. **Descripción ≤ 40 palabras**: tamaño de plano y ángulo, quién y en qué lado del cuadro, qué hace, el
-   objeto que importa y la luz en pocas palabras (las mismas en toda la escena).
-4. **Una acción por clip**, en 1 o 2 tramos de ≤ 20 palabras. Lo demás, en otro plano.
+3. **Texto corto.** Escena montada: la escena en ≤ 50 palabras y cada plano en ≤ 10 (encuadre) + ≤ 20
+   (acción). Plano a plano: descripción ≤ 40 palabras con tamaño y ángulo, quién y en qué lado, qué hace,
+   el objeto que importa y la luz (las mismas palabras en toda la escena).
+4. **Una acción por plano.** Lo demás, en otro plano.
 5. **Cobertura cerrada.** ~90 % planos medios, primeros planos y detalles; **un** plano general como mucho
-   por escena, al principio, corto (≤ 5 s) y con la cámara quieta o lenta. Nunca de frente: tres cuartos, a
+   por escena, al principio, corto y con la cámara quieta o lenta. Nunca de frente: tres cuartos, a
    35-45°. No pongas seguidos dos planos del mismo tamaño.
-6. **Nadie entra ni sale de cuadro durante un clip.** Si alguien llega, corta a un plano donde ya está
+6. **Nadie entra ni sale de cuadro durante un plano.** Si alguien llega, corta a un plano donde ya está
    (o enséñalo con un sonido o una mirada fuera de cuadro y corta).
-7. **Cámara en ≤ 12 palabras**, casi siempre «Static camera, tripod.» o un movimiento lento («Slow push-in
-   to a close-up.»). Nada de movimientos largos que descubran la habitación.
+7. **Cámara corta**, casi siempre fija o un movimiento lento: en `shot` (escena montada) o en
+   `camera_motion` (plano a plano, ≤ 12 palabras). Nada de movimientos largos que descubran la habitación.
 8. **«Así termina» en una frase** (≤ 25 palabras): quién, en qué lado, postura y qué tiene en las manos.
-9. **Encadenar dentro de la escena**: en un corte de la misma escena el último fotograma del anterior viaja
-   como referencia de continuidad; en un `continue` es el primer fotograma.
+9. **Encadenar dentro de la escena**: en un corte de la misma escena el último fotograma del clip anterior
+   viaja como referencia de continuidad; en un `continue` es el primer fotograma.
 
-`plan_shots` avisa (no bloquea) si un clip se pasa de largo, no tiene eje, tiene más de 2 tramos, alguien
-entra o sale, o hay un segundo plano general en la escena. No hay repaso con LLM: escríbelo bien a la primera.
+`plan_shots` avisa (no bloquea) de lo que se sale de estas reglas: escena de más de 15 s o de 50 palabras,
+planos sin encuadre, de menos de 1,5 s o con el mismo encuadre que el anterior, más de 6 planos, sin eje,
+alguien que entra o sale. No hay repaso con LLM: escríbelo bien a la primera.
 
 ## Antes de planificar
 
@@ -139,14 +235,14 @@ esa frase deja decidir a la ficha. Si la mayoría de los planos lo necesitan en 
 ficha, propón al usuario una variante de vestuario con esa posición («Equipo de vuelo · gafas sobre los
 ojos»; una hoja nueva, de pago) y elígela en `wardrobe_looks`: la imagen manda más que el texto.
 
-**Clips largos: aprovecha la duración del modelo, pero con una sola cámara.** Un clip puede durar lo que
+**Plano a plano: clips largos con una sola cámara.** (En una escena montada, los cambios de encuadre van en sus planos y el clip dura ≤ 15 s.) Un clip puede durar lo que
 admita el modelo (Muse hasta 30 s) si es una toma continua. En los largos, el modelo tiende a meter un
 corte oculto cuando la cámara no está clara o el guion pide encuadres distintos: en el clip 1 (9 s) del E1
 de «Fuera de su tiempo» Muse cambió de encuadre a los 4 s y le subió las gafas a Jack. Fija una sola
 posición o un solo movimiento de cámara para todo el clip, no pidas en un tramo algo que obligue a otro
 encuadre y repite el estado de los accesorios en los tramos largos.
 
-**Lo que cambia durante el clip, dilo con su segundo en la descripción.** Si el modelo corta a mitad de
+**Lo que cambia durante el clip, dilo con su segundo** (en la descripción o, en una escena montada, en la acción del plano en que pasa). Si el modelo corta a mitad de
 la toma, rehace la escena leyendo la descripción, no lo que ya ha pasado en el vídeo. Por eso una
 descripción que pinta el estado inicial como fijo («una roca gris enorme») devuelve la roca entera
 después del corte. Escribe el cambio: «una roca gris enorme, que @rai parte en dos en el segundo 2 y que
@@ -177,7 +273,7 @@ para que quepa, y eso es un corte. En la descripción, ponlo visible desde el pr
 sitio en el cuadro: «el estadio flotante, pequeño pero bien visible desde el primer fotograma, arriba a la
 izquierda».
 
-**Al terminar cada clip, el motor busca cortes escondidos** (gratis, con FFmpeg). Es un salto de imagen
+**Al terminar cada clip de plano a plano, el motor busca cortes escondidos** (gratis, con FFmpeg; en una escena montada los cortes son los suyos y no se avisan). Es un salto de imagen
 aislado en un fotograma con la toma quieta antes y después. Si lo encuentra, la ficha del plano avisa
 «Posible corte escondido a los X s» y el aviso del lote lo menciona. Díselo al usuario con el segundo y
 propón recortar el clip en el montaje (si lo bueno está antes del corte) o rehacerlo con la descripción
@@ -199,6 +295,11 @@ haz que el siguiente empiece en esa postura, o resuélvelo con un corte y el fun
 ## 1. De los beats a los clips
 
 Los beats ya están escritos en el guion. Tu trabajo es decidir cuántos beats van en cada clip.
+
+**Escena montada (por defecto):** un clip por escena, o por tramo de ≤ 15 s, con un plano por beat o
+réplica: ver el «Paso a paso» del principio. Lo que sigue en esta sección («Un clip = un plano», la
+conversación en un plano de dos, las duraciones largas) es solo para **plano a plano**; el presupuesto de
+palabras por segundo vale para los dos.
 
 **Un clip = un plano.** Mientras la cámara no cambie de posición ni de tipo de plano, sigue el mismo clip,
 aunque pasen varios beats y hablen varios personajes: el clip dura lo que dura ese plano, hasta el máximo
@@ -322,7 +423,9 @@ El resultado de la comprobación queda en el clip (`continuity_check`, visible e
 ### B · Corte dentro de la misma escena (`transition: "cut"`)
 
 Mismo lugar y momento, pero **otro encuadre** que no puede salir del último fotograma anterior: el
-contraplano de un diálogo, un primer plano de reacción, un plano detalle de un objeto. El clip no
+contraplano de un diálogo, un primer plano de reacción, un plano detalle de un objeto. **En una escena
+montada estos cortes van dentro del clip** (son sus planos); entre dos clips de la misma escena, `cut` es
+lo normal cuando el segundo abre con otro encuadre. El clip no
 hereda ninguna imagen: arranca desde las **referencias** (hojas de personajes, lugar y objetos) y el lugar y
 la luz escritos igual en la descripción, así que el lugar, la ropa y la luz siguen siendo los mismos. (Con un
 modelo sin referencias, se compone antes un fotograma desde esas hojas.)
@@ -365,8 +468,9 @@ Lo mínimo para escribir la descripción del clip (desarrollado en el punto 6):
 - **Varios hablantes en un clip, si salen todos en el encuadre.** Con `audio_mode: "references"`,
   hasta 2-3 personajes pueden conversar por turnos en el mismo plano (probado con Grok, Wiro y
   OpenRouter). Detalle y límites en `14-dialogo-y-voz.md`, punto 1.
-- **Por defecto, la conversación va en un plano de dos** con todos en cuadro. Corta a un primer plano
-  (relación B) solo en la réplica o la reacción con peso dramático.
+- **Escena montada: plano y contraplano** dentro del clip, una frase por plano, en el primer plano o
+  plano medio corto de quien habla. **Plano a plano:** la conversación va en un plano de dos con todos
+  en cuadro, y se corta a un primer plano (relación B) solo en la réplica con peso dramático.
 - El habla **no se escribe en `description`**: va solo en `lines` (`{kind, character, text}`), en el
   idioma de `series.language` (nunca asumas español). El compilador construye el bloque de diálogo/voz
   en off a partir de `lines`, no del texto de la descripción.
@@ -447,6 +551,11 @@ No hay un texto de contexto aparte: la coherencia entre los clips de una escena 
 
 ## 6. Cómo escribir la descripción de un clip
 
+**En una escena montada**, la descripción es la escena entera **sin encuadres** (dónde, quién y en qué
+lado, qué pasa, la luz) y el encuadre de cada plano va en `timeline[].shot`: el punto 1 de la lista de
+abajo («El encuadre, al empezar») pasa a cada plano; el resto (capas, quién y dónde, gestos, objetos, luz
+con las mismas palabras) vale igual, repartido entre la escena y la acción de cada plano.
+
 `description` es **la descripción de la escena**: lo que ve el usuario en el clip, y **nada más**. Es
 corta y se lee como una escena, no como un prompt técnico. Todo lo demás va en su propio campo, y el
 compilador lo añade al prompt en su sección.
@@ -487,7 +596,11 @@ ningún **rótulo** o texto en pantalla (va en `on_screen_text`).
 
 ### La línea de tiempo (`timeline`): qué pasa y cuándo
 
-Cada clip lleva **1 o 2 tramos** (como mucho) que cubren su duración, sin huecos: `{from, to, action}` en segundos.
+**En una escena montada la línea de tiempo son sus planos** (2-6, con `shot` y `action`, ver el principio
+del documento). Lo que sigue sobre los tramos vale para la acción de cada plano; el «1 o 2 tramos» es solo
+de plano a plano.
+
+Plano a plano: cada clip lleva **1 o 2 tramos** (como mucho) que cubren su duración, sin huecos: `{from, to, action}` en segundos.
 Cada tramo es **una acción visible** (un gesto, un movimiento, una reacción), con los `@alias` de quien
 la hace:
 
@@ -541,7 +654,7 @@ despejado en el tercio superior"*). El compilador pide siempre «sin texto en pa
 | No escribas en la descripción | Va en | Dónde lo pone el compilador |
 |---|---|---|
 | El estilo visual, la época, «anime», «fotorrealista» | `set_visual_style` (de la serie) | VISUAL STYLE, al principio de cada clip |
-| El movimiento de cámara («travelling», «cámara fija», «zoom», «paneo») | `camera_motion` | CAMERA, justo detrás del estilo |
+| El movimiento de cámara («travelling», «cámara fija», «zoom», «paneo») | `camera_motion` (plano a plano) o `timeline[].shot` (escena montada) | CAMERA, justo detrás del estilo / en cada plano |
 | La pose mantenida del clip encadenado | — (la añade él si hay fotograma del anterior) | START STATE |
 | El orden de lo que pasa, los segundos | `timeline` | TIMELINE, detrás de la escena |
 | El «así termina» | `last_frame_context` | END STATE de este clip, y START STATE del siguiente continue |
@@ -611,7 +724,8 @@ puede salir con otro estilo: fotorrealista en una serie de anime, por ejemplo.
 
 ## 7. Apertura y cierre del episodio
 
-- **Episodio 1** (y cualquier cambio fuerte de mundo): abre con **1-2 clips de establecimiento** (un plano
+- **Episodio 1** (y cualquier cambio fuerte de mundo): abre con **1-2 planos de establecimiento** (en una
+  escena montada, los primeros planos del primer clip, o un clip propio si va con voz en off y sin diálogo) (un plano
   general del lugar, luego el interior) con **voz en off** y el **rótulo de lugar/época en
   `on_screen_text`** (se incrusta en el montaje, nunca en el clip). Sin diálogo de boca.
 - **Engancha en los 3 primeros segundos**: el primer clip abre ya con imagen fuerte y movimiento; nada
@@ -620,6 +734,9 @@ puede salir con otro estilo: fotorrealista en una serie de anime, por ejemplo.
   revelación a medias. Si el episodio lleva decisión, el último clip prepara la pregunta.
 
 ## Qué escribes tú y qué monta el compilador
+
+En una escena montada, el prompt es el de «Lo que pone el compilador» del principio del documento. Lo que
+sigue es el formato por secciones (`production_settings.prompt_style: "sections"`), solo para plano a plano.
 
 Tú escribes `description` (la escena con su encuadre, capas y blocking, con `@alias`), `camera_motion`,
 `timeline`, `last_frame_context`, `sound`, `on_screen_text`, `lines`, `requires_lip_sync`, `audio_mode`
@@ -649,7 +766,10 @@ diálogo en `description`, ni restates el idioma o la voz — el compilador ya l
 con ejemplo, en `references/14-dialogo-y-voz.md` (punto 10). El payload exacto que se enviaría se ve en
 la sección «Debug · payload» del clip o con `dry_run`.
 
-## Campos de cada clip en `plan_shots`
+## Campos de cada clip en `plan_shots` (plano a plano)
+
+Para una escena montada, la tabla de campos está al principio del documento («Campos de un clip de escena
+montada»).
 
 | Campo | Qué poner |
 |---|---|
@@ -674,6 +794,19 @@ un solo clip, usa `update_shot`.
 Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 
 ## Errores típicos
+
+En una escena montada:
+
+- Un clip por plano otra vez: si la escena cabe en ≤ 15 s, va en **un** clip con sus planos dentro.
+- Encuadres o cámara en `description`: van en el `shot` de cada plano.
+- Planos de menos de 1,5 s, más de 6 por clip o dos seguidos con el mismo encuadre.
+- Dos frases en el mismo plano, o una frase que no cabe en su plano (~2,5 palabras/s).
+- Un plano en el que alguien habla sin decirlo con un verbo en su `action`: la frase cae en otro plano.
+- Alguien que sale en un plano y no se nombra con `@alias` ni en la escena ni en ese plano: sin ficha.
+- Cambiar el `axis` o la luz entre clips de la misma escena.
+- Escribir «corte», «hard cut» o reglas de montaje en los campos: las pone el compilador.
+
+Plano a plano:
 
 - Cortar clips sin motivo en vez de aprovechar la duración máxima.
 - Encadenar un contraplano: el clip B no puede empezar en la cara del otro personaje.

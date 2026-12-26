@@ -495,7 +495,7 @@ export async function reviewClipWithVision(opts: {
     if (shot.timeline?.length) {
       scriptLines.push("**Timeline:**");
       for (const b of shot.timeline) {
-        scriptLines.push(`- ${b.from.toFixed(1)}-${b.to.toFixed(1)} s: ${b.action}`);
+        scriptLines.push(`- ${b.from.toFixed(1)}-${b.to.toFixed(1)} s: ${b.shot ? `[${b.shot}] ` : ""}${b.action}`);
       }
     }
     if (lines.length) {
@@ -508,6 +508,11 @@ export async function reviewClipWithVision(opts: {
     content.push({ type: "text", text: scriptLines.join("\n") });
 
     // 4. Revisión con LLM.
+    // Escena montada: el clip tiene varios planos a propósito; los cortes en sus tiempos no son fallos.
+    const montage = shot.clip_kind === "scene";
+    const cutsRule = montage
+      ? "- Shots and cuts: this clip is an EDITED SCENE with several shots (the timeline lists each shot with its framing in brackets). A cut at a shot boundary is expected. Check instead that each frame shows the framing of its shot, that the set, positions (the same side of frame), wardrobe and props stay the same across shots, and that nobody appears twice. A shot that is missing or merged with another is a warning, kind \"script_mismatch\"."
+      : "- Hidden cuts: the script is one continuous shot; if the camera angle or framing jumps between consecutive frames (not a smooth camera move), it is a blocker, kind \"continuity\". The frames are seconds apart: when the script has a **Camera move** (dolly in, pull back, crane), the framing tightening or widening along that move is expected, not a cut. Only report a hidden cut when the camera side, the angle or the layout of the set changes in a way that move cannot explain.";
     const system = `You review the generated video clip against its script. The clip is shown as extracted frames at key moments (start, timeline beats, end). Check:
 - Character identity (face, hair, outfit) vs. reference sheets.
 - Plot objects vs. their [Prop reference] images (shape, material, engraving). Judge an object ONLY against its own prop reference, never against how it looks small in a character sheet.
@@ -518,7 +523,7 @@ export async function reviewClipWithVision(opts: {
 - Extra people not in the script, and stray hands or arms that do not clearly belong to a visible character (they suggest someone hidden behind or beside them): blocker, kind "extra_people".
 - Removable accessories (goggles over the eyes / pushed up / hanging at the neck, masks, helmets, hats): their position must stay the same in every frame unless the timeline has a hand move them. A change without that action is a blocker, kind "continuity". Look at the eyes: if eyes and eyebrows are uncovered, the goggles are not over the eyes.
 - Objects and set pieces that vanish or appear: anything clearly visible in one frame (a magnifier on an arm, a lamp, a cup, a tool, a prop the script names) that is gone in a later frame while that part of the set is still in view, or that pops up from nowhere, with no action in the timeline moving it: blocker, kind "continuity". Say what it is and between which seconds it goes.
-- Hidden cuts: the script is one continuous shot; if the camera angle or framing jumps between consecutive frames (not a smooth camera move), it is a blocker, kind "continuity". The frames are seconds apart: when the script has a **Camera move** (dolly in, pull back, crane), the framing tightening or widening along that move is expected, not a cut. Only report a hidden cut when the camera side, the angle or the layout of the set changes in a way that move cannot explain.
+${cutsRule}
 - If a [Previous clip, last frame] is given: the first frame must keep the same wardrobe and accessory state (and, for a continuous clip, the same pose and framing). Any mismatch is a blocker, kind "continuity". The script text may be wrong: judge what the images show.
 
 Answer ONLY with one JSON object, no prose, no code fences:
