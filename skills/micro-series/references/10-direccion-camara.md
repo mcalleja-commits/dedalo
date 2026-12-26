@@ -92,8 +92,9 @@ entienda, sienta y recuerde. Es la diferencia entre «filmar» y «contar».
 
 ### Plano de situación
 
-Al entrar en un lugar nuevo, **el primer plano lo sitúa**: plano general de la localización vacía o con
-los personajes ya en ella (aéreo, grúa o paneo lento). Sin situación, el espectador no sabe dónde están.
+Al entrar en un lugar nuevo, **el primer plano lo sitúa**: UN plano general corto (≤ 5 s), con la cámara
+quieta o lenta y los personajes ya en su sitio. Es el único general de la escena (v5, como Buzzy): el resto,
+planos medios, primeros planos y detalles, que no enseñan la habitación y no dan pie a que el modelo la invente.
 
 ### Diálogos: plano de dos por defecto, contraplano solo cuando importa
 

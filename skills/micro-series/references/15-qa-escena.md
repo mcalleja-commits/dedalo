@@ -1,7 +1,9 @@
 # 15 · QA de la escena (antes de generar)
 
-Antes de gastar en un clip o en un episodio, cada clip pasa un QA. El Director **avisa** de lo que encuentre
-y, si el usuario se lo pide, **lo corrige** (`update_shot`) y vuelve a revisar (`review_shots`).
+Desde v5 (26-12-2026) el QA con el revisor de coherencia es **a petición del usuario** (`review_shots`): ni
+`plan_shots` ni `generate_*` lo lanzan solos; solo aplican las comprobaciones fijas. Cuando el usuario lo pide,
+el Director **avisa** de lo que encuentre y, si el usuario quiere, **lo corrige** (`update_shot`) y vuelve a
+revisar (`review_shots`).
 
 Este documento sirve para dos cosas:
 - son las reglas que sigue el **revisor de coherencia** (un modelo de texto que lee el prompt compilado entero);
@@ -143,18 +145,11 @@ saldría mal, no es un hallazgo.
 
 ## Qué hace el Director con el QA
 
-0. **Al planificar, el objetivo es cero bloqueos y cero avisos, y no los ve el usuario.** `plan_shots` pasa
-   el QA del episodio y hace un **repaso interno** (`src/lib/scene-autofix.ts`): corrige cada clip con
-   hallazgos, en paralelo, y vuelve a revisar lo que cambió, hasta 2 rondas. Devuelve lo que ha pulido y lo
-   que quede. Si queda algo de contenido, corrígelo tú (`update_shot` en una sola tanda y un
-   `review_shots`). Nunca vuelvas a llamar a `plan_shots` para corregir. Cuenta al usuario, en una lista
-   corta, qué se ha pulido. Solo le preguntas lo que no es del clip (estilo de la serie, voces, modelo) o
-   lo que cambiaría la historia.
-1. `generate_shot` / `generate_episode` pasan el QA solos antes de enseñar el coste (también al
-   regenerar: el usuario puede haber cambiado el guion desde la última revisión). Aquí el guion puede
-   ser del usuario: enséñale los bloqueos y avisos con tu arreglo y aplícalos cuando diga que sí
-   (`update_shot` + `review_shots`); no generes con bloqueos y propón corregir los avisos antes del coste. Con blockers, no
-   generan: el Director enseña cada hallazgo (clip, dónde, qué y cómo arreglarlo) y pregunta si lo corrige.
+0. **Al planificar** escribe cada clip contra estos criterios: `plan_shots` no hace repaso con LLM, solo
+   las comprobaciones fijas (faltan hojas, voces o imágenes), y te devuelve lo que encuentren.
+1. `generate_shot` / `generate_episode` aplican las comprobaciones fijas (no se pueden ignorar) y, si el
+   usuario pidió antes `review_shots` y el clip no ha cambiado, los bloqueos guardados de esa revisión.
+   No lanzan el revisor solos.
 2. Si el usuario pide revisar o corregir: `review_shots` (un clip o el episodio), corrige con
    `update_shot` lo que el usuario acepte y vuelve a llamar a `review_shots` hasta que no queden blockers.
 3. Ignorar un blocker del revisor solo si el usuario lo decide tras verlo (`update_shot` con

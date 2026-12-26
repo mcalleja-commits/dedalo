@@ -5,6 +5,7 @@
  * cualquier punto salta a ese momento del vídeo. Solo lectura: la edición va en los paneles de Avanzado.
  */
 import { useEffect, useRef, useState } from "react";
+import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { clock } from "./labels";
 import { TRACKS, type TrackId } from "./tracks";
@@ -25,6 +26,8 @@ export interface TimelineBlock {
   /** Tiene un aviso. */
   flagged?: boolean;
   selected?: boolean;
+  /** Solo marca un tramo (no suena aparte: p. ej. la voz original, que va dentro del clip). */
+  ghost?: boolean;
   onSelect?: () => void;
 }
 
@@ -35,6 +38,8 @@ export interface TimelineLane {
   emptyText?: string;
   /** Muestra el recuento junto al nombre de la pista. */
   showCount?: boolean;
+  /** Aclaración discreta de la pista (icono con tooltip junto a su nombre). */
+  note?: string;
 }
 
 const GUTTER = "w-32";
@@ -145,7 +150,12 @@ export function Timeline({
               <div className={cn(GUTTER, "flex shrink-0 items-center gap-2 pr-3")}>
                 <span className={cn("h-4 w-1 shrink-0 rounded-full", st.dot)} />
                 <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate text-xs font-medium text-foreground/90">{st.label}</span>
+                <span className="truncate text-xs font-medium text-foreground/90" title={st.label}>{st.label}</span>
+                {lane.note && (
+                  <span title={lane.note} aria-label={lane.note} className="shrink-0 cursor-help text-muted-foreground/70 transition hover:text-foreground">
+                    <Info className="size-3.5" />
+                  </span>
+                )}
                 {lane.showCount && <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{lane.blocks.length}</span>}
               </div>
               <div
@@ -205,6 +215,7 @@ export function Timeline({
                         className={cn(
                           "absolute flex items-center overflow-hidden rounded-[5px] border px-1.5 transition hover:brightness-125",
                           st.block,
+                          b.ghost && "bg-transparent",
                           b.missing && "border-dashed opacity-60",
                           b.selected && "ring-2 ring-primary",
                           b.onSelect && "cursor-pointer",

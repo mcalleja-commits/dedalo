@@ -584,6 +584,7 @@ console.log("compiler 24: OK");
     aspect_ratio: "9:16",
     soundtrack: { enabled: true },
     narration_mode: "montage",
+    prompt_style: "sections",
   };
   const compiledMontage = compileShot({ graph: graphMontage, node, shot, lines: [lineDialogue, lineNarration], modelId: GROK_VULCANO });
   assert.ok(compiledMontage.prompt.includes("Mira cuánta miel"), "el diálogo debe estar en el prompt");
@@ -600,6 +601,7 @@ console.log("compiler 24: OK");
     aspect_ratio: "9:16",
     soundtrack: { enabled: true },
     narration_mode: "clip",
+    prompt_style: "sections",
   };
   const compiledClip = compileShot({ graph: graphClip, node, shot, lines: [lineDialogue, lineNarration], modelId: GROK_VULCANO });
   assert.ok(compiledClip.prompt.includes("Había muchas abejas ese año"), "la narración debe estar con narration_mode:clip");

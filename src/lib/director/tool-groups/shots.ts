@@ -26,7 +26,6 @@ import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
 import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
-import { reviewAndFixNode } from "@/lib/scene-autofix";
 
 const LINE_SCHEMA = z.object({
   kind: z.enum(["narration", "dialogue"]),
@@ -132,8 +131,8 @@ const TIMELINE_SCHEMA = z
       action: z
         .string()
         .describe(
-          "qué ocurre en ese tramo, en español con @alias: acción física concreta, interpretación (gesto, mirada, emoción " +
-            "visible). Sin la frase: va en `lines`. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
+          "qué ocurre en ese tramo, en español con @alias y en ≤ 20 palabras: UNA acción física concreta e interpretación (gesto, mirada, emoción " +
+            "visible). Sin la frase: va en `lines`. Nadie entra ni sale de cuadro durante el clip. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
             "boca llena»): el compilador coloca la frase de ese personaje en este tramo. La cámara va en camera_motion.",
         ),
     }),
@@ -187,6 +186,25 @@ function lineSpeaker(
   return { character_id: null, speaker: line.character ?? null };
 }
 
+/** Entradas y salidas de cuadro a mitad de plano (el modelo se inventa por dónde y no se para donde toca). */
+const ENTERS_RE = /\b(entra(n)? (en|a|por)|aparece(n)? (en|por|tras)|llega(n)? (a|hasta|por)|sale(n)? (de cuadro|por|del plano)|cruza(n)? el umbral|irrumpe)/i;
+/** Plano general o de situación al empezar la descripción. */
+const WIDE_RE = /^\s*(gran plano general|plano general|plano de situaci[oó]n|plano entero|wide|establishing|extreme wide)/i;
+
+/** Avisos «como Buzzy» de un plano ya normalizado: largo de la descripción, eje, cámara y «así termina». */
+export function buzzyShotWarnings(
+  sh: { description?: string | null; axis?: string | null; camera_motion?: string | null; last_frame_context?: string | null; characters?: string[] | null },
+  label: string,
+): string[] {
+  const out: string[] = [];
+  const words = (t?: string | null) => (t ?? "").split(/\s+/).filter(Boolean).length;
+  if (words(sh.description) > 45) out.push(`${label}: descripción de ${words(sh.description)} palabras; ≤ 40 (tamaño y ángulo, quién y en qué lado, qué hace). La habitación la pone la hoja del sitio.`);
+  if (words(sh.camera_motion) > 15) out.push(`${label}: la cámara tiene ${words(sh.camera_motion)} palabras; ≤ 12 («Static camera, tripod.», «Slow push-in to a close-up.»).`);
+  if (words(sh.last_frame_context) > 30) out.push(`${label}: «así termina» de ${words(sh.last_frame_context)} palabras; una frase de ≤ 25.`);
+  if (!sh.axis?.trim() && (sh.characters?.length ?? 0) >= 1) out.push(`${label}: sin eje (\`axis\`): una frase con dónde está la cámara y quién queda a cada lado, igual en toda la escena.`);
+  return out;
+}
+
 function normalizeTimeline(
   beats: { from: number; to: number; action: string }[] | undefined,
   duration: number,
@@ -203,7 +221,12 @@ function normalizeTimeline(
   for (let k = 1; k < list.length; k++) {
     if (list[k].from < list[k - 1].to - 0.05) warnings.push(`${label}: los tramos ${k} y ${k + 1} de la línea de tiempo se solapan.`);
   }
-  if (list.length > Math.max(2, Math.ceil(duration / 2))) warnings.push(`${label}: ${list.length} tramos para ${duration} s son demasiados; deja 2-4 (uno cada ~2 s como mucho).`);
+  if (list.length > 2) warnings.push(`${label}: ${list.length} tramos; como Buzzy, una acción por clip en 1 o 2 tramos (corta a otro plano para el resto).`);
+  for (const b of list) {
+    const w = b.action.split(/\s+/).filter(Boolean).length;
+    if (w > 25) { warnings.push(`${label}: un tramo tiene ${w} palabras; déjalo en ≤ 20 (una acción concreta).`); break; }
+  }
+  if (list.some((b) => ENTERS_RE.test(b.action))) warnings.push(`${label}: alguien entra o sale de cuadro durante el clip; el modelo lo hace mal: corta a un plano donde ya está.`);
   for (const b of list) if (/"|«|»/.test(b.action) && /dice|grita|responde|pregunta/i.test(b.action)) {
     warnings.push(`${label}: un tramo de la línea de tiempo parece llevar diálogo; las frases van en \`lines\` (el compilador las coloca en su tramo).`);
     break;
@@ -216,11 +239,10 @@ const SHOT_SCHEMA = z.object({
   description: z
     .string()
     .describe(
-      "La DESCRIPCIÓN DE LA ESCENA, lo que ve el usuario: empieza por el tamaño de plano y el ángulo con lo que se ve " +
-        "(«Plano medio corto, de pecho hacia arriba, en contrapicado suave»; vocabulario en references/10c-encuadres-y-angulos.md), quién sale y " +
-        "dónde (posición en el plano), qué hace, los objetos que importan, el lugar, el momento del día y la luz " +
-        "(con LAS MISMAS PALABRAS en todos los clips de la misma escena), el estado de la ropa si cambia (mojada, " +
-        "rota); en español con @alias. NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
+      "La DESCRIPCIÓN DEL PLANO, CORTA (≤ 40 palabras, como Buzzy), en español con @alias: tamaño de plano y ángulo " +
+        "(«Plano medio, en tres cuartos»; casi siempre medio, primer plano o detalle), quién sale y en qué lado del cuadro, qué hace, " +
+        "el objeto que importa y la luz en pocas palabras (las MISMAS en toda la escena). NO describas la habitación ni dónde está " +
+        "cada mueble: eso lo pone la hoja de la localización (@alias del sitio). NADA MÁS: ni estilo visual, ni movimiento de cámara (`camera_motion`), ni diálogo (`lines`), " +
         "ni sonido (`sound`), ni rótulos (`on_screen_text`), ni tiempos (`timeline`), ni el «así termina» (`last_frame_context`): " +
         "todo eso tiene su campo y lo coloca el compilador. En un \"continue\", parte " +
         "del «así termina» del clip anterior: no hagas entrar ni sentarse a quien ya está.",
@@ -228,7 +250,7 @@ const SHOT_SCHEMA = z.object({
   characters: z.array(z.string()).optional().describe("nombres (exactos) de los personajes del inventario que aparecen en el plano"),
   props: z.array(z.string()).optional().describe("nombres (exactos) de los objetos del inventario que aparecen en el plano (máx. 1-2)"),
   wardrobe: WARDROBE_SCHEMA,
-  camera_motion: z.string().optional().describe("el movimiento de cámara, EN INGLÉS y uno solo: copia el prompt del movimiento de references/10b-catalogo-movimientos.md (Camera… Movement… Speed… Framing… End…); para elegirlo, references/10-direccion-camara.md. Va aquí y NO en la descripción: el compilador lo pone justo detrás del estilo"),
+  camera_motion: z.string().optional().describe("la cámara EN INGLÉS y en ≤ 12 palabras, una sola: casi siempre «Static camera, tripod.» o un movimiento lento («Slow push-in to a close-up.»); referencia en references/10-direccion-camara.md. Va aquí y NO en la descripción"),
   requires_lip_sync: z.boolean().optional().describe("true si hay personaje hablando en pantalla (lip-sync)"),
   audio_mode: z
     .enum(["references", "model"])
@@ -252,11 +274,17 @@ const SHOT_SCHEMA = z.object({
     .string()
     .optional()
     .describe(
-      "«Así termina»: cómo queda el ÚLTIMO fotograma de este clip, en 1-3 frases y con @alias: quién se ve y dónde " +
-        "(izquierda/centro/derecha), de pie o sentado, qué tiene en las manos, los objetos que importan contados " +
-        "(«queda UNA manzana en el plato») y quién ha salido de cuadro. Va aparte de `description` (no la ensucies " +
-        "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
+      "«Así termina»: cómo queda el ÚLTIMO fotograma de este clip, en UNA frase (≤ 25 palabras) y con @alias: quién se ve y en qué lado, " +
+        "de pie o sentado y qué tiene en las manos. Va aparte de `description`. El clip siguiente \"continue\" empieza exactamente aquí. " +
         "Escríbelo en TODOS los clips.",
+    ),
+  axis: z
+    .string()
+    .optional()
+    .describe(
+      "EJE de la escena en UNA frase, en español con @alias: dónde está la cámara respecto al decorado y quién queda a " +
+        "cada lado del cuadro («la cámara al sur del banco de trabajo; @elian a la izquierda, @bibo a la derecha»). " +
+        "El MISMO texto en todos los planos de la escena (no cruces el eje). Escríbelo en TODOS los planos.",
     ),
   timeline: TIMELINE_SCHEMA,
   sound: SOUND_SCHEMA,
@@ -360,8 +388,8 @@ export const SHOT_TOOLS: ToolDef[] = [
       "de los beats (on_screen=true → línea de diálogo en el clip; on_screen=false → narración en el montaje). " +
       "El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos los planos del nodo (pásale siempre " +
       "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). Lee `references/09-planificacion-clips.md` " +
-      "antes de llamarla y repasa cada clip con su «Repaso de coherencia» ANTES de escribirlo: al terminar pasa la QA " +
-      "de la escena y cada hallazgo cuesta una ronda más. Para corregir planos ya creados usa update_shot, no vuelvas " +
+      "antes de llamarla (sobre todo «Planificar como Buzzy»): planos cortos y sencillos, casi todos medios y primeros planos, " +
+      "el eje de la escena en `axis`, descripción ≤ 40 palabras, 1-2 tramos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
       "a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
@@ -532,6 +560,11 @@ export const SHOT_TOOLS: ToolDef[] = [
         // on_screen_text del plano: del guion (ScriptScene.on_screen_text) si es el primer plano de la escena
         const onScreenText = isFirstOfScene && scene?.on_screen_text ? scene.on_screen_text : (sh.on_screen_text?.trim() || null);
 
+        warnings.push(...buzzyShotWarnings(sh, `Clip ${order + 1}`));
+        if (WIDE_RE.test(sh.description ?? "")) {
+          const prevWide = i.shots.slice(0, order).some((p) => p.scene_id === sh.scene_id && WIDE_RE.test(p.description ?? ""));
+          if (prevWide) warnings.push(`Clip ${order + 1}: segundo plano general de la escena; como Buzzy, un general como mucho por escena (para situar) y el resto medios, primeros planos y detalles.`);
+        }
         const shot = await ctx.repo.createShot({
           series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
@@ -541,6 +574,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
           last_frame_context: sh.last_frame_context?.trim() || null,
+          axis: sh.axis?.trim() || null,
           timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings),
           sound: sh.sound?.trim() || null,
           on_screen_text: onScreenText,
@@ -602,38 +636,12 @@ export const SHOT_TOOLS: ToolDef[] = [
         );
       }
 
-      // QA de la escena nada más planificar, con REPASO INTERNO (`scene-autofix.ts`): revisa, corrige cada clip
-      // con hallazgos en paralelo y vuelve a revisar lo que cambió, antes de devolver nada. El Director recibe
-      // los planos ya limpios; solo le llega lo que no se arregla en el clip o lo que queda tras el repaso.
-      ctx.emit({ type: "patch", seriesId: sid });
-      const fixedRun = await reviewAndFixNode({
-        nodeId: node.id,
-        deps: {
-          loadGraph: () => ctx.repo.getGraph(sid),
-          updateShot: (id, patch) => ctx.repo.updateShot(id, patch),
-          updateLine: (id, patch) => ctx.repo.updateLine(id, patch),
-        },
-      });
-      const qaBlock = fixedRun
-        ? (() => {
-            const { qa, fixed } = fixedRun;
-            const issues = qa.some((r) => r.blockers.length || r.warnings.length);
-            const fixedText = fixed.length
-              ? `\n\n🛠️ Repaso interno: corregidos ${fixed.reduce((a, f) => a + f.findings, 0)} hallazgo(s) en ${fixed.length} clip(s):\n` +
-                fixed.map((f) => `- Clip #${f.order + 1}: ${f.note || "ajustado"}`).join("\n")
-              : "";
-            console.log(`[plan_shots] ${i.node_code}: repaso interno ${fixedRun.rounds} ronda(s), ${fixed.length} clip(s) corregidos, ~$${fixedRun.costUsd.toFixed(2)}`);
-            return (
-              fixedText +
-              `\n\n🔎 ${qaReportText(qa, i.node_code)}` +
-              (issues
-                ? "\nLo que queda tras el repaso interno: corrígelo tú con update_shot (todos los clips afectados en paralelo, " +
-                  "en una sola tanda) y llama una vez a review_shots. NUNCA vuelvas a llamar a plan_shots para corregir. " +
-                  "Lo que no es del clip (una hoja, una voz, el estilo, el modelo) o lo que cambie la historia, pregúntaselo " +
-                  "al usuario (references/15-qa-escena.md)."
-                : "\nCuéntale al usuario, en una lista corta, qué has pulido en el repaso.")
-            );
-          })()
+      // Sin repaso con LLM al planificar (26-12-2026, v5: «quita el QA antes de planificar y después de cada
+      // toma»): solo las comprobaciones fijas del compilador (hojas, voces, fotogramas), gratis e instantáneas.
+      // La revisión de coherencia queda para cuando el usuario la pida (review_shots).
+      const fixedQa = await qaShots({ graph: (await ctx.repo.getGraph(sid))!, shots: (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id).sort((x, y) => x.order_index - y.order_index), review: "saved" });
+      const qaBlock = fixedQa.some((r) => r.blockers.length || r.warnings.length)
+        ? `\n\n🔎 ${qaReportText(fixedQa, i.node_code)}\nSon comprobaciones fijas (faltan hojas, voces o imágenes): corrígelas con update_shot o pregúntale al usuario lo que no es del clip.`
         : "";
       ctx.emit({ type: "patch", seriesId: sid });
       const replaced = existing.length ? ` (reemplazados ${existing.length} plano(s) previos del nodo)` : "";
@@ -700,6 +708,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         "con esto). El clip siguiente \"continue\" empieza exactamente aquí: su acción parte de este estado. " +
         "Si cambias la acción y cambia cómo acaba, actualízalo; revisa también el clip siguiente si es \"continue\".",
     ),
+      axis: z.string().optional().describe("Eje de la escena en una frase (ver plan_shots). Vacío = sin eje."),
       timeline: TIMELINE_SCHEMA.describe("Línea de tiempo del clip (sustituye a la anterior; [] = sin tramos). Ver plan_shots."),
       sound: SOUND_SCHEMA,
       on_screen_text: ON_SCREEN_TEXT_SCHEMA,
@@ -725,6 +734,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       const patch: Record<string, unknown> = { ...rest };
       if (rest.last_frame_context !== undefined) patch.last_frame_context = rest.last_frame_context.trim() || null;
       if (rest.sound !== undefined) patch.sound = rest.sound.trim() || null;
+      if (rest.axis !== undefined) patch.axis = rest.axis.trim() || null;
       if (rest.on_screen_text !== undefined) patch.on_screen_text = rest.on_screen_text.trim() || null;
       if (rest.timeline !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
@@ -741,7 +751,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         else warnings0.push("ignore_review_blockers: este clip aún no tiene revisión de coherencia (usa review_shots); no hay nada que ignorar.");
       }
       const warnings: string[] = warnings0;
-      const affectsImage = ["description", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
+      const affectsImage = ["description", "axis", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
         (k) => (i as Record<string, unknown>)[k] !== undefined,
       );
 
@@ -1427,11 +1437,11 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   // si el clip cambió). Con bloqueos no se genera: el Director los enseña y propone corregirlos.
   // `targetShots` ya lleva los cambios de este mismo turno (p. ej. audio_mode:"model" del aviso de voz).
   const qaTargets = targetShots.map((s) => (breakChainShotId === s.id ? { ...s, transition: "cut" as const } : s));
-  const [qa, sheets] = await Promise.all([
-    qaShots({ graph, shots: qaTargets, review: "run", updateShot: (id, patch) => ctx.repo.updateShot(id, patch) }),
-    // Hoja de continuidad de cada escena tocada (scene-continuity.ts): lo que solo se ve leyendo la escena entera.
-    ensureSceneContinuity({ graph, node, targets: qaTargets, updateNode: (id, patch) => ctx.repo.updateNode(id, patch) }),
-  ]);
+  // v5 (26-12-2026): sin revisión con LLM antes de generar. Solo las comprobaciones fijas y, si el usuario
+  // pidió review_shots, la revisión que guardó (si el clip no ha cambiado). La hoja de continuidad de la
+  // escena tampoco se hace sola: queda para review_scene_continuity a petición.
+  const qa = await qaShots({ graph, shots: qaTargets, review: "saved" });
+  const sheets: Awaited<ReturnType<typeof ensureSceneContinuity>> = [];
   for (const sh of sheets) {
     for (const f of sh.findings) {
       const r = qa.find((x) => x.order === f.order);

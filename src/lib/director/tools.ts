@@ -15,6 +15,8 @@ import { SCRIPT_TOOLS } from "./tool-groups/script";
 import { PRODUCTION_TOOLS } from "./tool-groups/production";
 import { COVER_TOOLS } from "./tool-groups/cover";
 import { SHOT_TOOLS } from "./tool-groups/shots";
+import { DUB_TOOLS } from "./tool-groups/dub";
+import { LOCALIZATION_TOOLS } from "./tool-groups/localization";
 import { TAKE_TOOLS } from "./tool-groups/takes";
 import { MUSIC_TOOLS } from "./tool-groups/music";
 import { MONTAGE_TOOLS } from "./tool-groups/montage";
@@ -42,6 +44,8 @@ export const TOOLS: ToolDef[] = [
   ...TAKE_TOOLS,
   ...MUSIC_TOOLS,
   ...MONTAGE_TOOLS,
+  ...DUB_TOOLS,
+  ...LOCALIZATION_TOOLS,
   ...SHARE_TOOLS,
   ...JOBS_TOOLS,
 ];

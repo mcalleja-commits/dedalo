@@ -201,6 +201,15 @@
     "update_montage",
     "render_montage",
     "assemble_episode",
-    "review_take"
+    "review_take",
+    "create_dub",
+    "update_dub_line",
+    "generate_dub_voices",
+    "prepare_dub_sfx",
+    "get_dub_status",
+    "delete_dub",
+    "update_dub_text",
+    "generate_dub_cover",
+    "set_language_published"
   ]
 }

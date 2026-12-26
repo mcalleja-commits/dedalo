@@ -505,7 +505,7 @@ export function compileShot(opts: {
     );
   }
 
-  const { prompt, warnings: promptWarnings, timings } = buildPrompt({
+  const { prompt, warnings: promptWarnings, timings } = (promptStyleFor(graph.series) === "compact" ? buildCompactPrompt : buildPrompt)({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
   });
@@ -638,6 +638,170 @@ export function alignLineTimings(
     cursor = end + 0.3;
     return { start: round(start), end: round(end) };
   });
+}
+
+/**
+ * Formato del prompt (v5, 26-12-2026: «hagámoslo como Buzzy»): "compact" (por defecto) = prompt corto de
+ * ~150-250 palabras; "sections" = el de secciones REFERENCES…CONSTRAINTS de antes (más largo). Con prompts
+ * largos (~2.400 palabras reales, prueba del 26-12) Muse se inventaba el decorado; con ~210 acertaba.
+ */
+export function promptStyleFor(series: Pick<SeriesGraph["series"], "production_settings">): "compact" | "sections" {
+  return series.production_settings?.prompt_style === "sections" ? "sections" : "compact";
+}
+
+/** Palabras (contando «[Image» y «1]» por separado) a partir de las que el prompt corto avisa. */
+export const COMPACT_PROMPT_MAX_WORDS = 320;
+
+/** Instrucción de uso de cada referencia, clara y corta (como Buzzy: una línea por imagen). */
+function compactReferenceLine(r: ReferencePlanItem, transforms: boolean): string {
+  if (r.kind === "character") return `${r.tag} is ${r.label}: the same face, hair, build and outfit${transforms ? " (only the transformation in the action changes them)" : ""}.`;
+  if (r.kind === "location") return `${r.tag} is ${r.label}: the same place, layout and materials; the camera sees only the part this shot needs.`;
+  return `${r.tag} is ${r.label}: the same shape, size, colours and materials.`;
+}
+
+/** Qué NO usar de las hojas, una vez para todas (Buzzy: «no uses el fondo blanco ni la hoja»). */
+const COMPACT_SHEET_RULE =
+  "From each reference use only the person, place or object: never its white background, several views, grid or labels. Pose, expression and light come from this shot.";
+
+/** La voz descrita en ≤ ~25 palabras: las primeras frases enteras que quepan (edad, registro, timbre). */
+function shortVoice(d: string): string {
+  const sentences = d.replace(/\s+/g, " ").trim().split(/(?<=[.;])\s/);
+  let out = "";
+  for (const s of sentences) {
+    const next = out ? `${out} ${s}` : s;
+    if (out && next.split(" ").length > 25) break;
+    out = next;
+  }
+  return out.replace(/[.;]\s*$/, "");
+}
+
+/** Primera frase del medio del estilo (sin la paleta, la luz ni los detalles): una línea, como Buzzy. */
+function compactStyleLine(series: SeriesGraph["series"], hasCharacters: boolean): string | null {
+  const medium = series.visual_style_spec?.medium?.trim();
+  if (medium) return ensureSentence(medium.replace(/\.+$/, ""));
+  const style = videoStyleForShot(series, { hasCharacters });
+  if (!style) return series.genre?.trim() ? ensureSentence(series.genre.trim()) : null;
+  const first = style.look.split(/(?<=\.)\s/)[0] ?? style.look;
+  return ensureSentence(first);
+}
+
+/**
+ * Prompt CORTO (v5, como Buzzy): una línea por referencia con su uso, el estilo en una línea, el eje en una
+ * frase, la cámara, la acción (descripción + 1-2 tramos), cómo acaba, el diálogo literal con su turno, el
+ * sonido y las reglas mínimas. Sin repetir nada en varias secciones.
+ */
+function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<typeof buildPrompt> {
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
+  const warnings: string[] = [];
+  const out: string[] = [];
+  const taggedRefs = refs.filter((r) => r.tag);
+  const onScreen = onScreenCharacters(graph, shot, refs);
+  const transforms = shotTransforms(shot);
+  const narrationOnly = (l: DialogueLine) => {
+    const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+    return l.kind === "narration" || c?.kind === "narrator";
+  };
+
+  // Personajes del plano que la descripción no nombra con @alias: no viaja su ficha (mismo aviso que el largo).
+  const described = new Set(refs.map((r) => r.alias).filter(Boolean));
+  const unnamed = new Set<string>();
+  for (const id of shot.character_ids ?? []) {
+    const c = graph.characters.find((x) => x.id === id);
+    if (c && c.kind !== "narrator" && (!c.alias || !described.has(c.alias.toLowerCase()))) unnamed.add(c.name);
+  }
+  if (unnamed.size > 0) {
+    warnings.push(
+      `${[...unnamed].join(", ")} sale(n) en el plano pero la descripción no lo(s) nombra con @alias: no se adjunta su imagen de referencia. ` +
+        "Si se ve en el clip, nómbralo en la descripción; si no, quítalo.",
+    );
+  }
+
+  // 1. Referencias: qué es cada imagen y qué usar de ella.
+  const refLines = taggedRefs.map((r) => compactReferenceLine(r, transforms));
+  if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE);
+  if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous shot: keep the same set, positions, props, wardrobe and light; this is a new camera angle, do not copy its framing.`);
+  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+  if (refLines.length) out.push(refLines.join("\n"));
+
+  // 2. Estilo (una línea), eje, cámara.
+  const head: string[] = [];
+  const style = compactStyleLine(graph.series, onScreen.length > 0);
+  if (style) head.push(`Style: ${style} Same look in every frame.`);
+  else warnings.push("La serie no tiene estilo visual guardado (set_visual_style): cada clip puede salir con un estilo distinto.");
+  if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))}`);
+  else if (onScreen.length > 1) warnings.push("El plano no tiene eje (`axis`): escribe en una frase dónde está la cámara y quién queda a cada lado, igual en toda la escena.");
+  if (shot.camera_motion?.trim()) head.push(`Camera: ${ensureSentence(shot.camera_motion.trim())}`);
+  if (head.length) out.push(head.join("\n"));
+
+  // 3. Acción: inicio encadenado, descripción con las etiquetas, tramos, final.
+  const action: string[] = [];
+  const continues = !firstLast && (shot.transition ?? "continue") === "continue";
+  if (continues && hasInputFrame) action.push("Start: the clip opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
+  else if (continues && startState?.text.trim()) action.push(`Start: ${ensureSentence(namesForAliases(startState.text.trim(), graph))}`);
+  const refInfo: Record<string, { tag: string | null; name: string }> = {};
+  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  const desc = ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo));
+  const only = onScreen.length === 1 ? ` Only ${onScreen[0].name} is in the shot.` : onScreen.length > 1 ? ` Only ${listNames(onScreen.map((c) => c.name))} are in the shot, each one once.` : "";
+  if (desc.trim()) action.push(`Shot: ${desc}${only}`);
+  const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
+  for (const b of beats) action.push(`${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(namesForAliases(b.action.trim(), graph))}`);
+  if (shot.last_frame_context?.trim()) action.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
+  if (action.length) out.push(action.join("\n"));
+
+  // 4. Diálogo literal con su turno (la narración va en el montaje, salvo narration_mode "clip").
+  let lineTimingsOut: { line_id: string; start: number; end: number }[] = [];
+  const narrationMode = graph.series.production_settings?.narration_mode ?? "montage";
+  const linesForClip = narrationMode === "montage" ? lines.filter((l) => !narrationOnly(l)) : lines;
+  if (linesForClip.length > 0) {
+    const timings = alignLineTimings(linesForClip, shot.timeline, shot.duration_seconds, graph);
+    lineTimingsOut = timings ? linesForClip.map((l, k) => ({ line_id: l.id, start: timings[k].start, end: timings[k].end })) : [];
+    const needed = dialogueSecondsNeeded(linesForClip);
+    if (shot.duration_seconds && needed > shot.duration_seconds + 0.2) {
+      warnings.push(`El habla no cabe holgada en ${shot.duration_seconds} s (necesita ~${needed} s): alarga el clip, acorta las réplicas o repártelas.`);
+    }
+    const lang = languagePhraseForCode(graph.series.language);
+    const body = linesForClip.map((l, k) => {
+      const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
+      const t = timings?.[k];
+      const when = t ? ` (${secs(t.start)}-${secs(t.end)} s)` : "";
+      if (narrationOnly(l)) return `Voice-over${when}${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
+      return `${c?.name ?? l.speaker ?? "Someone"}${when}${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
+    });
+    const rules: string[] = [`Spoken in ${lang}, word for word.`];
+    const dialogue = linesForClip.filter((l) => !narrationOnly(l));
+    const speakerIds = new Set(dialogue.map((l) => l.character_id).filter(Boolean));
+    const silent = onScreen.filter((c) => !speakerIds.has(c.id)).map((c) => c.name);
+    if (dialogue.length) rules.push("Whoever speaks moves their lips; one person at a time.");
+    if (silent.length && dialogue.length) rules.push(`${listNames(silent)} ${silent.length === 1 ? "does" : "do"} not speak.`);
+    const lastEnd = timings?.length ? timings[timings.length - 1].end : null;
+    if (lastEnd !== null && shot.duration_seconds && lastEnd <= shot.duration_seconds - SPEECH_TAIL_S + 0.05) rules.push(`Silence after ${secs(lastEnd)} s.`);
+    else if (lastEnd !== null && shot.duration_seconds) warnings.push(`La última frase acaba en ${secs(lastEnd)} s de un clip de ${secs(shot.duration_seconds)} s: sin ${secs(SPEECH_TAIL_S)} s de silencio al final, la voz suele cortarse.`);
+    if (!useVoiceRefs) {
+      for (const c of speakers) {
+        const d = voiceDescriptionFor(c);
+        if (d) rules.push(`${c.name}'s voice: ${shortVoice(d)}.`);
+      }
+    }
+    out.push(`Dialogue:\n${body.join("\n")}\n${rules.join(" ")}`);
+  }
+
+  // 5. Sonido y reglas mínimas.
+  out.push(
+    [
+      `Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Sound effects in sync with the action and the ambience of the place; no music.`,
+      `One continuous shot, no cuts. No on-screen text.${onScreen.length === 0 && lines.every(narrationOnly) ? " No people." : ""}`,
+    ].join("\n"),
+  );
+  if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
+    warnings.push("La descripción pide texto en pantalla (rótulo, título…): pásalo a on_screen_text (se incrusta en postproducción).");
+  }
+
+  const prompt = out.join("\n\n");
+  const words = prompt.split(/\s+/).filter(Boolean).length;
+  if (words > COMPACT_PROMPT_MAX_WORDS) {
+    warnings.push(`El prompt tiene ${words} palabras (objetivo ≤ ${COMPACT_PROMPT_MAX_WORDS}, como Buzzy): acorta la descripción (≤ 40 palabras), los tramos (≤ 20 cada uno) y la cámara.`);
+  }
+  return { prompt, warnings, timings: lineTimingsOut };
 }
 
 /**

@@ -14,6 +14,7 @@ import type { PersistDeps } from "./types";
 import { nowIso } from "./lease";
 import { renderMontage, type ClipData } from "@/lib/montage/render";
 import { buildAssetKey, putPublicObject } from "@/lib/storage";
+import { ensureStemsForShots, voiceStemsOn } from "@/lib/audio/stems";
 import { readFile, mkdir, rm } from "fs/promises";
 import path from "path";
 
@@ -35,7 +36,7 @@ export async function processMergeJob(repo: Repo, deps: PersistDeps, job: Job): 
 
     if (mode === "final" || mode === "animatic") {
       // Render con montaje
-      await processMontageJob(repo, job, node, shots, mode as "final" | "animatic");
+      await processMontageJob(repo, job, node, shots as Shot[], mode as "final" | "animatic");
     } else {
       // Merge simple (clásico)
       await processSimpleMerge(repo, deps, job, node, shots);
@@ -87,7 +88,7 @@ async function processMontageJob(
   repo: Repo,
   job: Job,
   node: { id: string; code: string; montage?: EpisodeMontage | null },
-  shots: Array<{ id: string; clip_video_url?: string | null; duration_seconds: number }>,
+  shotsIn: Shot[],
   mode: "final" | "animatic",
 ): Promise<void> {
   const montage = node.montage;
@@ -103,6 +104,33 @@ async function processMontageJob(
   const height = 1280; // resolución vertical típica
   const width = Math.round((height * w) / h);
 
+  const lang = typeof (job.payload as { lang?: unknown })?.lang === "string" ? String((job.payload as { lang: string }).lang) : null;
+  const lines = await repo.listLines(job.series_id);
+  const nodeLines = lines.filter((l) => l.node_id === node.id);
+
+  // Render en su carpeta de trabajo.
+  const workDir = path.join(process.cwd(), ".tmp", `montage-${Date.now()}`);
+  await mkdir(workDir, { recursive: true });
+
+  // VOZ Y FONDO de cada clip con diálogo (una vez por clip, 0,02 $): subtítulos exactos medidos en la voz
+  // aislada y fondo sin voz para los doblajes (ver `src/lib/audio/stems.ts`). Un clip que falle sigue sin
+  // separación, con aviso. Un doblaje la necesita siempre.
+  let shots = shotsIn;
+  let stemsCost = 0;
+  const stemsWarnings: string[] = [];
+  if (mode === "final" && (lang || voiceStemsOn(series.production_settings))) {
+    const withLines = new Set(nodeLines.map((l) => l.shot_id).filter(Boolean));
+    const r = await ensureStemsForShots(shotsIn, job.series_id, {
+      workDir,
+      needs: (s) => withLines.has(s.id),
+      updateShot: (id, patch) => repo.updateShot(id, patch),
+    });
+    shots = r.shots;
+    stemsCost = r.costUsd;
+    stemsWarnings.push(...r.warnings);
+    if (r.separated) console.log(`[montage] voz separada en ${r.separated} clip(s) (~$${r.costUsd.toFixed(3)})`);
+  }
+
   // Preparar datos de clips
   const clips: ClipData[] = shots.map((s) => ({
     shot: s as unknown as Shot,
@@ -110,16 +138,12 @@ async function processMontageJob(
     duration: s.duration_seconds,
   }));
 
-  // Render
-  const workDir = path.join(process.cwd(), ".tmp", `montage-${Date.now()}`);
-  await mkdir(workDir, { recursive: true });
-
   try {
     const outputPath = path.join(workDir, `episode-${node.code}.mp4`);
 
     // El efecto de voz de cada frase (por radio, teléfono…) se lee de la línea AHORA: si el usuario lo
     // cambió después de construir el montaje, el render usa el valor actual (src/lib/voice-fx.ts).
-    const lineFx = new Map((await repo.listLines(job.series_id)).map((l) => [l.id, l.voice_fx ?? null]));
+    const lineFx = new Map(lines.map((l) => [l.id, l.voice_fx ?? null]));
     const montageNow = {
       ...montage,
       narration: montage.narration.map((n) => (n.line_id && lineFx.has(n.line_id) ? { ...n, voice_fx: lineFx.get(n.line_id) } : n)),
@@ -129,13 +153,34 @@ async function processMontageJob(
       canvas: { width, height },
       workDir,
       outputPath,
+      lang,
+      lines: nodeLines,
     });
+    result.warnings.unshift(...stemsWarnings);
 
     // Subir a S3
     const buffer = await readFile(outputPath);
-    const filename = `episode-${node.code}-${Date.now()}.mp4`;
+    const filename = `episode-${node.code}${lang ? `-${lang}` : ""}-${Date.now()}.mp4`;
     const key = buildAssetKey(job.series_id, "clips", filename);
     const url = await putPublicObject(key, buffer, "video/mp4");
+
+    if (lang) {
+      // DOBLAJE: su salida y sus subtítulos van aparte; el original (output, subtítulos) no se toca.
+      const fresh = (await repo.listNodes(job.series_id)).find((n) => n.id === node.id)?.montage ?? montage;
+      await repo.updateNode(node.id, {
+        montage: {
+          ...fresh,
+          outputs: {
+            ...(fresh.outputs ?? {}),
+            [lang]: { url, duration_seconds: result.duration, mode, built_at: nowIso(), warnings: result.warnings, voice_conflicts: result.conflicts, subtitles: result.montage.subtitles },
+          },
+          updated_at: nowIso(),
+        },
+      });
+      await repo.updateJob(job.id, { status: "done", result_url: url, cost_usd: stemsCost, cost_real_usd: stemsCost, finished_at: nowIso(), locked_by: null, locked_until: null });
+      await rm(workDir, { recursive: true, force: true });
+      return;
+    }
 
     // Actualizar nodo y montage.output
     await repo.updateNode(node.id, {
@@ -160,8 +205,8 @@ async function processMontageJob(
     await repo.updateJob(job.id, {
       status: "done",
       result_url: url,
-      cost_usd: 0,
-      cost_real_usd: 0,
+      cost_usd: stemsCost,
+      cost_real_usd: stemsCost,
       finished_at: nowIso(),
       locked_by: null,
       locked_until: null,

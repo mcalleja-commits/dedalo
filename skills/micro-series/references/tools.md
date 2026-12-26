@@ -144,9 +144,27 @@ estas MISMAS tools (`generate_shot`/`generate_episode`) vía `POST /api/series/[
 `run`, mismos validadores, mismo coste. El usuario ve el mismo diálogo de confirmación (coste, avisos,
 o las opciones de la cadena) que tú verías como texto.
 
+## Doblaje (otro idioma sin volver a rodar)
+
+Los clips se generan una vez; el doblaje cambia las voces, los subtítulos y los rótulos. Flujo y reglas
+en `references/19-doblaje.md`. La interfaz llama a estas mismas tools por `POST /api/series/<id>/tools/<nombre>`.
+
+| Tool | Qué hace |
+|---|---|
+| `create_dub` 💰 | `{language, node_id?, retranslate?, dry_run?, user_confirmed_cost?}`. Añade el idioma (BCP-47, uno de XTTS-v2, distinto del de la serie) como doblaje de la serie y traduce con el LLM todas las frases, los rótulos del montaje y la ficha del portal (título adaptado, logline, sinopsis, género, temporadas, episodios y opciones): cada frase ajustada a lo que dura la original (segundos y sílabas), nombres propios intactos, registro de cada personaje, sin añadir ni quitar nada, comas entre trozos muy cortos. Céntimos (~0,05 $ por episodio): sin confirmar devuelve la tabla de coste por episodio. Nunca retraduce las frases editadas a mano; al repetirla solo traduce lo que falte o cuya frase original cambió (`retranslate:true` rehace las demás) |
+| `update_dub_line` | `{line_id, language, text}`. Corrige la traducción de una frase: queda `edited` (no se vuelve a traducir) y, si cambia el texto, su toma de voz queda vieja. Gratis |
+| `generate_dub_voices` 💰 | `{language, node_id?, dry_run?, user_confirmed_cost?}`. Encola la toma de voz de cada frase sin toma, con la toma vieja o fallida (~0,003 $ por frase, con confirmación): XTTS-v2 clona la voz desde la muestra de la ficha del personaje (narración: la del narrador) en cada llamada, **sin crear voces en ElevenLabs**. Error con la lista si alguna frase no tiene personaje con voz. Cada toma se limpia (silencios fuera, pausas a 0,3 s), se transcribe para comprobar que dice el texto y, si no, se repite UNA vez con comas; si vuelve a fallar queda «fallida» con lo que se oyó |
+| `prepare_dub_sfx` | `{node_id, language}`. Repone en el montaje los golpes del clip que sonaban DEBAJO de una frase y que el fondo sin voz pierde: un efecto `dub_only` (solo suena en los doblajes) con un impacto en cada golpe, diseñado desde las notas de sonido del plano. Sin notas o si no son un impacto, avisa y no crea nada. Sus audios se generan con `generate_montage_audio` (o al montar) |
+| `get_dub_status` | `{language?}`. Por idioma y episodio: frases traducidas y editadas, con voz, en curso, viejas y fallidas (con lo que se oyó), rótulos traducidos y si hay render. Gratis |
+| `delete_dub` | `{language, user_confirmed?}`. Borra el idioma: traducciones, tomas, rótulos y renders de ese idioma (cancela las tomas en cola). Pide confirmación: lo gastado no se recupera |
+| `assemble_episode {language}` | Con `language`, renderiza el episodio en el doblaje sobre el montaje del original (que tiene que estar montado y al día): exige todas las frases con su toma vigente (si no, devuelve la lista), encarga el audio pendiente del montaje (también los efectos `dub_only`) y deja el render en `montage.outputs[idioma]` |
+| `update_dub_text` | `{language, entity: series\|season\|episode\|choice, entity_id?, field, text}`. Corrige un texto de la ficha en ese idioma (queda `edited`, no se retraduce); `text:""` lo quita (sale el original). Gratis |
+| `generate_dub_cover` 💰 | `{language, dry_run?, user_confirmed_cost?}`. Portada del idioma: la original editada cambiando SOLO el título dibujado por el traducido (~0,17 $, con confirmación). Si el título es igual, reutiliza la original gratis |
+| `set_language_published` | `{language, published}`. Publica o retira la serie del portal en un idioma (también el original). Al publicar avisa de lo que falta. Solo cuando el usuario lo pida |
+
 ## Fase C · Tráiler y difusión
 
 | Tool | Qué hace |
 |---|---|
 | `plan_trailer`, `trim_clip`, `generate_trailer_shot`, `add_title_card`, `merge_trailer` | **Todavía no disponibles.** Hasta que existan, ofrece el plan del tráiler como texto (ver `references/11-trailer.md`), sin llamarlas. |
-| `export_share` | Publica la serie interactiva en un enlace público |
+| `export_share` | Publica la serie en un enlace público, una página por idioma: `…/share/<id>/<token>/<locale>/index.html` (ficha, portada, vídeo y subtítulos de ese idioma; sin doblaje, el original con subtítulos en ese idioma) y una raíz que abre el idioma del navegador. Devuelve el enlace de cada idioma y avisa de lo que falta en cada uno |

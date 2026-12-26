@@ -14,7 +14,9 @@ export const series: Series = {
   // Los tests de voz/narración en el clip se escribieron para el modo antiguo: la serie de prueba lo fija
   // explícito. El comportamiento por defecto (narration_mode sin definir = "montage", la narración fuera del
   // clip) se prueba en narration-montage.test.ts sobrescribiendo production_settings.
-  production_settings: { narration_mode: "clip" } as Series["production_settings"],
+  // Formato del prompt: los tests del compilador se escribieron para el de SECCIONES; el corto (por defecto
+  // desde v5) se prueba en compact-prompt.test.ts.
+  production_settings: { narration_mode: "clip", prompt_style: "sections" } as Series["production_settings"],
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };

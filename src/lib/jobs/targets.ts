@@ -23,6 +23,8 @@ export function folderForJob(job: Job): AssetFolder {
   if (entity === "shot_frame" || entity === "shot_clip" || entity === "node_clip" || entity === "episode_merge") return "clips";
   // Jobs de audio del montaje y del kit musical.
   if (entity === "montage_audio" || entity === "music_kit") return "clips";
+  // Toma de voz de un doblaje: el audio crudo de XTTS (la toma limpia la sube `finalizeDubTake` aparte).
+  if (entity === "line_dub") return "clips";
   // Legacy (payload.character_id/location_id/cover_series_id) o planos sin target explícito.
   const p = (job.payload ?? {}) as Record<string, unknown>;
   if (p.character_id) return "character";
@@ -103,9 +105,24 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
       else await repo.updateProp(id, { image_url: url } satisfies Partial<Prop>);
       return;
     }
-    case "cover":
+    case "cover": {
+      // Con `slot` = idioma: portada de ese doblaje (la original editada), no la de la serie.
+      if (target.slot) {
+        const p = (job.payload ?? {}) as { title_text?: string; cover_source_url?: string };
+        const { getSeriesDub, setSeriesDub } = await import("@/lib/dub/store");
+        const row = await getSeriesDub(repo, job.series_id, target.slot);
+        if (!row) return; // el doblaje se borró mientras se hacía la portada
+        await setSeriesDub(repo, job.series_id, target.slot, {
+          cover_url: url,
+          cover_source_url: p.cover_source_url ?? null,
+          cover_title_text: p.title_text ?? null,
+          cost_usd: Math.round(((row.cost_usd ?? 0) + (job.cost_real_usd ?? job.cost_usd ?? 0)) * 10000) / 10000,
+        });
+        return;
+      }
       await repo.updateSeries(job.series_id, { cover_url: url });
       return;
+    }
     case "shot_frame":
       if (job.shot_id) await repo.updateShot(job.shot_id, { start_frame_url: url, status: "framing" });
       return;
@@ -154,6 +171,15 @@ async function applyTarget(repo: Repo, job: Job, target: NonNullable<Job["target
       }
       return;
     }
+    case "line_dub": {
+      // Toma de voz de un doblaje (frase `id`, idioma `slot`): se limpia, se comprueba con transcripción y
+      // se guarda en `line.translations[slot]`; si no dice el texto, encola un reintento (ver dub/voice-take.ts).
+      // Serializa por frase por dentro (las escrituras de la frase y de `series.dubs` van con candado).
+      if (!id || !target.slot) return;
+      const { finalizeDubTake } = await import("@/lib/dub/voice-take");
+      await finalizeDubTake(repo, job, url);
+      return;
+    }
   }
 }
 
@@ -186,9 +212,12 @@ async function getDuration(url: string): Promise<number | null> {
   }
 }
 
-/** Candado en memoria por id: encadena las tareas sobre el mismo episodio (un solo proceso de motor). */
+/**
+ * Candado en memoria por id: encadena las tareas sobre el mismo episodio (un solo proceso de motor).
+ * Exportado para el doblaje (rótulos traducidos y efectos `dub_only` del montaje, `src/lib/dub/*`).
+ */
 const nodeLocks = new Map<string, Promise<unknown>>();
-async function withNodeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export async function withNodeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = nodeLocks.get(key) ?? Promise.resolve();
   const run = prev.catch(() => {}).then(fn);
   nodeLocks.set(key, run);

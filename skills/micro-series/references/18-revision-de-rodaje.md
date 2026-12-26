@@ -1,11 +1,11 @@
 # Revisión de rodaje
 
-**Cada clip se revisa SOLO al terminar de generarse** (desde el 24-12-2026), antes de dar su trabajo por
-terminado: comprobaciones fijas (movimiento, voz cortada al final) y el modelo de visión frente al guion
-(~0,14 $ por clip). Se ajusta con `production_settings.auto_take_review`: `"vision"` (por defecto), `"free"`
-(solo las fijas, gratis) u `"off"`. La revisión queda en el plano (`take_reviews`) y la ves en el estado.
+**Las tomas NO se revisan solas** (v5, 26-12-2026): `production_settings.auto_take_review` vale `"off"` por
+defecto. El usuario mira el clip y, si quiere, te pide `review_take`. Si alguien activa la revisión
+automática (`"vision"`: comprobaciones fijas + modelo de visión, ~0,14 $ por clip; `"free"`: solo las fijas),
+cada clip se revisa al terminar y la revisión queda en el plano (`take_reviews`).
 
-**La escena se para con un «retake».** Los planos de una misma escena se generan en orden (las escenas
+**Con la revisión automática activada, la escena se para con un «retake».** Los planos de una misma escena se generan en orden (las escenas
 distintas, en paralelo). Si la toma de un plano pide rehacerse, el siguiente de su escena NO se envía:
 su trabajo falla con «Escena parada: el plano N no pasó la revisión de toma (…)». No se genera encima de un
 plano malo. Qué haces:
@@ -14,7 +14,7 @@ plano malo. Qué haces:
 - Si el usuario da la toma por buena, apruébala (`approve_shots`): la aprobación desbloquea la escena. Luego
   vuelve a generar los planos que se pararon.
 
-`review_take` sigue disponible para revisar a mano un clip (por ejemplo, uno anterior a esta revisión automática).
+`review_take` revisa a mano un clip cuando el usuario lo pide.
 
 ## Proceso
 

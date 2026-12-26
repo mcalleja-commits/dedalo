@@ -163,8 +163,10 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    que entendería un espectador (`references/06c-editor-de-guion.md`). Corrige con `update_script_scene`
    hasta que apruebe y enséñale al usuario el guion y el informe; `approve_episode_script` solo con su
    OK (o `force:true` si decide seguir con hallazgos). `plan_shots` no planifica sin guion aprobado.
-1. **Planificar los clips de todos los episodios** (`plan_shots`) → `references/09-planificacion-clips.md`
-   y `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
+1. **Planificar los clips de todos los episodios** (`plan_shots`) → primero «Planificar como Buzzy» de
+   `references/09-planificacion-clips.md` (clips cortos: descripción ≤ 40 palabras, 1-2 tramos, el eje en
+   `axis`, ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro) y
+   `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
    `references/10c-encuadres-y-angulos.md`). La **descripción de cada clip es solo la escena**, lo que
    ve el usuario, empezando por el tamaño de plano y el ángulo y compuesta en capas: el estilo, la cámara
@@ -179,21 +181,17 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    `10-direccion-camara.md`). La **voz en off no va en el clip**: va en el montaje como pista aparte
    (`narration_mode`, por defecto `"montage"`); el clip lleva solo el diálogo en cuadro y los efectos.
 2. **Presentar el storyboard y pedir revisión.** Es el momento de cambiar cualquier cosa. `plan_shots`
-   ya devuelve el **QA de la escena** del episodio tras su **repaso interno** (revisa y corrige cada clip
-   antes de devolvértelo): el objetivo es **cero bloqueos y cero avisos** sin que el usuario los vea. Si
-   queda algo de contenido, corrígelo tú (`update_shot` en paralelo + un `review_shots`; nunca vuelvas a
-   llamar a `plan_shots` para corregir) y cuenta al usuario qué se ha pulido; solo le preguntas lo que no
-   es del clip o cambia la historia (`references/15-qa-escena.md`). Para no generarlos, escribe cada clip
-   siguiendo el «Repaso de coherencia» de `09-planificacion-clips.md`.
+   devuelve solo las **comprobaciones fijas** (faltan hojas, voces o imágenes): no hay repaso con LLM al
+   planificar (v5, 26-12-2026). Escribe bien cada clip a la primera siguiendo el «Repaso de coherencia» de
+   `09-planificacion-clips.md` y los criterios de `references/15-qa-escena.md`. Si el usuario pide revisar
+   la escena, `review_shots` (y corriges con `update_shot` lo que acepte); no la lances por tu cuenta.
 3. **Bucle de cambios con checklist**, hasta que el usuario diga que no quiere más cambios.
 4. **Validación explícita** del storyboard completo → `approve_storyboard`. Si pide cambios, vuelve al 3.
 5. **Componer resumen y guion de cada episodio** (`compose_scene_from_shots`).
-6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`, y el **QA de la escena** →
-   `review_shots` sobre el episodio (reglas en `references/15-qa-escena.md`), y la **hoja de continuidad**
-   → `review_scene_continuity` (la escena entera de seguido: lados, sitios, estados, sonidos que cruzan el
-   corte). Enseña al usuario cada bloqueo y aviso con su arreglo; si te pide corregirlo, `update_shot` y las
-   dos revisiones otra vez hasta que no queden bloqueos. `generate_*` pasa los dos solos y no genera con
-   bloqueos. Tras generar, cada toma se revisa sola y un «retake» para su escena (`18-revision-de-rodaje.md`).
+6. **Pasar la checklist** → `checklists/antes-de-generar-episodio.md`. `generate_*` solo aplica las
+   comprobaciones fijas (gratis) y no genera con esos bloqueos. El **QA de la escena** (`review_shots`) y la
+   **hoja de continuidad** (`review_scene_continuity`) son a petición del usuario, no automáticos. Tras
+   generar, las tomas no se revisan solas (`auto_take_review` en `"off"` por defecto).
 7. **Estimar el coste total** (`estimate_production_cost`) con el precio real del modelo.
 8. **Preguntar qué producir**: la serie completa, algunos episodios, una escena o más tarde. Solo con
    una respuesta explícita se llama a `generate_episode` / `generate_episodes` / `generate_shot`.
@@ -207,7 +205,7 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    Después de encolar, sigue `references/13-seguimiento-trabajos.md`: informa del lote, no esperes a
    que un episodio entero termine.
 
-9. **Revisión de rodaje** → `references/18-revision-de-rodaje.md`. Con cada clip generado,
+9. **Revisión de rodaje** → `references/18-revision-de-rodaje.md`. Solo cuando el usuario lo pida,
    `review_take` (fotogramas + defectos de movimiento + visión frente al guion): `ok`, `retake` o
    `accept_with_notes`. Máximo 3 tomas por plano; a la tercera fallida, tabla de diagnóstico y decide el
    usuario. Nunca regeneres sin su OK.
@@ -220,6 +218,10 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
     clips y kit musical aprobado, monta, encarga el audio pendiente (un solo coste a confirmar) y deja el
     render final encadenado al audio. Las tools sueltas quedan para retoques. El kit musical (pestaña
     «Música») debe estar aprobado ANTES: el usuario escucha sus demos y lo aprueba.
+11. **Doblaje** → `references/19-doblaje.md`. Con el original montado, la serie se puede doblar a otros
+    idiomas sin volver a rodar: `create_dub` 💰 (traducción, céntimos) → el usuario revisa el texto
+    (`update_dub_line`) → `generate_dub_voices` 💰 (~0,003 $ por frase, voz del personaje con XTTS-v2, nunca
+    voces nuevas en ElevenLabs) → `prepare_dub_sfx` → `assemble_episode` con `language`. Estado con `get_dub_status`.
 
 **Nunca generes vídeo por tu cuenta.** Ni después de planificar, ni al terminar un episodio para
 seguir con el siguiente. El usuario siempre puede pedírtelo más tarde o generar a mano desde el grafo:
@@ -262,6 +264,7 @@ mismo coste y los mismos avisos.
 | `references/16-montaje-y-sonido.md` | Montaje del episodio: línea de tiempo, rótulos, subtítulos, reparto del audio, mezcla, animática |
 | `references/17-musica.md` | Kit musical: tema, leitmotivs, cues por función dramática con su instrumentación, silencio, costes |
 | `references/18-revision-de-rodaje.md` | Revisión del clip generado: qué se mira, máximo 3 tomas, tabla de diagnóstico |
+| `references/19-doblaje.md` | Doblaje a otros idiomas: cuándo ofrecerlo, traducción revisada por el usuario, voces con XTTS-v2 (nunca ElevenLabs), costes y montaje por idioma |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |
 

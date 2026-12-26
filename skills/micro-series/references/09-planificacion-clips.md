@@ -8,6 +8,35 @@ Es la fase que más decide si el episodio funciona. Léela antes de cada `plan_s
 Partir el episodio en clips que, montados, se vean como **una película continua**: sin saltos de cara,
 de ropa, de luz ni de posición, con el diálogo completo y con lip-sync.
 
+## Planificar como Buzzy (v5, 26-12-2026): manda sobre todo lo demás
+
+El modelo de vídeo sigue las IMÁGENES de referencia mucho más que el texto. Cuanto más texto espacial,
+más se contradice y más se inventa (con ~2.400 palabras Muse rehacía el decorado; con ~200 acertaba).
+Así que cada clip es corto y sencillo y el compilador lo manda en un prompt de ~150-250 palabras:
+
+1. **Referencias, cada una con su uso.** Nombra con `@alias` a quien sale, el sitio y el objeto que importa:
+   el compilador pone «usa su cara, pelo y ropa; no uses el fondo blanco ni la hoja» y «usa el sitio, no la
+   cuadrícula». La hoja de la localización ya dice dónde está cada mueble: **no lo describas**.
+2. **El eje en una frase** (`axis`), la MISMA en todos los planos de la escena: dónde está la cámara y quién
+   queda a cada lado. «La cámara al sur del banco de trabajo; @elian a la izquierda, @bibo a la derecha.»
+   No cruces el eje: si hace falta el otro lado, un plano de transición o un detalle en medio.
+3. **Descripción ≤ 40 palabras**: tamaño de plano y ángulo, quién y en qué lado del cuadro, qué hace, el
+   objeto que importa y la luz en pocas palabras (las mismas en toda la escena).
+4. **Una acción por clip**, en 1 o 2 tramos de ≤ 20 palabras. Lo demás, en otro plano.
+5. **Cobertura cerrada.** ~90 % planos medios, primeros planos y detalles; **un** plano general como mucho
+   por escena, al principio, corto (≤ 5 s) y con la cámara quieta o lenta. Nunca de frente: tres cuartos, a
+   35-45°. No pongas seguidos dos planos del mismo tamaño.
+6. **Nadie entra ni sale de cuadro durante un clip.** Si alguien llega, corta a un plano donde ya está
+   (o enséñalo con un sonido o una mirada fuera de cuadro y corta).
+7. **Cámara en ≤ 12 palabras**, casi siempre «Static camera, tripod.» o un movimiento lento («Slow push-in
+   to a close-up.»). Nada de movimientos largos que descubran la habitación.
+8. **«Así termina» en una frase** (≤ 25 palabras): quién, en qué lado, postura y qué tiene en las manos.
+9. **Encadenar dentro de la escena**: en un corte de la misma escena el último fotograma del anterior viaja
+   como referencia de continuidad; en un `continue` es el primer fotograma.
+
+`plan_shots` avisa (no bloquea) si un clip se pasa de largo, no tiene eje, tiene más de 2 tramos, alguien
+entra o sale, o hay un segundo plano general en la escena. No hay repaso con LLM: escríbelo bien a la primera.
+
 ## Antes de planificar
 
 Comprueba que tienes (si falta algo, resuélvelo antes):
@@ -412,7 +441,7 @@ ningún **rótulo** o texto en pantalla (va en `on_screen_text`).
 
 ### La línea de tiempo (`timeline`): qué pasa y cuándo
 
-Cada clip lleva **de 2 a 4 tramos** que cubren su duración, sin huecos: `{from, to, action}` en segundos.
+Cada clip lleva **1 o 2 tramos** (como mucho) que cubren su duración, sin huecos: `{from, to, action}` en segundos.
 Cada tramo es **una acción visible** (un gesto, un movimiento, una reacción), con los `@alias` de quien
 la hace:
 
@@ -578,16 +607,17 @@ la sección «Debug · payload» del clip o con `dry_run`.
 
 | Campo | Qué poner |
 |---|---|
-| `description` | Solo la descripción de la escena: encuadre, capas (primer término, medio, fondo), quién está dónde y mirando a qué, la acción y la luz (punto 6), con `@alias`. Sin segundos, sonido ni rótulos. Es lo que ve el usuario |
+| `description` | ≤ 40 palabras: tamaño y ángulo, quién y en qué lado del cuadro, qué hace, el objeto que importa y la luz breve, con `@alias`. Sin la habitación (la pone la hoja del sitio), sin segundos, sonido ni rótulos |
+| `axis` | El eje de la escena en UNA frase, igual en todos sus planos: dónde está la cámara y quién queda a cada lado |
 | `duration_seconds` | Dentro de los límites del modelo, según la acción y el texto |
 | `characters` / `location` / `props` | Nombres exactos de los elementos que salen (o déjalos a las `@menciones` de la descripción) |
 | `wardrobe` | Solo para personajes con vestuarios alternativos: cuál lleva cada uno (dos si se transforma) |
-| `camera_motion` | El movimiento, en inglés, copiado del catálogo `10b-catalogo-movimientos.md` (nunca en la descripción) |
+| `camera_motion` | En inglés y en ≤ 12 palabras: casi siempre «Static camera, tripod.» o un movimiento lento (nunca en la descripción) |
 | `transition` | `continue` (encadenado) o `cut` |
 | `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
 | `lines` | Las intervenciones habladas del clip |
-| `timeline` | 2-4 tramos `{from, to, action}` que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
-| `last_frame_context` | «Así termina»: cómo queda el último fotograma (quién, dónde, postura, mirada, objetos contados). En todos los clips; el siguiente continue parte de aquí |
+| `timeline` | 1 o 2 tramos `{from, to, action}` de ≤ 20 palabras que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
+| `last_frame_context` | «Así termina» en una frase (≤ 25 palabras): quién, en qué lado, postura y qué tiene en las manos. En todos los clips; el siguiente continue parte de aquí |
 | `sound` | Ambiente y efectos del clip, sin música |
 | `on_screen_text` | Rótulo o texto en pantalla (lugar, fecha). No se envía al modelo: se incrusta en el montaje |
 | `audio_mode` | `"model"` (por defecto, voz generada desde el texto) o `"references"` (voz real de quien habla, si el modelo la admite). Ver `references/14-dialogo-y-voz.md` |
@@ -643,9 +673,8 @@ Ver un episodio completo planificado en `examples/episodio-planificado.md`.
 El QA de la escena (`15-qa-escena.md`) avisa de todo lo que el modelo de vídeo tendría que adivinar o de lo
 que se contradice. Cada hallazgo cuesta una ronda de corrección y revisión, así que el clip tiene que salir
 **sin bloqueos ni avisos a la primera**. Esta lista sale de los hallazgos reales que más se repiten.
-Repásala clip a clip mientras lo escribes, no al final. Al terminar, `plan_shots` hace además un repaso
-interno (revisa y corrige cada clip antes de devolvértelo), pero cada hallazgo que evites aquí es tiempo y
-coste que se ahorra.
+Repásala clip a clip mientras lo escribes, no al final: `plan_shots` no hace repaso con LLM (v5,
+26-12-2026), así que lo que no evites aquí llega tal cual al vídeo.
 
 **La regla que evita la mitad de los hallazgos: una cosa, un sitio.** Casi todas las contradicciones salen de
 contar lo mismo dos veces con palabras distintas: el encuadre final en `camera_motion` y en el «así termina»,

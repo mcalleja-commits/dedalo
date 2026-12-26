@@ -37,7 +37,8 @@ const GROUP_GAP_S = 0.8;
 
 const cache: Map<string, string> = ((globalThis as { __dedaloSttCache?: Map<string, string> }).__dedaloSttCache ??= new Map());
 
-async function transcribeFile(file: string): Promise<string> {
+/** Transcribe un fichero de audio entero (también lo usa la comprobación de las tomas del doblaje, `dub/voice-take.ts`). */
+export async function transcribeFile(file: string): Promise<string> {
   if (!VULCANO_URL) throw new Error("Vulcano no configurado");
   const b64 = (await readFile(file)).toString("base64");
   const res = await fetch(`${VULCANO_URL}/model/SpeechToText`, {

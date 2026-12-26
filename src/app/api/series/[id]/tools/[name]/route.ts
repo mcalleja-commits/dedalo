@@ -38,6 +38,11 @@ const ALLOWED_TOOLS = new Set([
   "approve_music_kit", "update_music_kit", "generate_music_demo",
   "review_episode_script", "approve_episode_script",
   "review_take",
+  // Doblaje (24-12-2026, docs/doblaje-y-voces.md): panel «Doblajes» de la sección Ver. Las de pago
+  // (create_dub, generate_dub_voices) piden el coste en el diálogo de confirmación.
+  "create_dub", "update_dub_line", "generate_dub_voices", "prepare_dub_sfx", "get_dub_status", "delete_dub",
+  // Ficha, portada y publicación de cada idioma (la de pago, generate_dub_cover, confirma el coste).
+  "update_dub_text", "generate_dub_cover", "set_language_published",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {

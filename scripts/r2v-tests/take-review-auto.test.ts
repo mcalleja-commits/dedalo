@@ -87,7 +87,8 @@ const { makeGraph, makeShot, makeLine, maria, beekeeper, node } = await import("
   assert.equal(sceneStopFor(b, makeGraph({ shots: [{ ...a, clip_video_url: "https://x/a2.mp4" }, b] })), null, "la revisión era de otro clip");
   const b2 = { ...b, scene_id: "S2" };
   assert.equal(sceneStopFor(b2, makeGraph({ shots: [a, b2] })), null, "otra escena");
-  assert.equal(autoTakeReviewMode(g), "vision");
+  assert.equal(autoTakeReviewMode(g), "off", "v5: apagada por defecto");
+  assert.equal(autoTakeReviewMode({ series: { ...g.series, production_settings: { ...g.series.production_settings!, auto_take_review: "vision" } } }), "vision", "activable");
 }
 
 // Fotograma de continuidad en un corte de la misma escena: por defecto sí (salvo "off"); va la ÚLTIMA imagen.

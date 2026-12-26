@@ -5,10 +5,11 @@ import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
   Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, SeriesLanguage, Translation, TranslationEntity, TranslationField, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 import { isActiveJobStatus } from "@/lib/types";
 import { planLinearSeasonMigration, sortSeasons } from "@/lib/seasons";
+import { sortLanguages } from "@/lib/i18n/languages";
 import { currentActor } from "@/lib/auth/actor-context";
 
 /**
@@ -27,6 +28,8 @@ interface DB {
   choices: Choice[];
   shots: Shot[];
   lines: DialogueLine[];
+  series_languages: SeriesLanguage[];
+  translations: Translation[];
   character_refs: CharacterRef[];
   jobs: Job[];
   job_batches: JobBatch[];
@@ -41,7 +44,7 @@ const DB_FILE = path.join(DATA_DIR, "db.json");
 
 const EMPTY: DB = {
   series: [], characters: [], locations: [], props: [], variables: [], seasons: [],
-  nodes: [], choices: [], shots: [], lines: [], character_refs: [], jobs: [],
+  nodes: [], choices: [], shots: [], lines: [], series_languages: [], translations: [], character_refs: [], jobs: [],
   job_batches: [],
   sessions: [], messages: [], provider_auth: [], audit: [],
 };
@@ -132,7 +135,29 @@ function ensureCollections(db: DB): DB {
     db.seasons = [];
     migrateLinearSeasons(db);
   }
+  if (!Array.isArray(db.series_languages)) db.series_languages = [];
+  if (!Array.isArray(db.translations)) db.translations = [];
+  migrateLegacyDubs(db);
   return db;
+}
+
+/**
+ * `series.dubs` (borrador del doblaje, 24-12-2026, nunca llegó a datos reales) → `series_languages`. En
+ * memoria; se persiste con la siguiente escritura.
+ */
+function migrateLegacyDubs(db: DB): void {
+  for (const series of db.series) {
+    const legacy = series as Series & { dubs?: Partial<SeriesLanguage>[] | null };
+    if (!("dubs" in legacy)) continue;
+    for (const d of legacy.dubs ?? []) {
+      if (!d.lang || db.series_languages.some((l) => l.series_id === series.id && l.lang === d.lang)) continue;
+      db.series_languages.push({
+        id: nanoid(16), series_id: series.id, lang: d.lang, role: "dub", status: d.status ?? "text", published: false,
+        error: d.error ?? null, cost_usd: d.cost_usd ?? null, created_at: d.created_at ?? new Date().toISOString(), updated_at: d.updated_at ?? null,
+      });
+    }
+    delete legacy.dubs;
+  }
 }
 
 async function load(): Promise<DB> {
@@ -742,6 +767,7 @@ export class JsonRepo implements Repo {
       end_frame_url: input.end_frame_url ?? null,
       last_frame_url: input.last_frame_url ?? null,
       last_frame_context: input.last_frame_context ?? null,
+      axis: input.axis ?? null,
       timeline: input.timeline ?? null,
       sound: input.sound ?? null,
       on_screen_text: input.on_screen_text ?? null,
@@ -812,6 +838,8 @@ export class JsonRepo implements Repo {
       voice_id: input.voice_id ?? null,
       direction: input.direction ?? null,
       voice_fx: input.voice_fx ?? null,
+      timing: input.timing ?? null,
+      translations: input.translations ?? null,
       audio_url: input.audio_url ?? null,
       status: input.status ?? "pending",
       cost_usd: input.cost_usd ?? 0,
@@ -845,6 +873,67 @@ export class JsonRepo implements Repo {
   async deleteLinesOfShot(shotId: string) {
     const db = await load();
     db.lines = db.lines.filter((l) => l.shot_id !== shotId);
+    await persist(db);
+  }
+
+  async listSeriesLanguages(seriesId: string) {
+    const db = await load();
+    return sortLanguages(db.series_languages.filter((l) => l.series_id === seriesId));
+  }
+  async listLanguageVersions(lang: string) {
+    const db = await load();
+    return db.series_languages.filter((l) => l.lang === lang);
+  }
+  async upsertSeriesLanguage(seriesId: string, lang: string, patch: Partial<SeriesLanguage>) {
+    const db = await load();
+    let row = db.series_languages.find((l) => l.series_id === seriesId && l.lang === lang);
+    const { id: _i, series_id: _s, lang: _l, created_at: _c, ...rest } = patch;
+    void _i; void _s; void _l; void _c;
+    if (row) {
+      Object.assign(row, rest, { updated_at: now() });
+      await writeAudit(db, "update", "series_language", row.id, seriesId, rest);
+    } else {
+      row = {
+        id: id(), series_id: seriesId, lang, role: rest.role ?? "dub", status: null, published: false,
+        cover_url: null, cover_source_url: null, cover_title_text: null, error: null, cost_usd: null,
+        ...rest, created_at: now(), updated_at: now(),
+      } as SeriesLanguage;
+      db.series_languages.push(row);
+      await writeAudit(db, "create", "series_language", row.id, seriesId, { lang, role: row.role });
+    }
+    await persist(db);
+    return row;
+  }
+  async deleteSeriesLanguage(seriesId: string, lang: string) {
+    const db = await load();
+    const row = db.series_languages.find((l) => l.series_id === seriesId && l.lang === lang);
+    if (!row) return;
+    db.series_languages = db.series_languages.filter((l) => l !== row);
+    await writeAudit(db, "delete", "series_language", row.id, seriesId, { lang });
+    await persist(db);
+  }
+  async listTranslations(seriesId: string, lang?: string) {
+    const db = await load();
+    return db.translations.filter((t) => t.series_id === seriesId && (!lang || t.lang === lang));
+  }
+  async upsertTranslation(input: Omit<Translation, "id" | "updated_at">) {
+    const db = await load();
+    let row = db.translations.find(
+      (t) => t.lang === input.lang && t.entity === input.entity && t.entity_id === input.entity_id && t.field === input.field,
+    );
+    if (row) Object.assign(row, input, { updated_at: now() });
+    else {
+      row = { ...input, id: id(), updated_at: now() };
+      db.translations.push(row);
+    }
+    await persist(db);
+    return row;
+  }
+  async deleteTranslations(seriesId: string, lang: string, filter?: { entity: TranslationEntity; entity_id: string; field?: TranslationField }) {
+    const db = await load();
+    db.translations = db.translations.filter(
+      (t) => !(t.series_id === seriesId && t.lang === lang && (!filter || (t.entity === filter.entity && t.entity_id === filter.entity_id && (!filter.field || t.field === filter.field)))),
+    );
     await persist(db);
   }
 
@@ -1020,6 +1109,8 @@ export class JsonRepo implements Repo {
       choices: await this.listChoices(seriesId),
       shots: await this.listShots(seriesId),
       lines: await this.listLines(seriesId),
+      languages: await this.listSeriesLanguages(seriesId),
+      translations: await this.listTranslations(seriesId),
       character_refs,
     };
   }

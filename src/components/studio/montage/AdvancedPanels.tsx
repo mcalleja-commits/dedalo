@@ -153,6 +153,7 @@ function AudioTracks({
     prompt: a.prompt,
     meta: [
       a.kind ?? "bed",
+      ...(a.dub_only ? ["solo doblaje"] : []),
       ...(a.scene_id ? [a.scene_id] : []),
       ...(a.hits?.length ? [`golpes ${a.hits.join(", ")} s`] : []),
       ...[fmt(a.gain_db, "dB")].filter((x): x is string => !!x),
@@ -366,10 +367,10 @@ function MixPanel({ node, montage }: { node: StoryNode; montage: EpisodeMontage 
           hint="Baja la música y el ambiente cuando alguien habla."
         />
         <Toggle
-          checked={montage.mix?.burn_subtitles ?? true}
+          checked={montage.mix?.burn_subtitles ?? false}
           onChange={(v) => void runTool("update_montage", { node_id: node.id, mix: { burn_subtitles: v } })}
-          label="Subtítulos quemados"
-          hint="Los subtítulos van incrustados en la imagen."
+          label="Dibujar los subtítulos en el vídeo (para redes)"
+          hint="Por defecto van como pistas por idioma."
         />
       </div>
       <div>

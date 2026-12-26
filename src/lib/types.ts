@@ -77,6 +77,132 @@ export interface Series {
   updated_at: string;
 }
 
+// ───────────────────────── Estudio: doblaje ─────────────────────────
+
+/** Un doblaje de la serie: idioma (BCP-47, p. ej. "fr-FR") y en qué punto está. */
+/**
+ * IDIOMAS DE UNA SERIE (24-12-2026, ver `docs/doblaje-y-voces.md` § Modelo multidioma). Una fila por serie
+ * e idioma, el original incluido (`role: "original"`, = `series.language`): es el índice de «en qué idiomas
+ * está esta serie» y lo que consulta el portal (`dedalo_series_languages`). Dónde está cada cosa de un idioma:
+ * - textos de cara al espectador (ficha, temporadas, episodios) → `Translation` (`dedalo_translations`); en
+ *   el original, los campos de siempre (`series.title`, `season.logline`, `node.summary`…);
+ * - portada → `SeriesLanguage.cover_url` (en el original, `series.cover_url`);
+ * - frases dichas (texto + toma de voz) → `line.translations[lang]`;
+ * - rótulos del vídeo → `node.montage.title_translations[lang]`;
+ * - vídeo montado con sus subtítulos → `node.montage.outputs[lang]` (el original, el montaje de siempre).
+ * `lib/i18n/localize.ts` lo junta todo (`localizeSeries`) para el portal y el export.
+ */
+export type SeriesLanguageRole = "original" | "dub";
+
+export interface SeriesLanguage {
+  id: string;
+  series_id: string;
+  /** BCP-47 canónico (`fr-FR`, `en-US`…). */
+  lang: string;
+  role: SeriesLanguageRole;
+  /** Estado del doblaje: "text" = traducido (revisable); "voiced" = voces generadas. null en el original. */
+  status?: "translating" | "text" | "voicing" | "voiced" | "failed" | null;
+  /** Visible en el portal en este idioma. */
+  published?: boolean | null;
+  /** Portada con el título en este idioma (la original editada: misma ilustración). null en el original. */
+  cover_url?: string | null;
+  /** Portada original de la que sale `cover_url`: si ya no es `series.cover_url`, la del idioma está vieja. */
+  cover_source_url?: string | null;
+  /** Título que lleva dibujado `cover_url`. */
+  cover_title_text?: string | null;
+  error?: string | null;
+  /** Gastado en este idioma (traducción, voces, portada). */
+  cost_usd?: number | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+/** Un doblaje es un idioma de la serie con `role: "dub"` (alias de compatibilidad). */
+export type SeriesDub = SeriesLanguage;
+
+export type TranslationEntity = "series" | "season" | "episode" | "choice";
+export type TranslationField = "title" | "logline" | "synopsis" | "genre" | "summary" | "decision_prompt" | "ending_label" | "label";
+
+/** Campos traducibles de cada entidad (lo que ve el espectador). */
+export const TRANSLATABLE_FIELDS: Record<TranslationEntity, TranslationField[]> = {
+  series: ["title", "logline", "synopsis", "genre"],
+  season: ["title", "logline"],
+  episode: ["title", "summary", "decision_prompt", "ending_label"],
+  /** Texto de una opción de un film interactivo. */
+  choice: ["label"],
+};
+
+/**
+ * Un texto de cara al espectador en un idioma que no es el original (`dedalo_translations`, única por
+ * entity+entity_id+field+lang). `source_text`: el original del que sale; si el original cambia, la
+ * traducción queda vieja y se rehace en la siguiente pasada, salvo que se editara a mano (`edited`).
+ */
+export interface Translation {
+  id: string;
+  series_id: string;
+  lang: string;
+  entity: TranslationEntity;
+  /** series.id, season.id, node.id o choice.id. */
+  entity_id: string;
+  field: TranslationField;
+  text: string;
+  source_text?: string | null;
+  edited?: boolean | null;
+  updated_at: string;
+}
+
+/**
+ * Separación del audio de UN clip (se hace una vez y vale para todos los idiomas): la voz aislada
+ * (ElevenLabs Audio Isolation por Wiro) y, para los doblajes, el fondo sin voz (efectos y ambiente propios
+ * del clip). Si el clip se regenera (`clip_url` distinto del actual), deja de valer.
+ */
+export interface AudioStems {
+  clip_url: string;
+  /** Voz aislada (en nuestro S3: la URL temporal del proveedor caduca). */
+  voice_url: string;
+  /** Tramos con habla dentro del clip (s), medidos en la voz aislada. */
+  speech: [number, number][];
+  /** Fondo sin voz (solo hace falta para los doblajes; se calcula la primera vez que se dobla). */
+  background_url?: string | null;
+  /**
+   * Golpes o sonidos propios del clip que sonaban DEBAJO de una frase y que el fondo pierde al quitar la
+   * voz (s dentro del clip). El doblaje los repone con un efecto (`MontageAmbience.dub_only`).
+   */
+  under_voice_events?: { at: number; level_db: number }[] | null;
+  cost_usd?: number | null;
+  built_at: string;
+}
+
+/** Inicio y fin REALES de una frase dentro de su clip (s), medidos en la voz aislada. */
+export interface LineTiming {
+  clip_url: string;
+  start: number;
+  end: number;
+  /** "voice" = medido en la voz aislada; "estimate" = no se oyó (se estimó por el guion). */
+  source: "voice" | "estimate";
+}
+
+/** Una frase en un idioma de doblaje: texto (revisable) y su toma de voz. */
+export interface LineTranslation {
+  text: string;
+  /**
+   * Texto ORIGINAL del que salió esta traducción: si la frase original cambia, la traducción queda vieja
+   * y `create_dub` la vuelve a traducir (salvo que esté `edited`).
+   */
+  source_text?: string | null;
+  /** El usuario la editó a mano: no se vuelve a traducir. */
+  edited?: boolean | null;
+  /** Toma de voz ya limpia (silencios recortados, pausas comprimidas), en nuestro S3. */
+  audio_url?: string | null;
+  duration?: number | null;
+  /** Texto con el que se generó `audio_url` (si el texto cambia, la toma queda vieja). */
+  voiced_text?: string | null;
+  /** Comprobación de la toma: lo que se oye (transcripción) y si coincide con el texto. */
+  qa?: { heard: string; ok: boolean; attempts: number } | null;
+  status: "text" | "voicing" | "voiced" | "failed";
+  cost_usd?: number | null;
+}
+
 // ───────────────────────── Estudio: música ─────────────────────────
 
 /**
@@ -190,10 +316,15 @@ export interface ProductionSettings {
    */
   narration_mode?: "montage" | "clip" | null;
   /**
-   * Revisión automática de cada toma al terminar (ver `autoTakeReviewMode` en clip-qa.ts): "vision" (por
-   * defecto), "free" (solo comprobaciones fijas, gratis) u "off". Con "retake", la escena se para.
+   * Revisión automática de cada toma al terminar (ver `autoTakeReviewMode` en clip-qa.ts): "off" (por
+   * defecto desde v5, 26-12-2026), "vision" o "free" (solo comprobaciones fijas). Con "retake", la escena se para.
    */
   auto_take_review?: "vision" | "free" | "off" | null;
+  /**
+   * Formato del prompt de vídeo (v5, 26-12-2026): "compact" (por defecto, corto como Buzzy) o "sections"
+   * (el de secciones REFERENCES…CONSTRAINTS, más largo). Ver `promptStyleFor` en r2v/compiler.ts.
+   */
+  prompt_style?: "compact" | "sections" | null;
   /**
    * Último fotograma real del plano anterior como REFERENCIA en un corte dentro de la misma escena (no como
    * primer fotograma): por defecto (null o "cuts") en todos; "off" = en ninguno salvo los de
@@ -202,6 +333,11 @@ export interface ProductionSettings {
    */
   continuity_frame?: "cuts" | "off" | null;
   continuity_frame_shot_ids?: string[] | null;
+  /**
+   * Separar la voz del fondo de cada clip con diálogo al montar (0,02 $ por clip, una vez): subtítulos
+   * exactos medidos en la voz aislada y base de los doblajes. Por defecto sí; "off" lo apaga.
+   */
+  voice_stems?: "auto" | "off" | null;
 }
 
 /** Pasos del asistente de creación de una micro-serie. */
@@ -679,6 +815,9 @@ export interface MontageSubtitle extends MontageItemBase {
   shot_id?: string | null;
   speaker?: string | null;
   text: string;
+  /** Tramo EXACTO de la voz de la frase en el episodio (s), si se midió en la voz aislada o es una toma. */
+  voice_from?: number | null;
+  voice_to?: number | null;
 }
 
 export interface MontageNarration extends MontageItemBase {
@@ -708,6 +847,11 @@ export interface MontageAmbience extends MontageItemBase, AnchoredItem {
   gain_db?: number | null;
   /** Añadido a mano (update_montage.add_sfx), no sale de las escenas: se conserva al reconstruir el montaje. */
   manual?: boolean | null;
+  /**
+   * Solo en los doblajes: repone un golpe o sonido del clip que sonaba debajo de una frase y que el fondo
+   * sin voz perdió (`AudioStems.under_voice_events`). El original ya lo tiene en el audio del clip.
+   */
+  dub_only?: boolean | null;
 }
 
 export interface MontageMusic extends MontageItemBase, AnchoredItem {
@@ -740,6 +884,18 @@ export interface ContinuitySheet {
   checked_at: string;
 }
 
+/** Salida de un render del montaje (original o doblaje). */
+export interface MontageOutput {
+  url: string;
+  duration_seconds: number;
+  mode: "final" | "animatic";
+  built_at: string;
+  warnings?: string[] | null;
+  voice_conflicts?: string[] | null;
+  /** Subtítulos con los que se quemó este render (los del doblaje no pisan los del original). */
+  subtitles?: MontageSubtitle[] | null;
+}
+
 export interface EpisodeMontage {
   version: number;
   clips: MontageClip[];
@@ -753,9 +909,16 @@ export interface EpisodeMontage {
     ducking?: boolean | null;
     /** Sonoridad final integrada. Por defecto −14 LUFS. */
     loudness_lufs?: number | null;
-    /** Subtítulos quemados en la imagen. Por defecto true. */
+    /**
+     * Subtítulos dibujados en la imagen, solo a mano (p. ej. una versión para redes). Por defecto false: el vídeo
+     * va limpio y los subtítulos son pistas por idioma (lib/i18n/subtitles.ts), 24-12-2026.
+     */
     burn_subtitles?: boolean | null;
   } | null;
+  /** Render de cada doblaje (clave: BCP-47 del idioma). El original es `output`. */
+  outputs?: Record<string, MontageOutput> | null;
+  /** Rótulos y títulos traducidos: idioma → id del rótulo → texto. */
+  title_translations?: Record<string, Record<string, string>> | null;
   /** Último render. */
   output?: {
     url: string;
@@ -859,6 +1022,12 @@ export interface Shot {
    */
   last_frame_context?: string | null;
   /**
+   * EJE de la escena en UNA frase (v5, 26-12-2026, como Buzzy): dónde está la cámara y quién queda a cada
+   * lado del cuadro («la cámara al sur del banco; Elian a la izquierda, Bibo a la derecha»). El mismo en
+   * todos los planos de la escena salvo que la cámara cambie de lado a propósito. Va al prompt como «Axis».
+   */
+  axis?: string | null;
+  /**
    * Línea de tiempo del clip: 2-4 tramos (segundos desde el inicio del clip) con lo que ocurre en cada
    * uno (acción, interpretación, qué hace la cámara). La escribe el planificador; el compilador la manda
    * en la sección TIMELINE y coloca cada frase de `lines` en su tramo. null = sin tramos.
@@ -932,6 +1101,8 @@ export interface Shot {
    * con un salto aislado de imagen, donde el modelo pudo cortar y recomponer la escena. `[]` = continua.
    */
   clip_cut_check?: { clip_url: string; cuts_at: number[]; checked_at: string } | null;
+  /** Voz y fondo separados del audio del clip (subtítulos exactos y doblaje; ver `AudioStems`). */
+  audio_stems?: AudioStems | null;
   status: ShotStatus;
   cost_usd: number;
   created_by?: string | null;
@@ -1039,6 +1210,10 @@ export interface DialogueLine {
   direction?: string | null;
   /** Efecto de ESTA frase (se oye por radio, teléfono…; ver src/lib/voice-fx.ts). La voz del personaje sigue limpia. */
   voice_fx?: VoiceFx | null;
+  /** Inicio y fin reales de la frase en su clip, medidos en la voz aislada (subtítulos exactos). */
+  timing?: LineTiming | null;
+  /** La frase en cada idioma de doblaje (clave: BCP-47 del doblaje, p. ej. "fr-FR"). */
+  translations?: Record<string, LineTranslation> | null;
   audio_url?: string | null;
   status: "pending" | "done" | "failed";
   cost_usd: number;
@@ -1123,8 +1298,17 @@ export interface JobTarget {
     /** Audio de un elemento del montaje: `id` = node_id, `slot` = id del elemento (narración/ambiente/música). */
     | "montage_audio"
     /** Demo de un cue o del tema del kit musical: `slot` = MusicCue.id o "main_theme" (series_id del job). */
-    | "music_kit";
-  /** Id de la entidad (character/location/prop/shot/node); null para "cover" (usa series_id del job). */
+    | "music_kit"
+    /**
+     * Toma de voz de UNA frase en un doblaje (XTTS-v2 desde la muestra del personaje): `id` = id de la
+     * frase (DialogueLine), `slot` = idioma del doblaje (BCP-47). Se guarda en `line.translations[slot]`
+     * ya limpia y comprobada (ver `src/lib/dub/voice-take.ts`).
+     */
+    | "line_dub";
+  /**
+   * Id de la entidad (character/location/prop/shot/node); null para "cover" (usa series_id del job). En
+   * "cover", `slot` = idioma: portada de ese doblaje (`series.dubs[lang].meta.cover`), no la original.
+   */
   id?: string | null;
   /** Sub-elemento dentro de la entidad (ver "montage_audio" y "music_kit"). */
   slot?: string | null;
@@ -1266,6 +1450,10 @@ export interface SeriesGraph {
   choices: Choice[];
   shots: Shot[];
   lines: DialogueLine[];
+  /** Idiomas de la serie (el original puede faltar en series antiguas: entonces es `series.language`). */
+  languages?: SeriesLanguage[];
+  /** Textos de cara al espectador en los idiomas que no son el original. */
+  translations?: Translation[];
   /** Referencias visuales por personaje (cara, cuerpo, ángulos…). Clave = character_id. */
   character_refs: Record<string, CharacterRef[]>;
 }

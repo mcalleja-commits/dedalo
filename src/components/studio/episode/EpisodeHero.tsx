@@ -3,7 +3,9 @@
  * Cabecera visual de la página del episodio: el vídeo final grande (9:16) y, a su lado, el resumen,
  * la temporada, la localización y el progreso. Sin vídeo final, un hueco que explica qué falta.
  */
+import { useCallback, useMemo, useRef } from "react";
 import { Film, MapPin, Scissors } from "lucide-react";
+import { subtitleCues } from "@/lib/i18n/subtitles";
 import { useStudio } from "@/lib/store";
 import { useAdvanced } from "@/lib/ui-mode";
 import { seasonLabel, seasonNoun } from "@/lib/seasons";
@@ -13,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import type { Shot, StoryNode } from "@/lib/types";
 import { clipReady, finalVideo, montageOutdated } from "./episode-utils";
 import { EpisodeSettings } from "./EpisodeSettings";
+import { originalLanguage } from "../dubs/dub-utils";
+import { SubtitleOverlay } from "../player/SubtitleOverlay";
 
 const overline = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground";
 
@@ -29,6 +33,16 @@ export function EpisodeHero({ node, shots, onGoMontage }: { node: StoryNode; sho
   const outgoing = graph.choices.filter((c) => c.from_node_id === node.id).length;
   // Portada mientras carga el vídeo: un fotograma del primer clip.
   const poster = shots[0]?.start_frame_url ?? shots[0]?.last_frame_url ?? null;
+  // Subtítulos superpuestos al montaje (el vídeo va limpio salvo `burn_subtitles`); no con un clip suelto.
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const getVideo = useCallback(() => videoRef.current, []);
+  const originalLang = originalLanguage(graph).lang;
+  const montaged = !!video && video.url === node.montage?.output?.url;
+  const cues = useMemo(() => {
+    if (!montaged || node.montage?.mix?.burn_subtitles === true) return [];
+    const lines = graph.lines.filter((l) => l.node_id === node.id);
+    return subtitleCues(node, lines, { videoLang: originalLang, subLang: originalLang, originalLang }).cues;
+  }, [montaged, node, graph.lines, originalLang]);
 
   return (
     <section className="grid grid-cols-[288px_minmax(0,1fr)] gap-8">
@@ -36,7 +50,7 @@ export function EpisodeHero({ node, shots, onGoMontage }: { node: StoryNode; sho
       <div>
         <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-border bg-black">
           {video ? (
-            <video key={video.url} src={video.url} poster={poster ?? undefined} controls playsInline preload="metadata" className="absolute inset-0 size-full object-contain" />
+            <video ref={videoRef} key={video.url} src={video.url} poster={poster ?? undefined} controls playsInline preload="metadata" className="absolute inset-0 size-full object-contain" />
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-surface-2 px-6 text-center">
               <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-muted/60 text-muted-foreground">
@@ -57,6 +71,7 @@ export function EpisodeHero({ node, shots, onGoMontage }: { node: StoryNode; sho
               )}
             </div>
           )}
+          {cues.length > 0 && <SubtitleOverlay cues={cues} getVideo={getVideo} className="bottom-[4.5rem]" />}
         </div>
         {video && (video.animatic || outdated) && (
           <div className="mt-2 flex flex-wrap gap-2">

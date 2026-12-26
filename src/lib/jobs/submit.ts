@@ -22,7 +22,7 @@ import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-refe
 import { canSendFirstFrameInRefs, effectiveFirstFrameMode, findR2VEntryByNativeModel, resolveEntryForTransport, type FirstFrameMode, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
 import { firstFrameFallbackPatch } from "./first-frame-fallback";
-import { continuityBlockMessage, cutContinuityFrame, ensureContinuityCheck, previousForStateAfterCut, startStateFor } from "@/lib/continuity-check";
+import { continuityBlockMessage, cutContinuityFrame, ensureContinuityCheck, startStateFor } from "@/lib/continuity-check";
 import { autoTakeReviewMode, sceneStopFor } from "@/lib/clip-qa";
 
 /** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
@@ -504,9 +504,10 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   const previousFrame = previousShotLastFrame(shot, graph);
   // "continue" con el último fotograma real del anterior: se comprueba que el guion de este clip no lo
   // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
-  // Tras un CORTE en el mismo sitio, el fotograma real del anterior no va al payload, pero se comprueba el
-  // ESTADO (decorado, objetos, vestuario, heridas) que este clip da por hecho (`previousForStateAfterCut`).
-  const stateFrame = previousFrame ?? previousForStateAfterCut(shot, graph)?.prev.last_frame_url ?? null;
+  // v5 (26-12-2026, como Buzzy): en un CORTE ya no se comprueba con LLM ni se bloquea (un corte a otro ángulo
+  // enseña lo que el fotograma anterior no veía: falsos bloqueos en la prueba de modelo); el fotograma sigue
+  // viajando como referencia (`cutContinuityFrame`). Solo un "continue", que arranca en ese fotograma.
+  const stateFrame = previousFrame ?? null;
   let continuity = null as Awaited<ReturnType<typeof ensureContinuityCheck>>;
   if (!firstLast && stateFrame) {
     continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: stateFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });

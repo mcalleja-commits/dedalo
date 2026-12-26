@@ -4,9 +4,10 @@ import { nanoid } from "nanoid";
 import type { Repo } from "./types";
 import type {
   Series, Character, SeriesLocation, Prop, Variable, Season, StoryNode, Choice, Shot,
-  DialogueLine, CharacterRef, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
+  DialogueLine, CharacterRef, SeriesLanguage, Translation, TranslationEntity, TranslationField, Job, JobBatch, ChatSession, ChatMessage, SeriesGraph, ProviderAuth, AuditEntry,
 } from "@/lib/types";
 import { ACTIVE_JOB_STATUSES } from "@/lib/types";
+import { sortLanguages } from "@/lib/i18n/languages";
 import { currentActor } from "@/lib/auth/actor-context";
 
 /** Backend MySQL sobre la BD argo (tablas dedalo_*). Para producción. */
@@ -79,6 +80,12 @@ function mapSeason(r: Record<string, unknown>): Season {
     episode_count: r.episode_count == null ? null : Number(r.episode_count),
   } as Season;
 }
+function mapLanguage(r: Record<string, unknown>): SeriesLanguage {
+  return { ...r, published: r.published == null ? null : bool(r.published), cost_usd: r.cost_usd == null ? null : Number(r.cost_usd) } as SeriesLanguage;
+}
+function mapTranslation(r: Record<string, unknown>): Translation {
+  return { ...r, edited: r.edited == null ? null : bool(r.edited) } as Translation;
+}
 function mapNode(r: Record<string, unknown>): StoryNode {
   return {
     ...r,
@@ -117,7 +124,17 @@ function mapShot(r: Record<string, unknown>): Shot {
     continuity_states: typeof r.continuity_states === "string" ? JSON.parse(r.continuity_states) : (r.continuity_states ?? null),
     take_reviews: typeof r.take_reviews === "string" ? JSON.parse(r.take_reviews) : (r.take_reviews ?? null),
     clip_cut_check: typeof r.clip_cut_check === "string" ? JSON.parse(r.clip_cut_check) : (r.clip_cut_check ?? null),
+    audio_stems: typeof r.audio_stems === "string" ? JSON.parse(r.audio_stems) : (r.audio_stems ?? null),
   } as Shot;
+}
+/** Frases: columnas JSON del doblaje (migración 0020: timing, translations). */
+function mapLine(r: DialogueLine | Record<string, unknown>): DialogueLine {
+  const x = r as Record<string, unknown>;
+  return {
+    ...x,
+    timing: typeof x.timing === "string" ? JSON.parse(x.timing) : (x.timing ?? null),
+    translations: typeof x.translations === "string" ? JSON.parse(x.translations) : (x.translations ?? null),
+  } as DialogueLine;
 }
 function mapLocation(r: Record<string, unknown>): SeriesLocation {
   const refs = r.ref_image_urls;
@@ -378,6 +395,60 @@ export class MysqlRepo implements Repo {
     if (s) await writeAudit("delete", "season", sid, s.series_id);
   }
 
+  // Idiomas y textos traducidos (db/migrations/0020_dubbing.sql).
+  async listSeriesLanguages(seriesId: string) {
+    return sortLanguages((await q("SELECT * FROM dedalo_series_languages WHERE series_id=:s", { s: seriesId })).map(mapLanguage));
+  }
+  async listLanguageVersions(lang: string) {
+    return (await q("SELECT * FROM dedalo_series_languages WHERE lang=:l", { l: lang })).map(mapLanguage);
+  }
+  async upsertSeriesLanguage(seriesId: string, lang: string, patch: Partial<SeriesLanguage>) {
+    const { id: _i, series_id: _s, lang: _l, created_at: _c, updated_at: _u, ...rest } = patch;
+    void _i; void _s; void _l; void _c; void _u;
+    const cur = (await q("SELECT id FROM dedalo_series_languages WHERE series_id=:s AND lang=:l", { s: seriesId, l: lang }))[0];
+    if (cur) {
+      await updateRow("dedalo_series_languages", String(cur.id), rest);
+      await writeAudit("update", "series_language", String(cur.id), seriesId, { keys: Object.keys(rest) });
+    } else {
+      const row = {
+        id: id(), series_id: seriesId, lang, role: rest.role ?? "dub", status: rest.status ?? null, published: rest.published ? 1 : 0,
+        cover_url: rest.cover_url ?? null, cover_source_url: rest.cover_source_url ?? null, cover_title_text: rest.cover_title_text ?? null,
+        error: rest.error ?? null, cost_usd: rest.cost_usd ?? null,
+      };
+      await q(`INSERT INTO dedalo_series_languages (id,series_id,lang,role,status,published,cover_url,cover_source_url,cover_title_text,error,cost_usd)
+               VALUES (:id,:series_id,:lang,:role,:status,:published,:cover_url,:cover_source_url,:cover_title_text,:error,:cost_usd)`, row);
+      await writeAudit("create", "series_language", row.id, seriesId, { lang, role: row.role });
+    }
+    return (await this.listSeriesLanguages(seriesId)).find((l) => l.lang === lang)!;
+  }
+  async deleteSeriesLanguage(seriesId: string, lang: string) {
+    await q("DELETE FROM dedalo_series_languages WHERE series_id=:s AND lang=:l", { s: seriesId, l: lang });
+    await writeAudit("delete", "series_language", `${seriesId}:${lang}`, seriesId, { lang });
+  }
+  async listTranslations(seriesId: string, lang?: string) {
+    const rows = lang
+      ? await q("SELECT * FROM dedalo_translations WHERE series_id=:s AND lang=:l", { s: seriesId, l: lang })
+      : await q("SELECT * FROM dedalo_translations WHERE series_id=:s", { s: seriesId });
+    return rows.map(mapTranslation);
+  }
+  async upsertTranslation(i: Omit<Translation, "id" | "updated_at">) {
+    const row = { id: id(), series_id: i.series_id, lang: i.lang, entity: i.entity, entity_id: i.entity_id, field: i.field, text: i.text, source_text: i.source_text ?? null, edited: i.edited ? 1 : 0 };
+    await q(`INSERT INTO dedalo_translations (id,series_id,lang,entity,entity_id,field,text,source_text,edited)
+             VALUES (:id,:series_id,:lang,:entity,:entity_id,:field,:text,:source_text,:edited)
+             ON DUPLICATE KEY UPDATE text=VALUES(text), source_text=VALUES(source_text), edited=VALUES(edited)`, row);
+    const r = (await q("SELECT * FROM dedalo_translations WHERE entity=:entity AND entity_id=:entity_id AND field=:field AND lang=:lang", row))[0];
+    return mapTranslation(r);
+  }
+  async deleteTranslations(seriesId: string, lang: string, filter?: { entity: TranslationEntity; entity_id: string; field?: TranslationField }) {
+    if (filter) {
+      await q(
+        `DELETE FROM dedalo_translations WHERE series_id=:s AND lang=:l AND entity=:e AND entity_id=:id${filter.field ? " AND field=:f" : ""}`,
+        { s: seriesId, l: lang, e: filter.entity, id: filter.entity_id, f: filter.field ?? null },
+      );
+    }
+    else await q("DELETE FROM dedalo_translations WHERE series_id=:s AND lang=:l", { s: seriesId, l: lang });
+  }
+
   async listNodes(seriesId: string) {
     return (await q("SELECT * FROM dedalo_nodes WHERE series_id=:s", { s: seriesId })).map(mapNode);
   }
@@ -472,6 +543,7 @@ export class MysqlRepo implements Repo {
       end_frame_url: i.end_frame_url ?? null,
       last_frame_url: i.last_frame_url ?? null,
       last_frame_context: i.last_frame_context ?? null,
+      axis: i.axis ?? null, // 0021_shot_axis.sql
       timeline: i.timeline ? JSON.stringify(i.timeline) : null,
       sound: i.sound ?? null,
       on_screen_text: i.on_screen_text ?? null,
@@ -505,8 +577,8 @@ export class MysqlRepo implements Repo {
     //   db/migrations/0013_shot_scene_review.sql (scene_review)
     //   db/migrations/0014_estudio.sql (scene_id, beat_ids, continuity_states, take_reviews)
     //   db/migrations/0015_shot_clip_cut_check.sql (clip_cut_check: lo escribe el motor al terminar el clip)
-    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,start_frame_url,end_frame_url,last_frame_url,last_frame_context,timeline,sound,on_screen_text,continuity_check,scene_review,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,audio_mode,scene_id,beat_ids,continuity_states,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:start_frame_url,:end_frame_url,:last_frame_url,:last_frame_context,:timeline,:sound,:on_screen_text,:continuity_check,:scene_review,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:audio_mode,:scene_id,:beat_ids,:continuity_states,:status,:cost_usd,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_shots (id,series_id,node_id,order_index,shot_type,duration_seconds,description,frame_prompt,motion_prompt,tech_prompt,aspect_ratio,dialogue,character_ids,camera_motion,requires_lip_sync,provider,model,resolution,reference_mode,reference_image_urls,playback_speed,generation_mode,start_frame_url,end_frame_url,last_frame_url,last_frame_context,axis,timeline,sound,on_screen_text,continuity_check,scene_review,reference_audio_urls,transition,context,location_id,clip_stale,prop_ids,wardrobe_looks,music_override,audio_mode,scene_id,beat_ids,continuity_states,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:order_index,:shot_type,:duration_seconds,:description,:frame_prompt,:motion_prompt,:tech_prompt,:aspect_ratio,:dialogue,:character_ids,:camera_motion,:requires_lip_sync,:provider,:model,:resolution,:reference_mode,:reference_image_urls,:playback_speed,:generation_mode,:start_frame_url,:end_frame_url,:last_frame_url,:last_frame_context,:axis,:timeline,:sound,:on_screen_text,:continuity_check,:scene_review,:reference_audio_urls,:transition,:context,:location_id,:clip_stale,:prop_ids,:wardrobe_looks,:music_override,:audio_mode,:scene_id,:beat_ids,:continuity_states,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "shot", row.id, row.series_id, { node_id: row.node_id, order_index: row.order_index });
     return (await q("SELECT * FROM dedalo_shots WHERE id=:id", { id: row.id })).map(mapShot)[0];
   }
@@ -527,6 +599,7 @@ export class MysqlRepo implements Repo {
     if ("continuity_states" in p) p.continuity_states = p.continuity_states ? JSON.stringify(p.continuity_states) : null;
     if ("take_reviews" in p) p.take_reviews = p.take_reviews ? JSON.stringify(p.take_reviews) : null;
     if ("clip_cut_check" in p) p.clip_cut_check = p.clip_cut_check ? JSON.stringify(p.clip_cut_check) : null;
+    if ("audio_stems" in p) p.audio_stems = p.audio_stems ? JSON.stringify(p.audio_stems) : null; // 0020_dubbing.sql
     if ("timeline" in p && p.timeline) p.timeline = JSON.stringify(p.timeline);
     if ("requires_lip_sync" in p) p.requires_lip_sync = p.requires_lip_sync ? 1 : 0;
     if ("clip_stale" in p) p.clip_stale = p.clip_stale ? 1 : 0;
@@ -542,27 +615,33 @@ export class MysqlRepo implements Repo {
   }
 
   async listLines(seriesId: string) {
-    return q<DialogueLine>("SELECT * FROM dedalo_lines WHERE series_id=:s ORDER BY order_index", { s: seriesId });
+    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE series_id=:s ORDER BY order_index", { s: seriesId })).map(mapLine);
   }
   async createLine(i: Partial<DialogueLine> & { series_id: string; node_id: string; text: string }) {
     const row = {
       id: i.id ?? id(), series_id: i.series_id, node_id: i.node_id, shot_id: i.shot_id ?? null, order_index: i.order_index ?? 0,
       kind: i.kind ?? "dialogue", character_id: i.character_id ?? null, speaker: i.speaker ?? null,
       text: i.text, voice_id: i.voice_id ?? null, direction: i.direction ?? null, voice_fx: i.voice_fx ?? null,
+      timing: i.timing ? JSON.stringify(i.timing) : null,
+      translations: i.translations ? JSON.stringify(i.translations) : null,
       audio_url: i.audio_url ?? null, status: i.status ?? "pending", cost_usd: i.cost_usd ?? 0,
       ...auditFields(true),
     };
-    // NOTA: requiere columna `shot_id` en dedalo_lines (ALTER TABLE dedalo_lines ADD COLUMN shot_id VARCHAR(40) NULL).
-    await q(`INSERT INTO dedalo_lines (id,series_id,node_id,shot_id,order_index,kind,character_id,speaker,text,voice_id,direction,voice_fx,audio_url,status,cost_usd,created_by,updated_by)
-             VALUES (:id,:series_id,:node_id,:shot_id,:order_index,:kind,:character_id,:speaker,:text,:voice_id,:direction,:voice_fx,:audio_url,:status,:cost_usd,:created_by,:updated_by)`, row);
+    // NOTA: requiere columna `shot_id` en dedalo_lines (ALTER TABLE dedalo_lines ADD COLUMN shot_id VARCHAR(40) NULL)
+    // y db/migrations/0020_dubbing.sql (timing, translations).
+    await q(`INSERT INTO dedalo_lines (id,series_id,node_id,shot_id,order_index,kind,character_id,speaker,text,voice_id,direction,voice_fx,timing,translations,audio_url,status,cost_usd,created_by,updated_by)
+             VALUES (:id,:series_id,:node_id,:shot_id,:order_index,:kind,:character_id,:speaker,:text,:voice_id,:direction,:voice_fx,:timing,:translations,:audio_url,:status,:cost_usd,:created_by,:updated_by)`, row);
     await writeAudit("create", "line", row.id, row.series_id, { node_id: row.node_id, speaker: row.speaker });
-    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: row.id }))[0];
+    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: row.id })).map(mapLine)[0];
   }
   async updateLine(lid: string, patch: Partial<DialogueLine>) {
     const l = (await q<DialogueLine>("SELECT series_id FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
-    await updateRow("dedalo_lines", lid, { ...patch, ...auditFields(false) });
+    const p: Record<string, unknown> = { ...patch, ...auditFields(false) };
+    if ("timing" in p) p.timing = p.timing ? JSON.stringify(p.timing) : null;
+    if ("translations" in p) p.translations = p.translations ? JSON.stringify(p.translations) : null;
+    await updateRow("dedalo_lines", lid, p);
     await writeAudit("update", "line", lid, l?.series_id ?? null, { keys: Object.keys(patch) });
-    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
+    return (await q<DialogueLine>("SELECT * FROM dedalo_lines WHERE id=:id", { id: lid })).map(mapLine)[0];
   }
   async deleteLine(lid: string) {
     const l = (await q<DialogueLine>("SELECT series_id FROM dedalo_lines WHERE id=:id", { id: lid }))[0];
@@ -696,6 +775,8 @@ export class MysqlRepo implements Repo {
       choices: await this.listChoices(seriesId),
       shots: await this.listShots(seriesId),
       lines: await this.listLines(seriesId),
+      languages: await this.listSeriesLanguages(seriesId),
+      translations: await this.listTranslations(seriesId),
       character_refs,
     };
   }

@@ -170,6 +170,7 @@ export function alignLinesToWords(windows: TaggedWindow[], texts: string[]): ([n
   const groups: ([number, number] | null)[] = hits.map((h) =>
     h.length >= 2 || h.some((x) => x.w.length >= 3) ? [h[0].s, h[h.length - 1].e] : null,
   );
+  snapToPauses(windows, groups, texts);
   // Las no encontradas: tramos con voz libres entre la anterior y la siguiente encontradas.
   const voicedAll = windows.flatMap((w) => (w.voiced?.length ? w.voiced : [[w.s, w.e] as [number, number]]));
   const lo = windows.length ? windows[0].s : 0;
@@ -186,6 +187,75 @@ export function alignLinesToWords(windows: TaggedWindow[], texts: string[]): ([n
     groups[k] = free.length ? [free[0][0], free[free.length - 1][1]] : null;
   }
   return groups;
+}
+
+/**
+ * Corta las frases por las PAUSAS reales (24-12-2026). El reparto por letras sitúa mal el corte entre dos
+ * frases de un mismo tramo cuando una se dice despacio («¿Qué… soy?» se comía el arranque de «Eres nuestra
+ * memoria»). Si un tramo transcrito contiene enteras ≥ 2 frases y tiene al menos tantos trozos con voz
+ * como frases, los trozos se reparten ENTEROS y en orden (nunca se parte un trozo con voz), eligiendo el
+ * reparto cuya duración por frase más se parece a la que le toca por su texto y que deja las pausas
+ * largas entre frases, no dentro.
+ */
+function snapToPauses(windows: TaggedWindow[], groups: ([number, number] | null)[], texts: string[]): void {
+  for (const win of windows) {
+    const parts = win.voiced ?? [];
+    if (parts.length < 2) continue;
+    const inside = groups
+      .map((g, k) => ({ g, k }))
+      .filter((x): x is { g: [number, number]; k: number } => !!x.g && x.g[0] >= win.s - 1e-6 && x.g[1] <= win.e + 1e-6);
+    if (inside.length < 2) continue;
+    // Frases consecutivas (si hay un hueco sin encontrar en medio, no se toca).
+    if (inside.some((x, i) => i > 0 && x.k !== inside[i - 1].k + 1)) continue;
+    const lo = inside[0].g[0] - 0.3;
+    const hi = inside[inside.length - 1].g[1] + 0.3;
+    const own = parts.filter(([a, b]) => (a + b) / 2 >= lo && (a + b) / 2 <= hi);
+    const L = inside.length;
+    const P = own.length;
+    if (P < L) continue;
+    const dur = own.map(([a, b]) => b - a);
+    const total = dur.reduce((n, d) => n + d, 0);
+    const chars = inside.map((x) => Math.max(1, words(texts[x.k]).join("").length));
+    const charSum = chars.reduce((n, c) => n + c, 0);
+    const want = chars.map((c) => (total * c) / charSum);
+    // best[l][p] = coste mínimo de repartir los p primeros trozos en las l primeras frases.
+    const best: number[][] = Array.from({ length: L + 1 }, () => new Array(P + 1).fill(Infinity));
+    const from: number[][] = Array.from({ length: L + 1 }, () => new Array(P + 1).fill(-1));
+    best[0][0] = 0;
+    for (let l = 1; l <= L; l++)
+      for (let p = l; p <= P - (L - l); p++)
+        for (let q = l - 1; q < p; q++) {
+          if (best[l - 1][q] === Infinity) continue;
+          let d = 0;
+          let gaps = 0;
+          for (let r = q; r < p; r++) {
+            d += dur[r];
+            if (r > q) gaps += (own[r][0] - own[r - 1][1]) ** 2;
+          }
+          // Las pausas DENTRO de una frase cuestan: entre turnos de una conversación suele haber más pausa.
+          const c = best[l - 1][q] + (d - want[l - 1]) ** 2 + gaps;
+          if (c < best[l][p]) { best[l][p] = c; from[l][p] = q; }
+        }
+    if (best[L][P] === Infinity) continue;
+    let p = P;
+    for (let l = L; l >= 1; l--) {
+      const q = from[l][p];
+      groups[inside[l - 1].k] = [own[q][0], own[p - 1][1]];
+      p = q;
+    }
+  }
+  // Extremos: una frase que empieza o acaba DENTRO de un trozo con voz se lleva el trozo entero
+  // (salvo que la vecina también lo use).
+  const voicedAll = windows.flatMap((w) => w.voiced ?? []);
+  groups.forEach((g, k) => {
+    if (!g) return;
+    const prev = groups.slice(0, k).reverse().find(Boolean);
+    const next = groups.slice(k + 1).find(Boolean);
+    const sp = voicedAll.find(([a, b]) => g[0] > a + 1e-6 && g[0] < b);
+    if (sp && (!prev || prev[1] <= sp[0] + 1e-6)) g[0] = sp[0];
+    const ep = voicedAll.find(([a, b]) => g[1] > a && g[1] < b - 1e-6);
+    if (ep && (!next || next[0] >= ep[1] - 1e-6)) g[1] = ep[1];
+  });
 }
 
 /** Palabras normalizadas (minúsculas, sin tildes ni signos). */
@@ -341,7 +411,7 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
         // («¡Ha vuelto!») ocupa su hueco de voz entre las frases encontradas.
         const groups = alignLinesToWords(tagged, texts);
         dialogueWindows.push(...mergeWindows(spoken.map((w) => [w.s, w.e] as [number, number]), 0.45));
-        const placed: { s: MontageSubtitle; from: number; to: number; speechEnd: number }[] = [];
+        const placed: { s: MontageSubtitle; from: number; to: number; speechEnd: number; voice: [number, number] | null }[] = [];
         let prevEnd = span.from;
         ordered.forEach((s, k) => {
           const g = groups[k];
@@ -355,12 +425,12 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
             const from = Math.min(nextG ? centered : prevEnd + 0.1, Math.max(span.from, span.to - 1));
             const to = Math.min(span.to, from + est);
             warnings.push(`Clip ${i + 1}: no se reconoce «${s.text.slice(0, 40)}» en su audio; el subtítulo va estimado.`);
-            placed.push({ s, from, to, speechEnd: to });
+            placed.push({ s, from, to, speechEnd: to, voice: null });
             prevEnd = to;
             return;
           }
           const from = Math.max(span.from, g[0] - 0.1);
-          placed.push({ s, from, to: Math.min(span.to, Math.max(g[1] + 0.35, from + 1.0)), speechEnd: g[1] });
+          placed.push({ s, from, to: Math.min(span.to, Math.max(g[1] + 0.35, from + 1.0)), speechEnd: g[1], voice: g });
           prevEnd = g[1];
         });
         // En una conversación cada subtítulo se quita cuando empieza el siguiente (nunca dos a la vez),
@@ -372,7 +442,9 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
           const read = Math.max(2, words(p.s.text).length * 0.4 + 1);
           const want = Math.min(span.to, Math.max(p.to, p.from + read));
           const to = next ? Math.max(Math.min(want, next.from - 0.04), Math.min(p.speechEnd, next.from)) : want;
-          subtitles.push({ ...p.s, from: round(p.from), to: round(Math.max(to, p.from + 0.3)) });
+          // Tramo EXACTO de la voz (el doblaje coloca ahí su toma). Sin voz reconocida, el estimado.
+          const [vf, vt] = p.voice ?? [p.from, p.to];
+          subtitles.push({ ...p.s, from: round(p.from), to: round(Math.max(to, p.from + 0.3)), voice_from: round(vf), voice_to: round(vt) });
         });
         continue;
       }
@@ -383,7 +455,7 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
       const [gs, ge] = groups[k];
       const from = Math.max(span.from, gs - 0.1);
       const to = Math.min(span.to, Math.max(ge + 0.35, from + 1.0));
-      subtitles.push({ ...s, from: round(from), to: round(to) });
+      subtitles.push({ ...s, from: round(from), to: round(to), voice_from: round(gs), voice_to: round(ge) });
     });
     // Frase cortada: la voz llega al final del tramo usado del clip.
     const c = montage.clips[i];

@@ -26,7 +26,14 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     return resolveWithTsFallback(specifier, context, nextResolve);
   }
-  return nextResolve(specifier, context);
+  // Subrutas de paquetes sin extensión ("@modelcontextprotocol/sdk/dist/esm/client/streamableHttp"), que el
+  // bundler resuelve y Node no: se prueba con ".js".
+  try {
+    return await nextResolve(specifier, context);
+  } catch (err) {
+    if (err && err.code === "ERR_MODULE_NOT_FOUND" && specifier.includes("/") && !/\.[cm]?js$/.test(specifier)) return nextResolve(`${specifier}.js`, context);
+    throw err;
+  }
 }
 
 // Los .json del proyecto (p. ej. src/config/video-models.json) se importan sin atributo `with {type:"json"}`

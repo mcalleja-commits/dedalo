@@ -706,9 +706,9 @@ export async function cleanupFrames(frames: Array<{ path: string }>): Promise<vo
 
 /**
  * Revisión AUTOMÁTICA de cada toma al terminar de generarse (punto 1 del plan del 24-12-2026: los fallos se
- * descubrían al ver el episodio montado). `production_settings.auto_take_review`: "vision" (por defecto:
- * comprobaciones fijas + modelo de visión, ~0,14 $ por clip), "free" (solo las fijas: movimiento, voz
- * cortada) u "off". Si el veredicto es "retake", el plano siguiente de la MISMA escena no se envía hasta
+ * descubrían al ver el episodio montado). `production_settings.auto_take_review`: "off" (por
+ * defecto desde v5, 26-12-2026), "vision" (comprobaciones fijas + modelo de visión, ~0,14 $ por clip) o
+ * "free" (solo las fijas: movimiento, voz cortada). Si el veredicto es "retake", el plano siguiente de la MISMA escena no se envía hasta
  * que este se rehaga o se apruebe (ver `sceneStopFor`).
  */
 export type AutoTakeReviewMode = "vision" | "free" | "off";
@@ -717,7 +717,8 @@ export function autoTakeReviewMode(graph: Pick<SeriesGraph, "series">): AutoTake
   const env = (process.env.DEDALO_AUTO_TAKE_REVIEW ?? "").toLowerCase();
   if (env === "off" || env === "free" || env === "vision") return env;
   const v = graph.series.production_settings?.auto_take_review;
-  return v === "off" || v === "free" ? v : "vision";
+  // v5 (26-12-2026): apagada por defecto; review_take sigue disponible a petición.
+  return v === "vision" || v === "free" ? v : "off";
 }
 
 /** Revisa el clip ACTUAL del plano y guarda la revisión en `Shot.take_reviews` (la del mismo clip se sustituye). */
