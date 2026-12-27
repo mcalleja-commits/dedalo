@@ -317,6 +317,7 @@ export const CORE_TOOLS: ToolDef[] = [
       const locsNoPrompt = g.locations.filter((l) => !l.locked_prompt).map((l) => l.name);
       const locsNoImage = g.locations.filter((l) => !l.image_url).map((l) => l.name);
       const locsNoSheet = g.locations.filter((l) => !l.sheet_url).map((l) => l.name);
+      const locsNoLayout = g.locations.filter((l) => l.sheet_url && !l.layout?.trim()).map((l) => l.name);
       const propsNoImage = g.props.filter((p) => !p.image_url).map((p) => p.name);
       const propsNoSheet = g.props.filter((p) => !p.sheet_url).map((p) => p.name);
 
@@ -340,7 +341,7 @@ export const CORE_TOOLS: ToolDef[] = [
       // elegido (mismo criterio que el gate de voz de generate_shot/generate_episode en shots.ts).
       const shotsVoiceNoRef: { node_code: string; shot_order: number; characters: string[] }[] = [];
       for (const shot of g.shots) {
-        if ((shot.audio_mode ?? "model") !== "references") continue;
+        if (shot.audio_mode === "model") continue;
         const speakers = shotSpeakers(shot, g);
         if (!speakers.length) continue;
         // `checkVoiceReferences` espera la clave de `R2V_REGISTRY`, no el modelo nativo del plano: se
@@ -387,7 +388,7 @@ export const CORE_TOOLS: ToolDef[] = [
         },
         estilo_visual: g.series.visual_style_spec ? "fijado" : "pendiente",
         personajes: { total: g.characters.length, sin_prompt_bloqueado: charsNoPrompt, sin_retrato: charsNoPortrait, sin_hoja: charsNoSheet, vestuarios_sin_hoja: looksNoSheet },
-        localizaciones: { total: g.locations.length, sin_prompt_bloqueado: locsNoPrompt, sin_imagen: locsNoImage, sin_hoja: locsNoSheet, creadas_sin_usar: locsUnused },
+        localizaciones: { total: g.locations.length, sin_prompt_bloqueado: locsNoPrompt, sin_imagen: locsNoImage, sin_hoja: locsNoSheet, sin_disposicion_fija: locsNoLayout, creadas_sin_usar: locsUnused },
         objetos: { total: g.props.length, sin_imagen: propsNoImage, sin_hoja: propsNoSheet },
         episodios: {
           total: g.nodes.length, nodo_inicio: start?.code ?? null, finales: endings.map((e) => e.code),

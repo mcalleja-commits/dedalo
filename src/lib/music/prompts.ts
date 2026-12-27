@@ -20,6 +20,15 @@ export const SFX_COST_PER_SECOND = 0.0032;
 /** Precio de ElevenLabs TTS (eleven_v4) en USD por 1000 caracteres. */
 export const TTS_COST_PER_1000_CHARS = 0.08;
 
+/**
+ * Estimación del audio del MONTAJE FINAL de un episodio (música + ambiente a lo largo de toda su duración),
+ * antes de que exista el montaje: la usan `estimate_production_cost` y `generate_episode` para incluirla en
+ * el coste que confirma el usuario (27-12-2026: el lote de producción termina con el montaje final).
+ */
+export function estimateMontageAudioUsd(totalSeconds: number): number {
+  return Math.max(0, totalSeconds) * (MUSIC_COST_PER_SECOND + SFX_COST_PER_SECOND);
+}
+
 /** Duración máxima de un tramo de música continua (10 min = 600 s, límite de Eleven Music). */
 export const MAX_MUSIC_DURATION_SECONDS = 600;
 

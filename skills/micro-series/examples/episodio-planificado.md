@@ -60,7 +60,7 @@ dice que habla.
 
 - **Una escena del guion = uno o varios clips de ≤ 15 s**, nunca un clip por plano: dentro de una
   generación el modelo mantiene la cara, el decorado, el eje y la luz entre los planos.
-- **Cada plano tiene otro tamaño o ángulo** que el anterior y dura 1,5-4 s (el último del clip 2, 6 s,
+- **Cada plano tiene otro tamaño** que el anterior, desde el mismo lado del decorado, y dura 1,5-4 s (el último del clip 2, 6 s,
   porque lleva la frase: 8 palabras ≈ 3,5 s más la pausa final).
 - **Un general por escena** (el primer plano del clip 2); el resto, planos medios, primeros planos,
   detalles y sobre el hombro.

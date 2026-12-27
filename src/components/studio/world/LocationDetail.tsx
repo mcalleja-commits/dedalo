@@ -133,6 +133,17 @@ export function LocationDetail({ l, onClose }: { l: SeriesLocation; onClose: () 
             <Field label="Elementos fijos" hint="Lo que tiene que aparecer siempre que se vea este sitio.">
               <InlineArea value={l.fixed_elements ?? ""} onSave={(v) => update({ fixed_elements: v })} />
             </Field>
+            <Field
+              label="Disposición fija"
+              hint="Una frase mirando la hoja: dónde está cada cosa (puerta, ventana, mesa…). Va en cada clip para que no se mueva entre planos."
+            >
+              <InlineArea
+                value={l.layout ?? ""}
+                onSave={(v) => update({ layout: v })}
+                rows={2}
+                placeholder="Puerta metálica en la pared opuesta a la ventana redonda; mesa de cobre delante de la ventana…"
+              />
+            </Field>
           </div>
         </DetailSection>
 

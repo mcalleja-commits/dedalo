@@ -228,16 +228,18 @@ que su rostro o su vestuario (ver `03-personajes.md`).
 
 ## 7. `audio_mode`: cómo se resuelve la voz de cada clip
 
-Cada clip tiene un campo `audio_mode` (por defecto `"model"`):
+Cada clip tiene un campo `audio_mode`. **Las voces van SIEMPRE por referencia** (decisión del usuario,
+27-12-2026: «no debemos usar las voces de los modelos, siempre por referencia, ya que tenemos las voces en
+el personaje»). `plan_shots` pone `"references"` en todos los clips aunque pidas otra cosa, y un clip sin
+modo se trata igual. Así cada personaje suena igual en todos los clips. Si alguien que habla no tiene voz,
+diséñala antes de generar (`design_character_voice`; que el usuario elija la muestra).
 
-- **`"model"`** (por defecto): no se adjunta ninguna referencia de audio. El modelo genera su propia
-  voz, música y ambiente a partir del texto: el prompt compilado describe la voz de cada personaje que
-  habla con las palabras de su ficha (`voice.description`). Úsalo salvo que tengas un motivo concreto
-  para lo contrario.
-- **`"references"`**: el backend adjunta la referencia real de voz (`sample_url` o `voice_ids`) de
+- **`"references"`** (siempre): el backend adjunta la referencia real de voz (`sample_url` o `voice_ids`) de
   **cada** personaje que habla en ese clip —incluido el narrador, cuando es él quien narra—, siempre
   que el modelo de vídeo elegido admita referencias de voz **y** todos los que hablan tengan una voz
   utilizable para el proveedor de ese modelo.
+- **`"model"`**: no se adjunta ninguna referencia de audio; el modelo inventa la voz y cambia de un clip a
+  otro. **No lo uses nunca por iniciativa propia**: solo si el usuario lo pide expresamente para un clip.
 
 Si cualquiera de esas dos condiciones falla, `generate_shot`/`generate_episode` no generan en silencio
 ni deciden por su cuenta: vuelven pidiendo confirmación, con opciones como "generar describiendo la voz
@@ -284,7 +286,7 @@ determinista al formato exacto que pide cada modelo. No invadas su terreno ni el
 | `camera_motion` | El movimiento de cámara, en inglés, del catálogo `10b-catalogo-movimientos.md` |
 | `lines` | Las intervenciones habladas (único sitio para el diálogo/voz en off) |
 | `requires_lip_sync` | Si el encuadre muestra la cara con claridad |
-| `audio_mode` | `"model"` o `"references"` (punto 7) |
+| `audio_mode` | Omítelo: siempre `"references"` (punto 7) |
 | `wardrobe` | Qué vestuario lleva cada personaje en el clip |
 | `last_frame_context` | «Así termina»: cómo queda el último fotograma (ver `09-planificacion-clips.md`, relación A) |
 | `timeline` | 2-4 tramos en segundos; la frase de cada personaje cae en el tramo en que escribes que habla («@x le contesta») |
@@ -337,7 +339,7 @@ description: "Plano medio de conjunto: @maria, a la izquierda, observa a @max mi
 camera_motion: "Camera: dolly in. Movement: move the camera physically forward in a straight line toward the main subject. Speed: slow and gentle. End: stop on a stable framing."
 lines: [{ kind: "dialogue", character: "Max", text: "Ya casi está." }]
 requires_lip_sync: true
-audio_mode: "model"
+audio_mode: "model"   (en este ejemplo antiguo; hoy, por defecto, "references")
 ```
 
 Salida compilada (modelo xAI directo, en inglés — es lo que espera el proveedor; serie con estilo

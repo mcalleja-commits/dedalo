@@ -166,7 +166,9 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → primero «Escena montada» y «Planificar
    como Buzzy» de `references/09-planificacion-clips.md` (por defecto **un clip por escena**, ≤ 15 s, con la
    escena en `description` ≤ 50 palabras, el eje en `axis` y 2-6 planos en `timeline`, cada uno con su
-   encuadre en `shot` y su acción; ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro) y
+   encuadre en `shot` y su acción; ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro;
+   **breve y claro: más de 480 palabras de prompt bloquea**, y al corregir un clip se SUSTITUYE el texto,
+   no se añade; las localizaciones con su disposición fija `layout`, mirando la hoja) y
    `references/10-direccion-camara.md` (el texto exacto de cada movimiento, en
    `references/10b-catalogo-movimientos.md`; tamaños de plano y ángulos en
    `references/10c-encuadres-y-angulos.md`). La **descripción de cada clip es solo la escena**, lo que
@@ -205,6 +207,12 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    pregúntaselo antes.
    Después de encolar, sigue `references/13-seguimiento-trabajos.md`: informa del lote, no esperes a
    que un episodio entero termine.
+   **El lote de un episodio termina con el montaje final** (27-12-2026): tras los clips, el «primer corte»
+   (clips seguidos, para verlo ya) y, en el mismo lote, la música y los ambientes y el «Montaje final»
+   (render con rótulos y subtítulos sincronizados). Su coste va incluido en el que confirma el usuario al
+   generar (`estimate_production_cost` ya lo suma). Cuando el lote termine, enseña el **montaje final**;
+   no vuelvas a ofrecer `assemble_episode` salvo que el usuario rehaga clips o retoque el montaje. Si el
+   kit musical no estaba aprobado, el lote acaba en el primer corte: díselo y propón aprobarlo y montar.
 
 9. **Revisión de rodaje** → `references/18-revision-de-rodaje.md`. Solo cuando el usuario lo pida,
    `review_take` (fotogramas + defectos de movimiento + visión frente al guion): `ok`, `retake` o
@@ -215,7 +223,8 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
     `render_montage` con `mode:"animatic"` para ver ritmo y sonido antes de rodar o sin todos los clips, y
     `mode:"final"` para el episodio (gratis: ffmpeg local). El audio que falta (narración TTS con la voz
     del narrador, ambientes, música) se genera con `generate_montage_audio` 💰, siempre con el coste
-    confirmado por el usuario. Para **montar o terminar un episodio** usa `assemble_episode` 💰: comprueba
+    confirmado por el usuario. El lote de `generate_episode` ya monta el episodio al final (paso 8); para
+    **volver a montar** (tras rehacer clips o retocar) usa `assemble_episode` 💰: comprueba
     clips y kit musical aprobado, monta, encarga el audio pendiente (un solo coste a confirmar) y deja el
     render final encadenado al audio. Las tools sueltas quedan para retoques. El kit musical (pestaña
     «Música») debe estar aprobado ANTES: el usuario escucha sus demos y lo aprueba.

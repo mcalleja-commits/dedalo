@@ -160,7 +160,9 @@ const full = { logline: "Una abeja que…", synopsis: "Larga…", music_spec: ki
 // 7) Etiquetas de trabajos para el modo Sencillo: sin códigos, ids ni «render»/«plano».
 {
   assert.equal(J.humanJobLabel("Clip · E1 · plano 8", "video"), "Episodio 1 · clip 8");
-  assert.equal(J.humanJobLabel("Render final E1", "merge"), "Montaje del episodio 1");
+  assert.equal(J.humanJobLabel("Render final E1", "merge"), "Montaje final del episodio 1");
+  assert.equal(J.humanJobLabel("Render final · E1", "merge"), "Montaje final del episodio 1");
+  assert.equal(J.humanJobLabel("Primer corte · E1", "merge"), "Primer corte del episodio 1");
   assert.equal(J.humanJobLabel("Montaje · E2", "merge"), "Montaje del episodio 2");
   assert.equal(J.humanJobLabel("Producción · E2"), "Producción · episodio 2");
   assert.equal(J.humanJobLabel("Música iVG9zWmHJ_cns8O3bAOU1", "music"), "Música");

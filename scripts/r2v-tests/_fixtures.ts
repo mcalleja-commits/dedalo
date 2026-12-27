@@ -109,6 +109,9 @@ export function makeShot(overrides: Partial<Shot> = {}): Shot {
     duration_seconds: 8,
     description: "@beekeeper gently lifts the honeycomb frame while @maria watches him in @apiary.",
     requires_lip_sync: false,
+    // Los tests antiguos se escribieron con la voz del modelo por defecto; desde el 27-12-2026 un plano sin
+    // modo va con la voz de referencia (ver scene-prompt.test.ts): aquí se deja explícito "model".
+    audio_mode: "model",
     playback_speed: 1,
     status: "planned",
     cost_usd: 0,

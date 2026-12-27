@@ -539,6 +539,14 @@ const LOCATION_FIELDS = z.object({
   default_light: z.string().optional().describe("hora del día, fuentes de luz, temperatura"),
   atmosphere: z.string().optional().describe("niebla, polvo, humedad, sonido ambiente característico"),
   fixed_elements: z.string().optional().describe("lo que debe estar siempre en su sitio"),
+  layout: z
+    .string()
+    .optional()
+    .describe(
+      "Disposición fija, UNA frase de ≤ 30 palabras sacada de su hoja (mírala): dónde está cada cosa respecto a " +
+        "las demás («puerta metálica en la pared opuesta a la ventana redonda; mesa de cobre delante de la ventana; " +
+        "estanterías a la izquierda»). Se pega a la referencia del lugar en cada clip: los planos y el eje no la contradicen.",
+    ),
   locked_prompt: z
     .string()
     .optional()

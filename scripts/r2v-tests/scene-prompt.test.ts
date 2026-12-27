@@ -10,9 +10,9 @@ import type { DialogueLine, Shot } from "@/lib/types";
 register("./_alias-loader.mjs", import.meta.url);
 delete process.env.DEDALO_LLM;
 
-const { compileShot, clipKindFor, SCENE_PROMPT_MAX_WORDS } = await import("@/lib/r2v/compiler");
+const { compileShot, clipKindFor, SCENE_PROMPT_MAX_WORDS, sceneTextWarnings } = await import("@/lib/r2v/compiler");
 const { buzzyShotWarnings } = await import("@/lib/director/tool-groups/shots");
-const { makeGraph, makeShot, makeLine, maria, beekeeper, node } = await import("./_fixtures");
+const { makeGraph, makeShot, makeLine, maria, beekeeper, node, apiary } = await import("./_fixtures");
 
 const SEEDANCE_WIRO = "seedance_25_vulcano_wiro";
 const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
@@ -61,7 +61,7 @@ const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
   assert.match(p, /^End: Beekeeper a la derecha/m);
   assert.match(p, /Dialogue spoken in Spanish( from Spain)?, word for word/);
   assert.match(p, /Beekeeper does not speak\./);
-  assert.match(p, /^Editing: 3 shots with hard cuts at the times above; every shot a different size or angle; the same place, positions, props, wardrobe and light in every shot\.$/m);
+  assert.match(p, /^Editing: 3 shots, hard cuts at the times above, each a different size from the same side of the set; layout, positions, props, wardrobe and light never change\.$/m);
   assert.match(p, /no music\./);
   assert.match(p, /^No subtitles, no on-screen text, no logos\.$/m);
   assert.ok(!/One continuous shot/.test(p), "no pide una toma continua");
@@ -108,6 +108,88 @@ const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
   const plain = makeShot({ ...shot, clip_kind: null });
   const c2 = compileShot({ graph: graphOf([plain]), node, shot: plain, lines: [], modelId: SEEDANCE_WIRO });
   assert.ok(!/is Smoker:/.test(c2.prompt), "plano a plano: solo lo que nombra la descripción");
+}
+
+// Voces SIEMPRE por referencia (27-12-2026): un plano sin audio_mode lleva la voz guardada del personaje.
+{
+  const shot = makeShot({ clip_kind: "scene", audio_mode: undefined, description: "En el @apiary: @maria habla.", timeline: [
+    { from: 0, to: 4, shot: "Close-up of @maria, static", action: "@maria le dice algo, sonriendo." },
+    { from: 4, to: 8, shot: "Wide shot, static", action: "@maria se gira hacia las colmenas." },
+  ] });
+  const line = makeLine({ character_id: maria.id, text: "Mira cuánta miel." });
+  const c = compileShot({ graph: graphOf([shot], [line]), node, shot, lines: [line], modelId: SEEDANCE_WIRO });
+  assert.match(c.prompt, /Maria speaks with the voice in/, "la voz de Maria viaja como referencia");
+  assert.ok(((c.payload.reference_audios as unknown[] | undefined) ?? []).length >= 1, "referencia de audio en el payload");
+}
+
+// Breve y claro (27-12-2026): por encima de SCENE_PROMPT_MAX_WORDS no se genera (bloqueo con el reparto).
+{
+  const beats = Array.from({ length: 6 }, (_, k) => ({
+    from: k * 2.5, to: (k + 1) * 2.5, shot: "Medium shot of @maria, static",
+    action: `@maria ${"camina despacio entre las colmenas mirando al horizonte con calma ".repeat(6)}${k}.`,
+  }));
+  const shot = makeShot({ clip_kind: "scene", duration_seconds: 15, description: "En el @apiary: @maria trabaja.", timeline: beats });
+  const c = compileShot({ graph: graphOf([shot]), node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(c.blockers.some((b) => new RegExp(`el máximo es ${SCENE_PROMPT_MAX_WORDS}`).test(b) && /Reparto: descripción 5/.test(b)), "bloquea y explica el reparto");
+  const short = makeShot({ ...shot, timeline: beats.slice(0, 3).map((b) => ({ ...b, action: "@maria levanta la tapa." })) });
+  const c2 = compileShot({ graph: graphOf([short]), node, shot: short, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(!c2.blockers.some((b) => /el máximo es/.test(b)), "una escena breve no se bloquea");
+}
+
+// Avisos de texto: horas en la descripción, negaciones sobre manos/personas, una mano que tapa la otra.
+{
+  const w = sceneTextWarnings(makeShot({
+    clip_kind: "scene",
+    description: "@maria sentada hasta el 9, luego de pie. Ninguna mano más.",
+    timeline: [{ from: 0, to: 3, shot: "Medium shot", action: "@maria lo tapa con su mano izquierda desnuda." }],
+  }));
+  assert.ok(w.some((x) => /lleva horas/.test(x)), "horas en la descripción");
+  assert.ok(w.some((x) => /«Ninguna mano más»/i.test(x)), "negación sobre manos");
+  assert.ok(w.some((x) => /una mano tape o sujete la otra/.test(x)), "mano sobre mano");
+  const ok = sceneTextWarnings(makeShot({
+    clip_kind: "scene",
+    description: "@maria en el banco, con las dos manos visibles.",
+    timeline: [{ from: 0, to: 3, shot: "Two-shot", action: "@beekeeper agarra la muñeca de @maria; ella mete la mano en la chaqueta." }],
+  }));
+  assert.deepEqual(ok, [], "sin falsos positivos en acciones normales");
+  const w2 = sceneTextWarnings(makeShot({
+    clip_kind: "scene",
+    description: "@voss alza la mano en el 2. El guante se enciende en el 7. Prólogo en el 2028.",
+    timeline: [{ from: 0, to: 3, shot: "Medium shot", action: "@elian la aprieta contra el pecho y la tapa con la izquierda." }],
+  }));
+  assert.ok(w2.some((x) => /lleva horas/.test(x)), "«en el 2» es una hora");
+  assert.ok(w2.some((x) => /una mano tape o sujete la otra/.test(x)), "«la tapa con la izquierda»");
+  assert.deepEqual(sceneTextWarnings(makeShot({ clip_kind: "scene", description: "El despacho de Adrián en el 2028, de noche.", timeline: [] })), [], "un año no es una hora");
+}
+
+// Disposición fija del decorado: va pegada a la referencia del lugar; sin ella, aviso.
+{
+  const shot = makeShot({ clip_kind: "scene", duration_seconds: 6, description: "En el @apiary: @maria trabaja.", location_id: apiary.id, timeline: [
+    { from: 0, to: 3, shot: "Wide shot, static", action: "@maria levanta la tapa." },
+    { from: 3, to: 6, shot: "Close-up of @maria, static", action: "@maria sonríe." },
+  ] });
+  const g = graphOf([shot]);
+  const without = compileShot({ graph: g, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(without.warnings.some((w) => /no tiene disposición fija/.test(w)), "aviso sin disposición");
+  const g2 = { ...g, locations: g.locations.map((l) => ({ ...l, layout: "Colmenas en fila a la izquierda; la caseta de madera al fondo, a la derecha." })) };
+  const withL = compileShot({ graph: g2, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.match(withL.prompt, /is Apiary: [^\n]*Fixed layout: Colmenas en fila a la izquierda; la caseta de madera al fondo, a la derecha\./);
+  assert.ok(!withL.warnings.some((w) => /disposición fija/.test(w)));
+}
+
+// Dos frases del mismo personaje: la segunda va al plano posterior donde vuelve a hablar, no al de la primera.
+{
+  const shot = makeShot({ clip_kind: "scene", duration_seconds: 15, description: "En el @apiary: @maria y @beekeeper.", timeline: [
+    { from: 0, to: 5, shot: "Medium shot of @maria, static", action: "@maria dice su aviso." },
+    { from: 5, to: 8, shot: "Close-up of @beekeeper, static", action: "@beekeeper baja la vista." },
+    { from: 8, to: 15, shot: "Two-shot, static", action: "@maria le agarra la mano y dice su orden." },
+  ] });
+  const l1 = makeLine({ id: "l1", character_id: maria.id, text: "Aquí no se puede estar." });
+  const l2 = makeLine({ id: "l2", character_id: maria.id, text: "Vete ahora mismo." });
+  const c = compileShot({ graph: graphOf([shot], [l1, l2]), node, shot, lines: [l1, l2], modelId: SEEDANCE_WIRO });
+  const t2 = c.line_timings?.find((t) => t.line_id === "l2");
+  assert.match(c.prompt, /Shot 3 \(8-15 s\):[^\n]*Maria says: "Vete ahora mismo\."/, "la segunda frase en el plano 3");
+  assert.ok(t2 && t2.start >= 8, `empieza en el plano 3 (${t2?.start})`);
 }
 
 // Avisos del planificador para una escena montada: la escena admite 50 palabras y no exige cámara.

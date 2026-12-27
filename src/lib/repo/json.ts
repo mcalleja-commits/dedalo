@@ -446,6 +446,7 @@ export class JsonRepo implements Repo {
       default_light: input.default_light ?? null,
       atmosphere: input.atmosphere ?? null,
       fixed_elements: input.fixed_elements ?? null,
+      layout: input.layout ?? null,
       locked_prompt: input.locked_prompt ?? null,
       sheet_url: input.sheet_url ?? null,
       created_at: now(),
@@ -781,7 +782,7 @@ export class JsonRepo implements Repo {
       clip_stale: input.clip_stale ?? false,
       prop_ids: input.prop_ids ?? null,
       music_override: input.music_override ?? null,
-      audio_mode: input.audio_mode ?? "model",
+      audio_mode: input.audio_mode ?? "references", // voces siempre por referencia (27-12-2026)
       scene_id: input.scene_id ?? null,
       beat_ids: input.beat_ids ?? null,
       continuity_states: input.continuity_states ?? null,

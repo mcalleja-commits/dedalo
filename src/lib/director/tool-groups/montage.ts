@@ -313,7 +313,11 @@ const ASSEMBLE_EPISODE_SCHEMA = z.object({
  * 3) Encarga el audio que falte (narración, ambiente, música): DE PAGO, con el coste confirmado.
  * 4) Encola el render final DEPENDIENTE de esos audios: el motor lo lanza al terminar y lo cancela si uno falla.
  */
-export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHEMA>, ctx: ToolContext): Promise<ToolOutcome> {
+export async function runAssembleEpisode(
+  i: z.infer<typeof ASSEMBLE_EPISODE_SCHEMA>,
+  ctx: ToolContext,
+  opts: import("./music").MontageJobsOptions = {},
+): Promise<ToolOutcome> {
   const node = await ctx.repo.getNode(i.node_id);
   if (!node) return { status: "error", message: `Nodo ${i.node_id} no encontrado.` };
   const series = await ctx.repo.getSeries(node.series_id);
@@ -439,7 +443,7 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
 
   // 3. Audio pendiente (de pago, con confirmación). Mismo contrato de confirmación que generate_montage_audio.
   const { runGenerateMontageAudio } = await import("./music");
-  const audio = await runGenerateMontageAudio({ node_id: node.id, dry_run: i.dry_run, user_confirmed_cost: i.user_confirmed_cost }, ctx);
+  const audio = await runGenerateMontageAudio({ node_id: node.id, dry_run: i.dry_run, user_confirmed_cost: i.user_confirmed_cost }, ctx, opts);
   if (audio.status === "needs_confirmation") {
     return {
       ...audio,
@@ -470,11 +474,13 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
     node_id: node.id,
     kind: "merge",
     status: "queued",
-    order_index: 0,
+    // Dentro del lote de producción (montaje final automático), detrás de sus audios.
+    order_index: opts.batchId ? (opts.orderStart ?? 0) + audioJobsCount(audio) : 0,
+    batch_id: opts.batchId ?? null,
     // Con idioma, el render del doblaje (bloque A: voces de `line.translations[lang]`, rótulos traducidos,
     // efectos `dub_only`; salida en `montage.outputs[lang]`).
     payload: lang ? { mode: "final", lang } : { mode: "final" },
-    label: lang ? `Render ${lang} ${node.code}` : `Render final ${node.code}`,
+    label: lang ? `Render ${lang} · ${node.code}` : `Render final · ${node.code}`,
     depends_on_job_ids: audioJobs.length ? audioJobs : null,
     cost_usd: 0,
     cost_real_usd: 0,
@@ -489,6 +495,10 @@ export async function runAssembleEpisode(i: z.infer<typeof ASSEMBLE_EPISODE_SCHE
     warnings: lang ? [...(audio.warnings ?? []), ...dubWarnings] : audio.warnings,
     data: { job_ids: [...audioJobs, job.id], render_job_id: job.id },
   };
+}
+
+function audioJobsCount(audio: ToolOutcome): number {
+  return ((audio.data as { job_ids?: string[] } | undefined)?.job_ids ?? []).filter(Boolean).length;
 }
 
 const ASSEMBLE_EPISODE = def({

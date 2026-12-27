@@ -301,7 +301,9 @@ export function humanJobLabel(label: string | null | undefined, kind?: Job["kind
   let t = (label ?? "").replace(ID_TOKEN, "").trim();
   if (!t) return kind ? fallback[kind] : "Trabajo";
   t = t
-    .replace(/\bRender(?:\s+final)?\s+/i, "Montaje del ")
+    .replace(/\bRender\s+final\s*·?\s*/i, "Montaje final del ")
+    .replace(/\bRender\s*·?\s*/i, "Montaje del ")
+    .replace(/^Primer corte\s*·\s*/i, "Primer corte del ")
     .replace(/^Montaje\s*·\s*/i, "Montaje del ")
     .replace(/\bT(\d+)\s*·?\s*E(\d+)\b/g, "episodio $2 de la temporada $1")
     .replace(/\bFINAL[_-]?([A-Z0-9]+)\b/g, "final $1")

@@ -466,7 +466,8 @@ export function compileShot(opts: {
   const speakers = shotSpeakers(graph, orderedLines);
   const voiceCheck = checkVoiceReferences({ modelId, speakers });
   const audioMax = model.audio?.max ?? 0;
-  const wantsVoiceRefs = shot.audio_mode === "references";
+  // Siempre por referencia salvo un "model" explícito (27-12-2026): un plano sin modo usa la voz del personaje.
+  const wantsVoiceRefs = shot.audio_mode !== "model";
   const tooManyVoices = wantsVoiceRefs && !!model.audio && speakers.length > audioMax;
   const useVoiceRefs = wantsVoiceRefs && voiceCheck.ok && !!model.audio && !tooManyVoices;
 
@@ -517,6 +518,10 @@ export function compileShot(opts: {
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
   });
   promptWarnings.push(...cutFrameWarnings);
+  if (clipKindFor(shot) === "scene" && !firstLast) {
+    const tooLong = scenePromptLengthBlocker(shot, prompt);
+    if (tooLong) blockers.push(tooLong);
+  }
   // Ratio y resolución EFECTIVOS (plano → ajustes de producción → serie), como el job y el coste. Sin
   // esto, un plano sin ratio propio cogía el primero de la lista del modelo: en Grok, «1:1» (vídeo
   // cuadrado en una serie 9:16; visto el 15-12-2026 con «Guardianes del Santuario»).
@@ -620,13 +625,17 @@ export function alignLineTimings(
   const round = (x: number) => Math.round(x * 10) / 10;
   let cursor = base[0].start;
   let beatIdx = 0;
+  const used = new Set<number>();
   return lines.map((l, k) => {
     const span = Math.max(0.8, base[k].end - base[k].start);
     const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
     let best = -1;
     let bestScore = 0;
     for (let j = beatIdx; j < beats.length; j++) {
-      const score = beatScore(beats[j].action, c, graph.characters);
+      // Un tramo que ya tiene frase cede ante uno posterior donde ese personaje vuelve a hablar (E1 clip 5:
+      // la segunda frase de Oren se quedaba en el plano de la primera aunque el plano 4 dice «dice su orden»).
+      const raw = beatScore(beats[j].action, c, graph.characters);
+      const score = used.has(j) ? raw - 0.5 : raw;
       if (score > bestScore) {
         best = j;
         bestScore = score;
@@ -637,6 +646,7 @@ export function alignLineTimings(
     if (best >= 0) {
       start = Math.max(cursor, beats[best].from + 0.2);
       beatIdx = best;
+      used.add(best);
     }
     // Sin pasar del final menos el silencio de cola (si cabe; si no, hasta el final y lo avisa el compilador).
     const limit = duration - SPEECH_TAIL_S >= cursor + span ? duration - SPEECH_TAIL_S : duration;
@@ -665,6 +675,20 @@ function compactReferenceLine(r: ReferencePlanItem, transforms: boolean): string
   if (r.kind === "location") return `${r.tag} is ${r.label}: the same place, layout and materials; the camera sees only the part this shot needs.`;
   return `${r.tag} is ${r.label}: the same shape, size, colours and materials.`;
 }
+
+/**
+ * Disposición fija del decorado (27-12-2026): una frase de la localización («puerta metálica en la pared
+ * opuesta a la ventana redonda…») que va pegada a su referencia. Sin ella el modelo coloca la puerta, la
+ * mesa o el asiento donde le parece en cada plano (E1, clip 5: puerta junto a la ventana).
+ */
+function withLocationLayout(line: string, r: ReferencePlanItem, graph: SeriesGraph): string {
+  if (r.kind !== "location" || !r.alias) return line;
+  const layout = graph.locations.find((l) => l.alias === r.alias)?.layout?.trim();
+  return layout ? `${line} Fixed layout: ${ensureSentence(layout)}` : line;
+}
+
+/** Palabras de la disposición fija a partir de las que avisa (es una frase, no una descripción). */
+export const LOCATION_LAYOUT_MAX_WORDS = 30;
 
 /** Qué NO usar de las hojas, una vez para todas (Buzzy: «no uses el fondo blanco ni la hoja»). */
 const COMPACT_SHEET_RULE =
@@ -724,7 +748,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   }
 
   // 1. Referencias: qué es cada imagen y qué usar de ella.
-  const refLines = taggedRefs.map((r) => compactReferenceLine(r, transforms));
+  const refLines = taggedRefs.map((r) => withLocationLayout(compactReferenceLine(r, transforms), r, graph));
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE);
   if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous shot: keep the same set, positions, props, wardrobe and light; this is a new camera angle, do not copy its framing.`);
   if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
@@ -822,6 +846,68 @@ export function clipKindFor(shot: Pick<Shot, "clip_kind">): "scene" | "shot" {
 /** Palabras a partir de las que el prompt de una escena montada avisa (escena + 5 referencias + 6 planos de ~20). */
 export const SCENE_PROMPT_MAX_WORDS = 480;
 
+function beatsCount(shot: Shot): number {
+  return (shot.timeline ?? []).filter((b) => b.action?.trim()).length;
+}
+
+const countWords = (t: string | null | undefined) => (t ?? "").split(/\s+/).filter(Boolean).length;
+
+/**
+ * Bloqueo por longitud de una escena montada (27-12-2026: «antes lo habíamos hecho bien, breve y claro»).
+ * La prueba que salió bien tenía 480 palabras; las correcciones del Director iban AÑADIENDO frases (608 en
+ * el clip 5 del E1) y el modelo se perdía. Por encima del límite no se genera: hay que acortar o dividir.
+ */
+export function scenePromptLengthBlocker(shot: Shot, prompt: string): string | null {
+  const words = countWords(prompt);
+  if (words <= SCENE_PROMPT_MAX_WORDS) return null;
+  const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
+  const desc = countWords(shot.description);
+  const longest = beats.reduce((m, b, k) => {
+    const w = countWords(b.shot) + countWords(b.action);
+    return w > m.w ? { k, w } : m;
+  }, { k: -1, w: 0 });
+  const editable = desc + beats.reduce((a, b) => a + countWords(b.shot) + countWords(b.action), 0) +
+    countWords(shot.last_frame_context) + countWords(shot.axis) + countWords(shot.sound);
+  const parts = [
+    `descripción ${desc} (≤ 50)`,
+    `${beats.length} planos${longest.k >= 0 ? `, el más largo el ${longest.k + 1} con ${longest.w} (≤ 20)` : ""}`,
+    `«así termina» ${countWords(shot.last_frame_context)}`,
+    `el resto (referencias, estilo, líneas técnicas) ${words - editable}`,
+  ];
+  return (
+    `El prompt de la escena tiene ${words} palabras y el máximo es ${SCENE_PROMPT_MAX_WORDS}: con más, el modelo se pierde e inventa. ` +
+    `Reparto: ${parts.join("; ")}. Corrige SUSTITUYENDO, no añadiendo: quita las horas de la descripción (van en los planos), ` +
+    `deja 3-4 planos, saca de la escena a quien solo sale un momento (cada referencia suma) o divídela en dos clips.`
+  );
+}
+
+/** Horas dentro de la descripción («hasta el 9», «desde el 2,5», «del 5 al 7,5»): van en los planos. */
+const TIMES_IN_TEXT = /\b(hasta|desde|a partir|en)\s+(el\s+)?(segundo\s+)?\d{1,2}([.,]\d+)?(\s*s)?(?![\d:])\b|\bdel\s+\d{1,2}([.,]\d+)?\s+al\s+\d{1,2}\b|\b(until|from|after|at)\s+(second\s+)?\d{1,2}([.,]\d+)?\s*s?\b/i;
+/** Negaciones sobre manos o personas: nombrarlas las invoca («Ninguna mano más» → sale una mano). */
+const NEGATED_BODY = /\b(ningun[ao]?|ni\s+una?|sin|no\s+hay|no\s+other|no\s+extra|no\s+more|without)\s+(otr[ao]s?\s+|más\s+|other\s+|extra\s+)?(manos?|brazos?|dedos?|personas?|gente|hands?|arms?|fingers?|people|persons?)(\s+(m[aá]s|else))?\b|\b(nadie|ninguna? persona|no one|nobody)\s+(m[aá]s|else)\b|\b(manos?|brazos?|hands?|arms?)\s+(de\s+)?m[aá]s\b/i;
+/** Una mano que tapa, coge o esconde a la otra: de lo peor que hacen los modelos (salen manos de más). */
+const HAND_OVER_HAND = /\b(tapa|tapándol[ao]|cubre|cubriéndol[ao]|oculta|esconde|sujeta|agarra|aprieta|envuelve)\b[^.;]{0,50}\b(con|bajo|entre)\s+(la|su|sus|las|ambas)?\s*(otra\s+)?(mano|manos|palma|dedos|izquierda|derecha)\b|\buna mano sobre la otra\b|\b(covers?|hides?|grips?|clasps?)\b[^.;]{0,40}\bwith\s+(his|her|their|the)\s+(other\s+)?(left|right)?\s*hand\b|\bhand over hand\b/i;
+
+/** Avisos sobre el texto de la escena (descripción, planos y «así termina»). */
+export function sceneTextWarnings(shot: Shot): string[] {
+  const out: string[] = [];
+  if (TIMES_IN_TEXT.test(shot.description ?? "")) {
+    out.push("La descripción de la escena lleva horas («hasta el 9», «en el 2», «desde el 2,5»…): quítalas, cada cosa va en el plano donde pasa y el modelo no las entiende en la escena.");
+  }
+  const texts: { where: string; text: string }[] = [
+    { where: "la descripción", text: shot.description ?? "" },
+    ...(shot.timeline ?? []).map((b, k) => ({ where: `el plano ${k + 1}`, text: `${b.shot ?? ""} ${b.action ?? ""}` })),
+    { where: "«así termina»", text: shot.last_frame_context ?? "" },
+  ];
+  for (const t of texts) {
+    const neg = t.text.match(NEGATED_BODY);
+    if (neg) out.push(`En ${t.where}: «${neg[0]}» nombra lo que no quieres y el modelo lo pinta (una mano de más, alguien más). Dilo en positivo («solo Elian, con las dos manos visibles») o quítalo.`);
+    const hands = t.text.match(HAND_OVER_HAND);
+    if (hands) out.push(`En ${t.where}: «${hands[0]}» — que una mano tape o sujete la otra es de lo peor que hacen los modelos (salen manos de más). Cambia la acción: la mete en la chaqueta, la esconde a la espalda o bajo la mesa.`);
+  }
+  return out;
+}
+
 /** Planos más cortos que esto no le dan tiempo al modelo a cortar ni a decir nada. */
 export const SCENE_MIN_SHOT_SECONDS = 1.5;
 
@@ -873,7 +959,19 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   if (scene.length) out.push(scene.join("\n"));
 
   // 2. Referencias y voces.
-  const refLines = taggedRefs.map((r) => compactReferenceLine(r, transforms).replace("the camera sees only the part this shot needs", "each shot sees only the part it needs"));
+  const refLines = taggedRefs.map((r) =>
+    withLocationLayout(compactReferenceLine(r, transforms).replace("the camera sees only the part this shot needs", "each shot sees only the part it needs"), r, graph),
+  );
+  for (const r of taggedRefs) {
+    if (r.kind !== "location" || !r.alias) continue;
+    const loc = graph.locations.find((l) => l.alias === r.alias);
+    const layout = loc?.layout?.trim();
+    if (!layout && beatsCount(shot) >= 2) {
+      warnings.push(`${r.label} no tiene disposición fija (\`layout\` de la localización): sin ella el modelo puede mover la puerta, la ventana o los muebles entre planos. Escríbela en una frase con update_location, mirando su hoja.`);
+    } else if (layout && layout.split(/\s+/).length > LOCATION_LAYOUT_MAX_WORDS) {
+      warnings.push(`La disposición fija de ${r.label} tiene ${layout.split(/\s+/).length} palabras: déjala en una frase de ≤ ${LOCATION_LAYOUT_MAX_WORDS} (dónde está cada cosa, nada más).`);
+    }
+  }
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE.replace("come from this shot", "come from each shot"));
   if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous clip: keep the same set, positions, props, wardrobe and light; do not copy its framing.`);
   if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
@@ -896,7 +994,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     if (!b.shot?.trim()) warnings.push(`Plano ${k + 1} de la escena sin encuadre (\`shot\`): di el tamaño y el ángulo («Close-up of Bibo, static»).`);
     if (b.to - b.from < SCENE_MIN_SHOT_SECONDS - 0.05) warnings.push(`Plano ${k + 1} de la escena dura ${secs(b.to - b.from)} s: menos de ${SCENE_MIN_SHOT_SECONDS} s no le da tiempo al modelo.`);
     const prev = beats[k - 1]?.shot?.trim().toLowerCase();
-    if (k > 0 && prev && prev === b.shot?.trim().toLowerCase()) warnings.push(`Planos ${k} y ${k + 1} de la escena con el mismo encuadre: cambia el tamaño o el ángulo, o júntalos.`);
+    if (k > 0 && prev && prev === b.shot?.trim().toLowerCase()) warnings.push(`Planos ${k} y ${k + 1} de la escena con el mismo encuadre: cambia el tamaño (general, medio, primer plano), o júntalos.`);
   }
   let lineTimingsOut: { line_id: string; start: number; end: number }[] = [];
   const narrationMode = graph.series.production_settings?.narration_mode ?? "montage";
@@ -957,10 +1055,10 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   }
   tech.push(
     beats.length >= 2
-      ? `Editing: ${beats.length} shots with hard cuts at the times above; every shot a different size or angle; the same place, positions, props, wardrobe and light in every shot.`
+      ? `Editing: ${beats.length} shots, hard cuts at the times above, each a different size from the same side of the set; layout, positions, props, wardrobe and light never change.`
       : "Editing: one continuous shot.",
   );
-  tech.push(`Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Sound effects in sync with the action and the ambience of the place; no music.`);
+  tech.push(`Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Synced sound effects and ambience; no music.`);
   tech.push(`No subtitles, no on-screen text, no logos.${onScreen.length === 0 && lines.every(narrationOnly) ? " No people." : ""}`);
   out.push(tech.join("\n"));
   if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
@@ -968,11 +1066,8 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   }
   if (shot.camera_motion?.trim()) warnings.push("En una escena montada la cámara va en el encuadre de cada plano (`timeline[].shot`); `camera_motion` no se envía.");
 
+  warnings.push(...sceneTextWarnings(shot));
   const prompt = out.join("\n\n");
-  const words = prompt.split(/\s+/).filter(Boolean).length;
-  if (words > SCENE_PROMPT_MAX_WORDS) {
-    warnings.push(`El prompt de la escena tiene ${words} palabras (objetivo ≤ ${SCENE_PROMPT_MAX_WORDS}): acorta la descripción (≤ 50), cada plano (≤ 20) o divide la escena.`);
-  }
   return { prompt, warnings, timings: lineTimingsOut };
 }
 

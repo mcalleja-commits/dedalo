@@ -527,6 +527,12 @@ export interface SeriesLocation {
   atmosphere?: string | null;
   /** Elementos fijos que deben aparecer siempre (mobiliario, decorado, atrezo permanente). */
   fixed_elements?: string | null;
+  /**
+   * Disposición fija del decorado, UNA frase (≤ 30 palabras) mirando su hoja: dónde está cada cosa
+   * («puerta metálica en la pared opuesta a la ventana redonda; mesa de cobre delante de la ventana;
+   * estanterías a la izquierda»). Va pegada a la referencia de la localización en cada clip.
+   */
+  layout?: string | null;
   /** Prompt bloqueado (en inglés, un párrafo) que fija la identidad visual de la localización. */
   locked_prompt?: string | null;
   /** Hoja de referencia de la localización. `image_url` sigue siendo la imagen maestra. */

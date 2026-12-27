@@ -3,6 +3,7 @@
  * `cover.ts`). Ver `references/07-produccion.md` y `references/08-portada.md`.
  */
 import { z } from "zod";
+import { estimateMontageAudioUsd } from "@/lib/music/prompts";
 import type { ModelLimits } from "@/lib/types";
 import { hasBuzzyAuth, listAllProviderCapabilities } from "@/lib/providers";
 import { getVideoModelSource } from "@/lib/models/video-source";
@@ -208,11 +209,14 @@ export const PRODUCTION_TOOLS: ToolDef[] = [
           }
         });
 
+        // Generar el episodio en lote termina con el montaje final (música y ambientes de pago, 27-12-2026).
+        const montageUsd = pendingClips > 1 && series?.music_spec?.approved_at ? estimateMontageAudioUsd(pendingSeconds + generatedSeconds) : 0;
+        pendingUsd += montageUsd;
         totalPending += pendingUsd;
         totalGenerated += generatedUsd;
 
         const parts = [`· ${node.code} (${node.title ?? "sin título"}):`];
-        if (pendingClips) parts.push(`${pendingClips} plano(s) pendientes, ${pendingSeconds}s, ~$${pendingUsd.toFixed(3)}`);
+        if (pendingClips) parts.push(`${pendingClips} plano(s) pendientes, ${pendingSeconds}s, ~$${pendingUsd.toFixed(3)}${montageUsd ? ` (incluye el montaje final: música y ambientes ~$${montageUsd.toFixed(3)})` : ""}`);
         if (generatedClips) parts.push(`${generatedClips} ya generado(s) (${generatedSeconds}s, ~$${generatedUsd.toFixed(3)}, no suma al total pendiente)`);
         parts.push(`modelo(s): ${[...modelsUsed].join(" / ")}`);
         linesByNode.push(parts.join(" "));

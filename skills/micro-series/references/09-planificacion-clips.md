@@ -46,8 +46,10 @@ de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
    - **Reacción**: el primer plano de quien escucha después de una frase con peso.
    - **Inserto o detalle**: el objeto que importa en el momento en que importa (el guante que se enciende).
    - **Cierre**: el plano que deja el estado del «así termina».
-   - Cada plano con **otro tamaño o ángulo** que el anterior; casi todos medios, primeros planos y
-     detalles.
+   - Cada plano con **otro tamaño** que el anterior (general, medio, primer plano, detalle) y **desde el
+     mismo lado del decorado**: cada ángulo nuevo obliga al modelo a rehacer la habitación, y ahí mueve la
+     puerta, la ventana o el asiento. Casi todos medios, primeros planos y detalles.
+   - **3-4 planos** es lo que mejor sale; 5-6 solo si la escena lo pide de verdad.
 5. **Escribe cada plano** en `timeline` (ver «Campos», abajo): su encuadre en `shot` y lo que pasa en
    `action`. **Una frase por plano como mucho**, y que quepa en su duración.
 6. **Une los clips de una misma escena** (`transition`): si el primer plano del clip siguiente sigue en el
@@ -129,9 +131,42 @@ Una escena de ~25 s se parte en dos clips de ~12 s: el segundo con el mismo `axi
 El prompt sale en este orden: la escena (con quién sale, «cada uno una vez») → una línea de uso por cada
 imagen de referencia y las voces → el estilo en una línea y el eje → `Shot n (a-b s): <encuadre>. <acción>.
 <Nombre> says: "<frase>"` → el final → lo técnico: frases literales en su idioma y en su plano, quién no
-habla, «cortes secos en esos tiempos, cada plano de otro tamaño o ángulo, mismo sitio, posiciones,
-objetos, vestuario y luz en todos», sonido sin música, «sin subtítulos, sin texto, sin logos». No escribas
-etiquetas de imagen, el idioma, la palabra «corte» ni reglas de montaje en ningún campo.
+habla, «cortes secos en esos tiempos, cada plano de otro tamaño desde el mismo lado del decorado; la
+disposición, las posiciones, los objetos, el vestuario y la luz no cambian», sonido sin música, «sin
+subtítulos, sin texto, sin logos». La línea de la localización lleva además su **disposición fija**
+(`layout`, ver abajo). No escribas etiquetas de imagen, el idioma, la palabra «corte» ni reglas de montaje
+en ningún campo.
+
+### Breve y claro: el límite y cómo corregir un clip (27-12-2026)
+
+La prueba que salió bien (el ejemplo de arriba) tenía **480 palabras** de prompt: la escena en 55, planos
+de 10-15 palabras, el eje atado a lo que se ve en la hoja y una situación quieta. En el E1 de «El Imperio
+Artificial», cada corrección AÑADÍA frases («siempre en el mismo taburete… sentado hasta el 9», «Ninguna
+mano más») y el clip 5 llegó a 608: el modelo se perdió (puerta junto a la ventana, el robot entrando por
+ella, Elian sentado en sitios distintos).
+
+- **Más de 480 palabras = bloqueo**: no se genera. El aviso da el reparto (descripción, planos, «así
+  termina» y la parte fija de referencias, estilo y líneas técnicas, ~280-320 con 5-7 referencias).
+- **Corrige SUSTITUYENDO, no añadiendo.** Si un plano sale mal, reescribe ese plano en sus ≤ 20 palabras;
+  no añadas una frase a la descripción para «recordárselo».
+- **Sin horas en la descripción** («hasta el 9», «en el 2», «desde el 2,5»): lo que pasa en un momento va
+  en el plano donde pasa. El compilador avisa.
+- **En positivo**: «Ninguna mano más», «sin nadie más», «no other hands» nombran lo que no quieres y el
+  modelo lo pinta. Di lo que sí: «solo @elian, con las dos manos visibles». El compilador avisa.
+- **Acciones que el modelo sabe hacer.** Una mano que tapa, coge o esconde a la otra es de lo peor (salen
+  manos de más): «la mete dentro de la chaqueta», «la esconde a la espalda», «la baja bajo la mesa». El
+  compilador avisa. Entradas, cruces de la habitación y varios personajes moviéndose a la vez, igual:
+  corta a un plano donde ya ha llegado.
+- **Menos referencias**: quien sale un momento (Bibo escondido 2 s) resta fidelidad a todos los demás.
+  Sácalo de la escena o déjalo para el clip de al lado.
+- **La geografía sale de la hoja.** Mira la hoja del sitio antes de escribir el eje y los planos: si la
+  puerta está en la pared opuesta a la ventana, «entra por la puerta de la derecha» la obliga a inventar
+  una. Escríbelo una vez en la **disposición fija** de la localización (`update_location`, campo
+  `layout`, una frase de ≤ 30 palabras: «Puerta metálica en la pared opuesta a la ventana redonda; mesa de
+  cobre delante de la ventana; estanterías a la izquierda»). El compilador la pega a la referencia del
+  sitio en cada clip y avisa si falta. Los planos y el eje no la contradicen.
+- **Si el texto ya está bien y el fallo es azar**, regenerar la misma escena suele dar mejor resultado
+  que reescribirla.
 
 ### Qué cambia respecto a plano a plano
 
@@ -156,7 +191,8 @@ Así que cada plano es corto y sencillo, y el prompt también:
 
 1. **Referencias, cada una con su uso.** Nombra con `@alias` a quien sale, el sitio y el objeto que importa:
    el compilador pone «usa su cara, pelo y ropa; no uses el fondo blanco ni la hoja» y «usa el sitio, no la
-   cuadrícula». La hoja de la localización ya dice dónde está cada mueble: **no lo describas**.
+   cuadrícula». La hoja de la localización ya enseña el sitio: **no lo describas** en cada clip; lo que
+   tiene que estar siempre en su sitio (puerta, ventana, mesa) va UNA vez en su disposición fija (`layout`).
 2. **El eje en una frase** (`axis`), la MISMA en toda la escena: dónde está la cámara y quién
    queda a cada lado. «La cámara al sur del banco de trabajo; @elian a la izquierda, @bibo a la derecha.»
    No cruces el eje: si hace falta el otro lado, un plano de transición o un detalle en medio.
@@ -177,7 +213,9 @@ Así que cada plano es corto y sencillo, y el prompt también:
 
 `plan_shots` avisa (no bloquea) de lo que se sale de estas reglas: escena de más de 15 s o de 50 palabras,
 planos sin encuadre, de menos de 1,5 s o con el mismo encuadre que el anterior, más de 6 planos, sin eje,
-alguien que entra o sale. No hay repaso con LLM: escríbelo bien a la primera.
+alguien que entra o sale, horas en la descripción, frases en negativo sobre manos o personas, una mano
+sobre la otra, localización sin disposición fija. **Bloquea** un prompt de escena de más de 480 palabras.
+No hay repaso con LLM: escríbelo bien a la primera.
 
 ## Antes de planificar
 
@@ -786,7 +824,7 @@ montada»).
 | `last_frame_context` | «Así termina» en una frase (≤ 25 palabras): quién, en qué lado, postura y qué tiene en las manos. En todos los clips; el siguiente continue parte de aquí |
 | `sound` | Ambiente y efectos del clip, sin música |
 | `on_screen_text` | Rótulo o texto en pantalla (lugar, fecha). No se envía al modelo: se incrusta en el montaje |
-| `audio_mode` | `"model"` (por defecto, voz generada desde el texto) o `"references"` (voz real de quien habla, si el modelo la admite). Ver `references/14-dialogo-y-voz.md` |
+| `audio_mode` | Omítelo: las voces van **siempre por referencia** (`"references"`, la voz guardada de cada personaje). Si alguien que habla no tiene voz, diséñala antes de generar. Ver `references/14-dialogo-y-voz.md` |
 
 `plan_shots` **reemplaza** todos los clips del episodio: pasa siempre la lista completa. Para corregir
 un solo clip, usa `update_shot`.

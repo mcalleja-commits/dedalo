@@ -25,6 +25,7 @@ import { resolveMentions } from "@/lib/elements/alias";
 import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
+import { estimateMontageAudioUsd } from "@/lib/music/prompts";
 import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
 
 const LINE_SCHEMA = z.object({
@@ -195,6 +196,26 @@ function lineSpeaker(
   return { character_id: null, speaker: line.character ?? null };
 }
 
+/**
+ * Voz del clip (27-12-2026, decisión del usuario: «no debemos usar las voces de los modelos, siempre por
+ * referencia, ya que tenemos las voces en el personaje»): SIEMPRE "references", también si el planificador
+ * pide "model". Si a alguien que habla le falta la voz, se avisa: el envío lo parará pidiendo diseñarla.
+ */
+function defaultAudioMode(
+  sh: { audio_mode?: "references" | "model"; lines?: { kind: "narration" | "dialogue"; character?: string | null }[] },
+  chars: Character[],
+  label: string,
+  warnings: string[],
+): "references" {
+  const speakers = (sh.lines ?? []).filter((l) => l.kind === "dialogue" && l.character).map((l) => chars.find((c) => c.name === l.character));
+  const missing = speakers.filter((c) => c && !(c.voice?.sample_url || c.voice?.reference_url)).map((c) => c!.name);
+  if (missing.length) {
+    warnings.push(`${label}: ${[...new Set(missing)].join(", ")} no tiene(n) voz guardada. Las voces van siempre por referencia: diseña su voz (design_character_voice) antes de generar.`);
+  }
+  if (sh.audio_mode === "model") warnings.push(`${label}: audio_mode "model" ignorado; las voces van siempre con la referencia del personaje.`);
+  return "references";
+}
+
 /** Entradas y salidas de cuadro a mitad de plano (el modelo se inventa por dónde y no se para donde toca). */
 const ENTERS_RE = /\b(entra(n)? (en|a|por)|aparece(n)? (en|por|tras)|llega(n)? (a|hasta|por)|sale(n)? (de cuadro|por|del plano)|cruza(n)? el umbral|irrumpe)/i;
 /** Plano general o de situación al empezar la descripción. */
@@ -305,9 +326,8 @@ const SHOT_SCHEMA = z.object({
     .enum(["references", "model"])
     .optional()
     .describe(
-      'Cómo se resuelve la voz: "model" (por defecto) = el modelo genera su propia voz a partir de la ' +
-        "descripción; \"references\" = se adjunta la voz real de quien habla, si el modelo la admite y " +
-        "el personaje la tiene configurada.",
+      'Omítelo: las voces van SIEMPRE por referencia ("references", la voz guardada de cada personaje). ' +
+        '"model" (voz inventada por el modelo) no se usa en plan_shots.',
     ),
   transition: z
     .enum(["continue", "cut"])
@@ -638,7 +658,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           on_screen_text: onScreenText,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
-          audio_mode: sh.audio_mode ?? undefined,
+          audio_mode: defaultAudioMode(sh, chars, `Clip ${order + 1}`, warnings),
           music_override: sh.music_override ?? null,
           status: "planned",
           scene_id: sh.scene_id,
@@ -740,9 +760,8 @@ export const SHOT_TOOLS: ToolDef[] = [
         .enum(["references", "model"])
         .optional()
         .describe(
-          'Cómo se resuelve la voz: "model" (por defecto) = el modelo genera su propia voz a partir de la ' +
-            "descripción; \"references\" = se adjunta la voz real de quien habla, si el modelo la admite y " +
-            "el personaje la tiene configurada.",
+          'Las voces van SIEMPRE por referencia ("references": la voz guardada del personaje). "model" (voz ' +
+            "inventada por el modelo) solo si el USUARIO lo pide expresamente para este clip; nunca por iniciativa propia.",
         ),
       transition: z.enum(["continue", "cut"]).optional(),
       location: z.string().optional(),
@@ -1422,9 +1441,20 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     };
   }
 
-  const { total: cost, warnings: costWarnings } = estimateTargetCost(targetShots, graph, caps, breakChainShotId);
+  const { total: videoCost, warnings: costWarnings } = estimateTargetCost(targetShots, graph, caps, breakChainShotId);
+  // Un episodio entero (lote) termina con el MONTAJE FINAL (27-12-2026): su música y sus ambientes van en
+  // el coste que confirma el usuario. Sin kit musical aprobado, el lote se queda en el primer corte.
+  const willAutoMontage = !isSingleShot && targetShots.length > 1 && !!graph.series.music_spec?.approved_at;
+  const episodeSeconds = graph.shots.filter((s) => s.node_id === node.id).reduce((a, s) => a + (s.duration_seconds || 0), 0);
+  const montageAudioCost = willAutoMontage ? estimateMontageAudioUsd(episodeSeconds) : 0;
+  const cost = videoCost + montageAudioCost;
   const missingLooks = shotsMissingLookSheets(graph).filter((m) => targetShots.some((s) => s.node_id === node.id && s.order_index === m.shot_order));
   const warnings = [...costWarnings];
+  if (willAutoMontage) {
+    warnings.push(`Incluye el montaje final: música y ambientes (~$${montageAudioCost.toFixed(2)}), rótulos y subtítulos; el render es gratis.`);
+  } else if (!isSingleShot && targetShots.length > 1) {
+    warnings.push("El kit musical no está aprobado: el lote acabará en el primer corte (clips seguidos, sin música). Apruébalo para que monte el episodio final.");
+  }
   if (missingLooks.length) {
     warnings.push(
       `${missingLooks.length} plano(s) piden un vestuario sin hoja (${[...new Set(missingLooks.map((m) => `${m.character} · ${m.look}`))].join(", ")}): se compondrán con la hoja por defecto.`,
@@ -1438,7 +1468,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   const allLines = await ctx.repo.listLines(sid);
   const voiceFailingShots: { shot: Shot; characterNames: string[] }[] = [];
   for (const shot of targetShots) {
-    if ((shot.audio_mode ?? "model") !== "references") continue;
+    if (shot.audio_mode === "model") continue;
     const speakerIds = new Set(
       allLines
         .filter((l) => l.shot_id === shot.id && !!l.character_id)
@@ -1760,15 +1790,19 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   let mergeNote = "";
   let mergeJobId: string | null = null;
   if (isBatch && batch) {
+    // Primer corte (clips seguidos) y, si el kit musical está aprobado, el montaje final en el mismo lote
+    // (música y ambientes, rótulos, subtítulos sincronizados y render): ver `enqueueFinalMontage`.
     const mergeJob = await ctx.repo.createJob({
-      series_id: sid, kind: "merge", node_id: node.id, payload: {},
-      label: `Montaje · ${input.node_code}`, target: { entity: "episode_merge", id: node.id },
+      series_id: sid, kind: "merge", node_id: node.id, payload: willAutoMontage ? { mode: "auto_final" } : {},
+      label: `Primer corte · ${input.node_code}`, target: { entity: "episode_merge", id: node.id },
       batch_id: batch.id, order_index: orderIndex++,
       depends_on_job_ids: [...videoJobIdByShotId.values()],
     });
     jobsCreated.push(mergeJob.id);
     mergeJobId = mergeJob.id;
-    mergeNote = " Al terminar todos los clips del episodio, se montará el vídeo final.";
+    mergeNote = willAutoMontage
+      ? " Al terminar los clips se hace el primer corte y, en el mismo lote, el montaje final (música, ambientes, rótulos y subtítulos)."
+      : " Al terminar los clips se hace el primer corte (sin música: el kit musical no está aprobado).";
     await ctx.repo.updateJobBatch(batch.id, { total_jobs: jobsCreated.length });
   }
 

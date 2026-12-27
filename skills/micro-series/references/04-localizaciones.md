@@ -37,6 +37,7 @@ No crees localizaciones que la historia no usa: cada una cuesta dos imágenes.
 | **Luz por defecto** | Hora del día, fuentes de luz (ventana, fluorescente, antorcha), temperatura |
 | **Atmósfera** | Niebla, polvo, humedad, sonido ambiente característico |
 | **Elementos fijos** | Lo que debe estar siempre en su sitio (la ventana a la izquierda, la mesa de acero en el centro) |
+| **Disposición fija** (`layout`) | **Después de generar la hoja, mirándola**: una frase de ≤ 30 palabras de dónde está cada cosa respecto a las demás («Puerta metálica en la pared opuesta a la ventana redonda; mesa de cobre delante de la ventana; estanterías a la izquierda»). Va pegada a la referencia del sitio en cada clip; sin ella el modelo mueve la puerta o los muebles entre planos. Si la hoja no enseña algo que el guion necesita (un taburete, una segunda puerta), o se nombra aquí o no se usa en los planos |
 
 Si un lugar aparece **de día y de noche** con aspecto muy distinto, crea una variante por luz
 (`Laboratorio · noche`) en lugar de esperar que el modelo cambie la luz bien.

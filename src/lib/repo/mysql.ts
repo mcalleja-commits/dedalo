@@ -286,12 +286,12 @@ export class MysqlRepo implements Repo {
       image_prompt: i.image_prompt ?? null, image_url: i.image_url ?? null,
       ref_image_urls: i.ref_image_urls ? JSON.stringify(i.ref_image_urls) : null,
       kind: i.kind ?? null, era_state: i.era_state ?? null, default_light: i.default_light ?? null,
-      atmosphere: i.atmosphere ?? null, fixed_elements: i.fixed_elements ?? null,
+      atmosphere: i.atmosphere ?? null, fixed_elements: i.fixed_elements ?? null, layout: i.layout ?? null,
       locked_prompt: i.locked_prompt ?? null, sheet_url: i.sheet_url ?? null,
       ...auditFields(true),
     };
-    await q(`INSERT INTO dedalo_locations (id,series_id,name,alias,description,image_prompt,image_url,ref_image_urls,kind,era_state,default_light,atmosphere,fixed_elements,locked_prompt,sheet_url,created_by,updated_by)
-             VALUES (:id,:series_id,:name,:alias,:description,:image_prompt,:image_url,:ref_image_urls,:kind,:era_state,:default_light,:atmosphere,:fixed_elements,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
+    await q(`INSERT INTO dedalo_locations (id,series_id,name,alias,description,image_prompt,image_url,ref_image_urls,kind,era_state,default_light,atmosphere,fixed_elements,layout,locked_prompt,sheet_url,created_by,updated_by)
+             VALUES (:id,:series_id,:name,:alias,:description,:image_prompt,:image_url,:ref_image_urls,:kind,:era_state,:default_light,:atmosphere,:fixed_elements,:layout,:locked_prompt,:sheet_url,:created_by,:updated_by)`, row);
     await writeAudit("create", "location", row.id, row.series_id, { name: row.name });
     return (await q("SELECT * FROM dedalo_locations WHERE id=:id", { id: row.id })).map(mapLocation)[0];
   }
@@ -558,7 +558,7 @@ export class MysqlRepo implements Repo {
       prop_ids: i.prop_ids ? JSON.stringify(i.prop_ids) : null,
       wardrobe_looks: i.wardrobe_looks ? JSON.stringify(i.wardrobe_looks) : null,
       music_override: i.music_override ?? null,
-      audio_mode: i.audio_mode ?? "model",
+      audio_mode: i.audio_mode ?? "references", // voces siempre por referencia (27-12-2026)
       scene_id: i.scene_id ?? null,
       beat_ids: i.beat_ids ? JSON.stringify(i.beat_ids) : null,
       continuity_states: i.continuity_states ? JSON.stringify(i.continuity_states) : null,

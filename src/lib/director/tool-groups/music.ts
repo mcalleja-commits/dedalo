@@ -298,7 +298,16 @@ const GENERATE_MONTAGE_AUDIO_SCHEMA = z.object({
     .describe("Ids de tramos concretos (narración, ambiente o música) a REHACER aunque tengan audio; p. ej. una frase de narración que salió cortada. De pago."),
 });
 
-export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE_AUDIO_SCHEMA>, ctx: ToolContext): Promise<ToolOutcome> {
+/** Opciones internas (no de la tool): meter los jobs en un lote (el de producción del episodio). */
+export interface MontageJobsOptions {
+  batchId?: string | null;
+  /** Primer `order_index` dentro del lote; cada job creado suma uno. */
+  orderStart?: number;
+}
+
+export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE_AUDIO_SCHEMA>, ctx: ToolContext, opts: MontageJobsOptions = {}): Promise<ToolOutcome> {
+  let nextOrder = opts.orderStart ?? 0;
+  const inBatch = () => (opts.batchId ? { batch_id: opts.batchId, order_index: nextOrder++ } : {});
   const sid = needSeries(ctx);
   const series = await ctx.repo.getSeries(sid);
   if (!series) return { status: "error", message: "Serie no encontrada." };
@@ -503,7 +512,8 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
       kind: "narration",
       provider: ttsProvider,
       model: ttsModel,
-      label: `Narración ${narr.id}`,
+      label: `Narración · ${node.code}`,
+      ...inBatch(),
       cost_usd: cost.cost_usd,
       target: { entity: "montage_audio", id: i.node_id, slot: narr.id },
       payload: {
@@ -518,7 +528,8 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   }
 
   // Ambiente: TextToAudio (efectos de sonido en bucle).
-  for (const amb of montage.ambience.filter((a) => !a.asset)) {
+  const ambPending = montage.ambience.filter((a) => !a.asset);
+  for (const [ambIdx, amb] of ambPending.entries()) {
     // Un golpe al fotograma es un sonido corto (1,5 s); el resto, lo que dura el tramo (≤ 30 s).
     const ambSecs = amb.kind === "shot_sfx" && amb.hits?.length ? 1.5 : Math.max(0.5, Math.min(30, amb.to - amb.from));
     const ambPrompt = buildAmbiencePrompt(amb.prompt, ambSecs);
@@ -530,7 +541,8 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
       kind: "sfx",
       provider: "elevenlabs",
       model: "sound_effects",
-      label: `Ambiente ${amb.id}`,
+      label: `Ambiente · ${node.code} · ${ambIdx + 1} de ${ambPending.length}`,
+      ...inBatch(),
       cost_usd: ambPrompt.cost_usd,
       target: { entity: "montage_audio", id: i.node_id, slot: amb.id },
       payload: {
@@ -543,7 +555,8 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   }
 
   // Música: TextToMusic con el prompt del tramo.
-  for (const mus of montage.music.filter((m) => !m.asset)) {
+  const musPending = montage.music.filter((m) => !m.asset);
+  for (const [musIdx, mus] of musPending.entries()) {
     const duration = mus.to - mus.from;
     const job = await ctx.repo.createJob({
       series_id: sid,
@@ -551,7 +564,8 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
       kind: "music",
       provider: "elevenlabs",
       model: "music_v2_5",
-      label: `Música ${mus.id}`,
+      label: `Música · ${node.code} · ${musIdx + 1} de ${musPending.length}`,
+      ...inBatch(),
       cost_usd: duration * MUSIC_COST_PER_SECOND,
       target: { entity: "montage_audio", id: i.node_id, slot: mus.id },
       payload: { prompt: mus.prompt, duration_seconds: duration },

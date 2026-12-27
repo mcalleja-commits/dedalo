@@ -480,7 +480,7 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   // Voz por URL (Seedance): asegura el recorte de ≤ 8 s de cada personaje que habla (relleno perezoso
   // para los que eligieron su voz antes de existir el recorte; se guarda en su ficha).
   const firstLast = isFirstLast(payload);
-  if (shot.audio_mode === "references" && r2vEntry.audio && r2vEntry.audio.format !== "voice_id") {
+  if (shot.audio_mode !== "model" && r2vEntry.audio && r2vEntry.audio.format !== "voice_id") {
     const speakerIds = new Set(lines.map((l) => l.character_id).filter((id): id is string => !!id));
     // Con un total de audio por plano (MiniMax/Wan: 15 s) cada voz se recorta a su parte.
     const maxSeconds = perVoiceReferenceSeconds(r2vEntry.audio.maxTotalSeconds, speakerIds.size);

@@ -37,6 +37,9 @@ export async function processMergeJob(repo: Repo, deps: PersistDeps, job: Job): 
     if (mode === "final" || mode === "animatic") {
       // Render con montaje
       await processMontageJob(repo, job, node, shots as Shot[], mode as "final" | "animatic");
+    } else if (mode === "auto_final") {
+      // Final del lote de producción (27-12-2026): primer corte y, en el mismo lote, el montaje final.
+      await processSimpleMerge(repo, deps, job, node, shots, () => enqueueFinalMontage(repo, job));
     } else {
       // Merge simple (clásico)
       await processSimpleMerge(repo, deps, job, node, shots);
@@ -62,6 +65,9 @@ async function processSimpleMerge(
   job: Job,
   node: { code: string },
   shots: { clip_video_url?: string | null }[],
+  /** Se ejecuta con el primer corte ya subido y ANTES de dar el job por terminado (así los jobs que
+   * añada al lote cuentan antes de que el lote pueda darse por acabado). Devuelve una nota o null. */
+  beforeDone?: () => Promise<string | null>,
 ): Promise<void> {
   const clipUrls = shots.map((s) => s.clip_video_url).filter((u): u is string => !!u);
   if (clipUrls.length === 0) throw new Error("no hay clips generados en los planos del nodo para mergear");
@@ -70,8 +76,11 @@ async function processSimpleMerge(
   const url = await deps.mergeClipsWithFFmpeg(clipUrls, { projectId: job.series_id, filename });
 
   await repo.updateNode(job.node_id!, { clip_video_url: url });
+  const note = beforeDone ? await beforeDone().catch((e) => `No se pudo lanzar el montaje final: ${(e as Error)?.message ?? e}`) : null;
   await repo.updateJob(job.id, {
     status: "done",
+    // La nota (p. ej. «falta aprobar el kit musical») queda en el job aunque haya terminado bien.
+    ...(note ? { error: note } : {}),
     result_url: url,
     cost_usd: 0,
     cost_real_usd: 0,
@@ -79,6 +88,25 @@ async function processSimpleMerge(
     locked_by: null,
     locked_until: null,
   });
+}
+
+/**
+ * Montaje final automático al terminar el lote de producción de un episodio: lo mismo que
+ * `assemble_episode` (construye el montaje, encarga la música y los ambientes que falten y encola el
+ * render final con los rótulos y los subtítulos), con sus jobs dentro del MISMO lote. El coste del audio
+ * ya lo confirmó el usuario al generar el episodio (va incluido en su estimación). Si algo lo impide (el
+ * kit musical sin aprobar…), devuelve el motivo y el lote se queda con el primer corte.
+ */
+async function enqueueFinalMontage(repo: Repo, job: Job): Promise<string | null> {
+  const { runAssembleEpisode } = await import("@/lib/director/tool-groups/montage");
+  const ctx = { repo, state: { seriesId: job.series_id }, emit: () => {}, actor: "user" as const };
+  const out = await runAssembleEpisode(
+    { node_id: job.node_id!, dry_run: false, user_confirmed_cost: true },
+    ctx,
+    { batchId: job.batch_id ?? null, orderStart: (job.order_index ?? 0) + 1 },
+  );
+  if (out.status === "ok") return null;
+  return `Primer corte listo, pero el montaje final no se lanzó: ${out.message}`;
 }
 
 /**

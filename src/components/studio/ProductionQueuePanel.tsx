@@ -47,10 +47,16 @@ function useNow(live: boolean): number {
   return now;
 }
 
-function elapsedSecs(job: Job, now: number): number {
-  return isActiveJobStatus(job.status)
-    ? Math.max(0, Math.round((now - new Date(job.started_at ?? job.created_at).getTime()) / 1000))
-    : (jobDurationSecs(job) ?? 0);
+/**
+ * Tiempo de PROCESO del trabajo: desde que empezó (`started_at`), nunca el tiempo en cola. En cola, o
+ * activo sin haber empezado aún, no hay tiempo (null → no se muestra).
+ */
+function elapsedSecs(job: Job, now: number): number | null {
+  if (job.status === "queued") return null;
+  if (isActiveJobStatus(job.status)) {
+    return job.started_at ? Math.max(0, Math.round((now - new Date(job.started_at).getTime()) / 1000)) : null;
+  }
+  return jobDurationSecs(job);
 }
 
 const isFailed = (s: JobStatus) => s === "failed" || s === "canceled";
@@ -88,8 +94,15 @@ function JobRow({ job, advanced, now }: { job: Job; advanced: boolean; now: numb
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
           <span>{advanced ? ENGINE_STATUS[job.status] : jobStatusLabel(job.status)}</span>
-          <span aria-hidden>·</span>
-          <span>{formatSeconds(elapsedSecs(job, now))}</span>
+          {(() => {
+            const secs = elapsedSecs(job, now);
+            return secs == null ? null : (
+              <>
+                <span aria-hidden>·</span>
+                <span>{formatSeconds(secs)}</span>
+              </>
+            );
+          })()}
           {advanced && (
             <>
               <span aria-hidden>·</span>
@@ -130,7 +143,15 @@ function BatchCard({
   now: number;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const jobsInBatch = jobs.filter((j) => j.batch_id === batch.id);
+  // En el orden del lote: del clip 1 al último, el primer corte, la música y los ambientes, y el render final
+  // (el store los trae del más nuevo al más viejo).
+  const jobsInBatch = jobs
+    .filter((j) => j.batch_id === batch.id)
+    .sort(
+      (a, b) =>
+        (a.order_index ?? Number.MAX_SAFE_INTEGER) - (b.order_index ?? Number.MAX_SAFE_INTEGER) ||
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    );
   const active = batch.status === "active";
   const generating = jobsInBatch.filter((j) => j.status === "submitting" || j.status === "running" || j.status === "persisting").length;
   const queued = jobsInBatch.filter((j) => j.status === "queued").length;

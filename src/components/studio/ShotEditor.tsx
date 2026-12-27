@@ -92,7 +92,7 @@ export function ShotEditor({ shot }: { shot: Shot }) {
   const [playbackSpeed, setPlaybackSpeed] = useState(shot.playback_speed || 1);
   const [transition, setTransition] = useState<"continue" | "cut">(shot.transition ?? "continue");
   const [aspectRatio, setAspectRatio] = useState(shot.aspect_ratio ?? seriesPs?.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16");
-  const [audioMode, setAudioMode] = useState<"model" | "references">(shot.audio_mode ?? "model");
+  const [audioMode, setAudioMode] = useState<"model" | "references">(shot.audio_mode ?? "references");
   const allCapabilities = useProviderCaps();
   const [uploads, setUploads] = useState<SceneRef[]>([]); // referencias de identidad añadidas a mano
 
