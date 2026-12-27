@@ -165,7 +165,7 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
    OK (o `force:true` si decide seguir con hallazgos). `plan_shots` no planifica sin guion aprobado.
 1. **Planificar los clips de todos los episodios** (`plan_shots`) → primero «Escena montada» y «Planificar
    como Buzzy» de `references/09-planificacion-clips.md` (por defecto **un clip por escena**, ≤ 15 s, con la
-   escena en `description` ≤ 50 palabras, el eje en `axis` y 2-6 planos en `timeline`, cada uno con su
+   escena en `description` ≤ 35 palabras, el eje en `axis` y 2-6 planos en `timeline`, cada uno con su
    encuadre en `shot` y su acción; ~90 % planos medios y primeros planos, nadie entra ni sale de cuadro;
    **breve y claro: más de 480 palabras de prompt bloquea**, y al corregir un clip se SUSTITUYE el texto,
    no se añade; las localizaciones con su disposición fija `layout`, mirando la hoja) y

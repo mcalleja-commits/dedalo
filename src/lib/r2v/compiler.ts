@@ -18,7 +18,7 @@ import { voiceFxPhrase } from "@/lib/voice-fx";
 import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
 import { buildShotActionText, HOLD_POSE_SENTENCE, resolveEffectiveProduction, videoStyleForShot } from "@/lib/production";
-import { defaultFirstFrameMode, getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
+import { defaultFirstFrameMode, effectiveFirstFrameMode, getR2VModel, resolveEntryForTransport, transportForModel, providerIdForTransport, type R2VModelEntry, type R2VRefRule, type R2VTransport } from "@/lib/r2v/registry";
 import { buildReferenceItems, checkVoiceReferences, splitWarnings, withShotLocation, type ReferencePlanItem, type VoiceCheckResult } from "@/lib/r2v/validator";
 import { languagePhraseForCode } from "@/lib/r2v/language";
 import { hasFreshReference } from "@/lib/voice-reference";
@@ -516,6 +516,7 @@ export function compileShot(opts: {
   const { prompt, warnings: promptWarnings, timings } = builder({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
+    frameTaggedBySubmit: frameTaggedBySubmit(model, !!previousShotLastFrameUrl && !hasFirstFrame, refs.filter((r) => r.tag && r.url).length),
   });
   promptWarnings.push(...cutFrameWarnings);
   if (clipKindFor(shot) === "scene" && !firstLast) {
@@ -872,6 +873,14 @@ export function clipKindFor(shot: Pick<Shot, "clip_kind">): "scene" | "shot" {
   return shot.clip_kind === "scene" ? "scene" : "shot";
 }
 
+/** ¿Antepondrá el envío «@ImageN is the first frame of the video…»? Mismas condiciones que `placeFirstFrame`. */
+function frameTaggedBySubmit(model: R2VModelEntry, hasFrame: boolean, refsCount: number): boolean {
+  if (!hasFrame || !model.image) return false;
+  const mode = effectiveFirstFrameMode(model);
+  if (mode === "in_refs") return refsCount + 1 <= (model.image.max ?? Infinity);
+  return mode === "wiro_input_image" && refsCount > 0 && !!model.framesTaggedAfterRefs;
+}
+
 /** Palabras a partir de las que el prompt de una escena montada avisa (escena + 5 referencias + 6 planos de ~20). */
 export const SCENE_PROMPT_MAX_WORDS = 480;
 
@@ -898,8 +907,8 @@ export function scenePromptLengthBlocker(shot: Shot, prompt: string): string | n
   const editable = desc + beats.reduce((a, b) => a + countWords(b.shot) + countWords(b.action), 0) +
     countWords(shot.last_frame_context) + countWords(shot.axis) + countWords(shot.sound);
   const parts = [
-    `descripción ${desc} (≤ 50)`,
-    `${beats.length} planos${longest.k >= 0 ? `, el más largo el ${longest.k + 1} con ${longest.w} (≤ 20)` : ""}`,
+    `descripción ${desc} (≤ 35)`,
+    `${beats.length} planos${longest.k >= 0 ? `, el más largo el ${longest.k + 1} con ${longest.w} (≤ 10 de encuadre + 15 de acción)` : ""}`,
     `«así termina» ${countWords(shot.last_frame_context)}`,
     `el resto (referencias, estilo, líneas técnicas) ${words - editable}`,
   ];
@@ -937,6 +946,11 @@ export function sceneTextWarnings(shot: Shot): string[] {
   return out;
 }
 
+/** Imágenes de referencia de una escena montada a partir de las que avisa (el clip 1 bueno llevaba 2; los malos, 5-7). */
+export const SCENE_MAX_IMAGE_REFS = 4;
+/** Personajes en un mismo plano de la escena a partir de los que avisa. */
+export const SCENE_MAX_PEOPLE_PER_SHOT = 2;
+
 /** Planos más cortos que esto no le dan tiempo al modelo a cortar ni a decir nada. */
 export const SCENE_MIN_SHOT_SECONDS = 1.5;
 
@@ -951,7 +965,7 @@ export const SCENE_MIN_SHOT_SECONDS = 1.5;
  *    sitio y posiciones), el sonido sin música y sin subtítulos ni texto.
  */
 function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<typeof buildPrompt> {
-  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, frameTaggedBySubmit, startState, cutFrame } = opts;
   const warnings: string[] = [];
   const out: string[] = [];
   const taggedRefs = refs.filter((r) => r.tag);
@@ -981,9 +995,10 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   const desc = ensureSentence(withTags(shot.description ?? ""));
   const only = onScreen.length === 1 ? ` Only ${onScreen[0].name} appears.` : onScreen.length > 1 ? ` Only ${listNames(onScreen.map((c) => c.name))} appear, each one once.` : "";
   if (desc.trim()) scene.push(`Scene: ${desc}${only}`);
-  else warnings.push("La escena montada no tiene descripción: escribe dónde, quién y qué pasa en ≤ 50 palabras.");
+  else warnings.push("La escena montada no tiene descripción: escribe dónde, quién y qué pasa en ≤ 35 palabras.");
   const continues = !firstLast && (shot.transition ?? "continue") === "continue";
-  if (continues && hasInputFrame) scene.push("Start: the first shot opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
+  // Si el envío ya dice «@ImageN is the first frame of the video…», no se repite (27-12-2026, prueba PCHAIN).
+  if (continues && hasInputFrame) scene.push(frameTaggedBySubmit ? "Start: nobody enters again or repeats an action." : "Start: the first shot opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
   else if (continues && startState?.text.trim()) scene.push(`Start: ${ensureSentence(namesForAliases(startState.text.trim(), graph))}`);
   if (scene.length) out.push(scene.join("\n"));
 
@@ -1002,6 +1017,13 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     }
   }
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE.replace("come from this shot", "come from each shot"));
+  const imageCount = taggedRefs.length + (cutFrame ? 1 : 0);
+  if (imageCount > SCENE_MAX_IMAGE_REFS) {
+    warnings.push(
+      `La escena lleva ${imageCount} imágenes de referencia: con más de ${SCENE_MAX_IMAGE_REFS} el modelo mezcla caras, objetos y decorado. ` +
+        "Saca de este clip a quien sale un momento (o pásalo al clip de al lado) y deja solo los objetos que importan.",
+    );
+  }
   const heights = heightsLine(onScreen);
   if (heights.line) refLines.push(heights.line);
   if (heights.missing.length) {
@@ -1024,7 +1046,12 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
   if (beats.length < 2) warnings.push(`La escena montada tiene ${beats.length} plano(s): necesita 2-6 en la línea de tiempo (cada uno con su encuadre en \`shot\`).`);
   if (beats.length > 6) warnings.push(`La escena montada tiene ${beats.length} planos: como mucho 6 por clip (divide la escena en dos clips encadenados).`);
+  const people = graph.characters.filter((c) => c.kind !== "narrator");
   for (const [k, b] of beats.entries()) {
+    const inShot = people.filter((c) => mentionAt(`${b.shot ?? ""} ${b.action}`, c) >= 0);
+    if (inShot.length > SCENE_MAX_PEOPLE_PER_SHOT) {
+      warnings.push(`Plano ${k + 1} de la escena con ${inShot.length} personajes (${listNames(inShot.map((c) => c.name))}): con más de ${SCENE_MAX_PEOPLE_PER_SHOT} el modelo pierde tamaños y posiciones. Deja 1-2 y a los demás fuera de cuadro o en otro plano.`);
+    }
     if (!b.shot?.trim()) warnings.push(`Plano ${k + 1} de la escena sin encuadre (\`shot\`): di el tamaño y el ángulo («Close-up of Bibo, static»).`);
     if (b.to - b.from < SCENE_MIN_SHOT_SECONDS - 0.05) warnings.push(`Plano ${k + 1} de la escena dura ${secs(b.to - b.from)} s: menos de ${SCENE_MIN_SHOT_SECONDS} s no le da tiempo al modelo.`);
     const prev = beats[k - 1]?.shot?.trim().toLowerCase();
@@ -1126,6 +1153,8 @@ function buildPrompt(opts: {
   firstLast?: boolean;
   /** El plano encadenado lleva de verdad el último fotograma del anterior como imagen de inicio. */
   hasInputFrame?: boolean;
+  /** Ese fotograma viaja como una imagen etiquetada más y el envío ya antepone «@ImageN is the first frame…». */
+  frameTaggedBySubmit?: boolean;
   startState?: StartState | null;
   cutFrame?: { url: string; tag: string; observed: string | null } | null;
 }): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {

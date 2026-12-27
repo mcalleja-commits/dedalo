@@ -212,13 +212,32 @@ const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
   assert.ok(!/^Heights:/m.test(c3.prompt) && c3.warnings.some((w) => /Beekeeper no tiene\(n\) altura/.test(w)), "sin altura: aviso, sin línea");
 }
 
-// Avisos del planificador para una escena montada: la escena admite 50 palabras y no exige cámara.
+// Pocas referencias y pocos personajes por plano (27-12-2026, como WaveSpeed/Buzzy/Higgsfield).
+{
+  const shot = makeShot({ clip_kind: "scene", duration_seconds: 6, description: "En el @apiary: @maria y @beekeeper con el @smoker.", timeline: [
+    { from: 0, to: 3, shot: "Two-shot of @maria and @beekeeper, static", action: "@maria le da el @smoker a @beekeeper." },
+    { from: 3, to: 6, shot: "Close-up of @maria, static", action: "@maria sonríe." },
+  ] });
+  const c = compileShot({ graph: graphOf([shot]), node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(!c.warnings.some((w) => /imágenes de referencia: con más de/.test(w)), "4 imágenes o menos: sin aviso");
+  assert.ok(!c.warnings.some((w) => /personajes \(/.test(w)), "2 personajes en un plano: sin aviso");
+  const g = graphOf([shot]);
+  const third = { ...maria, id: "char_third", name: "Tercero", alias: "tercero" };
+  const many = makeShot({ ...shot, timeline: [
+    { from: 0, to: 3, shot: "Wide shot, static", action: "@maria, @beekeeper y @tercero miran las colmenas." },
+    { from: 3, to: 6, shot: "Close-up of @maria, static", action: "@maria sonríe." },
+  ] });
+  const c2 = compileShot({ graph: { ...g, characters: [...g.characters, third] }, node, shot: many, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(c2.warnings.some((w) => /Plano 1 de la escena con 3 personajes/.test(w)), "3 personajes en un plano: aviso");
+}
+
+// Avisos del planificador para una escena montada: la escena admite ~35 palabras (aviso desde 41) y no exige cámara.
 {
   assert.deepEqual(
-    buzzyShotWarnings({ description: "palabra ".repeat(48), axis: "La cámara al sur.", characters: ["Maria"], camera_motion: "word ".repeat(20) }, "Clip 1", "scene"),
+    buzzyShotWarnings({ description: "palabra ".repeat(38), axis: "La cámara al sur.", characters: ["Maria"], camera_motion: "word ".repeat(20) }, "Clip 1", "scene"),
     [],
   );
-  assert.ok(buzzyShotWarnings({ description: "palabra ".repeat(60), characters: ["Maria"] }, "Clip 1", "scene").some((w) => /la escena tiene 60 palabras/.test(w)));
+  assert.ok(buzzyShotWarnings({ description: "palabra ".repeat(45), characters: ["Maria"] }, "Clip 1", "scene").some((w) => /la escena tiene 45 palabras; ≤ 35/.test(w)));
 }
 
 console.log("scene-prompt.test.ts OK");

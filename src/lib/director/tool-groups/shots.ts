@@ -140,8 +140,8 @@ const TIMELINE_SCHEMA = z
       action: z
         .string()
         .describe(
-          "qué ocurre en ese tramo, en español con @alias y en ≤ 20 palabras: UNA acción física concreta e interpretación (gesto, mirada, emoción " +
-            "visible). Sin la frase: va en `lines`. Nadie entra ni sale de cuadro. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
+          "qué ocurre en ese tramo, en español con @alias y en ≤ 20 palabras (≤ 15 en una escena montada): UNA acción física concreta e interpretación (gesto, mirada, emoción " +
+            "visible), de las que el modelo sabe hacer; como mucho 2 personajes en el plano. Sin la frase: va en `lines`. Nadie entra ni sale de cuadro. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
             "boca llena»): el compilador coloca la frase de ese personaje en este tramo (en una escena montada, dentro de ese plano).",
         ),
     }),
@@ -230,7 +230,7 @@ export function buzzyShotWarnings(
   const out: string[] = [];
   const words = (t?: string | null) => (t ?? "").split(/\s+/).filter(Boolean).length;
   if (kind === "scene") {
-    if (words(sh.description) > 55) out.push(`${label}: la escena tiene ${words(sh.description)} palabras; ≤ 50 (dónde, quién y en qué lado, qué pasa, la luz). Los planos van en \`timeline\`.`);
+    if (words(sh.description) > 40) out.push(`${label}: la escena tiene ${words(sh.description)} palabras; ≤ 35 (dónde, quién y en qué lado, qué pasa, la luz). Los planos van en \`timeline\`.`);
     if (words(sh.last_frame_context) > 30) out.push(`${label}: «así termina» de ${words(sh.last_frame_context)} palabras; una frase de ≤ 25.`);
     if (!sh.axis?.trim() && (sh.characters?.length ?? 0) >= 1) out.push(`${label}: sin eje (\`axis\`): una frase con dónde está la cámara y quién queda a cada lado; se mantiene en todos los planos.`);
     return out;
@@ -282,7 +282,8 @@ function normalizeTimeline(
   }
   for (const b of list) {
     const w = b.action.split(/\s+/).filter(Boolean).length;
-    if (w > 25) { warnings.push(`${label}: un tramo tiene ${w} palabras; déjalo en ≤ 20 (una acción concreta).`); break; }
+    const max = kind === "scene" ? 18 : 25;
+    if (w > max) { warnings.push(`${label}: un ${kind === "scene" ? "plano" : "tramo"} tiene ${w} palabras; déjalo en ≤ ${kind === "scene" ? 15 : 20} (una acción concreta).`); break; }
   }
   if (list.some((b) => ENTERS_RE.test(b.action))) warnings.push(`${label}: alguien entra o sale de cuadro durante el clip; el modelo lo hace mal: corta a un plano donde ya está.`);
   for (const b of list) if (/"|«|»/.test(b.action) && /dice|grita|responde|pregunta/i.test(b.action)) {
@@ -307,7 +308,7 @@ const SHOT_SCHEMA = z.object({
   description: z
     .string()
     .describe(
-      "ESCENA MONTADA: la ESCENA en ≤ 50 palabras, en español con @alias: dónde (@alias del sitio), quién sale y en qué lado, qué pasa y la luz; " +
+      "ESCENA MONTADA: la ESCENA en ≤ 35 palabras, en español con @alias: dónde (@alias del sitio), quién sale y en qué lado, qué pasa y la luz; " +
         "sin planos ni tamaños (van en `timeline`). PLANO A PLANO: " +
         "la DESCRIPCIÓN DEL PLANO, CORTA (≤ 40 palabras, como Buzzy), en español con @alias: tamaño de plano y ángulo " +
         "(«Plano medio, en tres cuartos»; casi siempre medio, primer plano o detalle), quién sale y en qué lado del cuadro, qué hace, " +
@@ -332,7 +333,7 @@ const SHOT_SCHEMA = z.object({
   transition: z
     .enum(["continue", "cut"])
     .optional()
-    .describe("Transición desde el plano anterior: 'continue' = encadenado (empieza en su último fotograma); 'cut' = corte de cámara. Por defecto 'cut'."),
+    .describe("Transición desde el clip anterior: 'continue' = encadenado (empieza en su último fotograma; su primer plano sigue desde el «así termina»), cuando la acción CRUZA la unión en el mismo instante (un gesto en marcha, dos personajes en contacto); 'cut' = abre en otro momento o encuadre (contraplano, reacción, salto de tiempo; el último fotograma viaja como referencia de continuidad). Escena nueva = 'cut'. Por defecto 'cut'."),
   location: z.string().optional().describe("Nombre (exacto) de la localización del plano, si no es la dominante del nodo"),
   music_override: z
     .string()
@@ -458,8 +459,8 @@ export const SHOT_TOOLS: ToolDef[] = [
       "El vestuario decide qué hoja de referencia se adjunta. REEMPLAZA todos los planos del nodo (pásale siempre " +
       "la lista completa). Valida duración/cadenas y devuelve avisos (no errores). Lee `references/09-planificacion-clips.md` " +
       "antes de llamarla (sobre todo «Escena montada»). Por defecto cada clip es una ESCENA MONTADA (clip_kind \"scene\"): " +
-      "una generación de ≤ 15 s por escena (o por tramo de una escena larga) con la escena en `description` (≤ 50 palabras), " +
-      "el eje en `axis` y 2-6 planos en `timeline` (encuadre en `shot` + acción ≤ 20 palabras, cada uno de 1,5-4 s, casi todos medios " +
+      "una generación de ≤ 15 s por escena (o por tramo de una escena larga) con la escena en `description` (≤ 35 palabras), " +
+      "el eje en `axis` y 2-6 planos en `timeline` (encuadre en `shot` + acción ≤ 15 palabras, cada uno de 1,5-4 s, casi todos medios " +
       "y primeros planos). Plano a plano (clip_kind \"shot\") solo para planos sueltos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
       "a llamar a plan_shots.",
     schema: z.object({
