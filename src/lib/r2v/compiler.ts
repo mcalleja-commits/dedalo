@@ -690,6 +690,35 @@ function withLocationLayout(line: string, r: ReferencePlanItem, graph: SeriesGra
 /** Palabras de la disposición fija a partir de las que avisa (es una frase, no una descripción). */
 export const LOCATION_LAYOUT_MAX_WORDS = 30;
 
+/**
+ * Altura de un personaje en metros, leída de su ficha (`build`, si no `description`): «About 1.80 m»,
+ * «2.1 m tall», «a 2.4-meter-tall…», «70 cm», «1,65 metros». null si no la dice.
+ */
+export function characterHeightM(c: Pick<Character, "build" | "description">): number | null {
+  for (const text of [c.build, c.description]) {
+    const m = (text ?? "").match(/(\d+(?:[.,]\d+)?)\s*-?\s*(cm|centímetros|m|metros?|meters?|metres?)\b/i);
+    if (!m) continue;
+    const n = Number(m[1].replace(",", "."));
+    const h = /^c/i.test(m[2]) ? n / 100 : n;
+    if (h >= 0.1 && h <= 10) return Math.round(h * 100) / 100;
+  }
+  return null;
+}
+
+/**
+ * Línea de escala (27-12-2026, E1 clip 9: Oren, de 2,1 m, salía como un enano junto a VOSS): las alturas de
+ * quienes salen, de más alto a más bajo. La hoja sobre fondo blanco no da escala y «same build» tampoco.
+ * Solo con dos o más personajes con altura conocida.
+ */
+function heightsLine(onScreen: Character[]): { line: string | null; missing: string[] } {
+  const known = onScreen.map((c) => ({ c, h: characterHeightM(c) }));
+  const withH = known.filter((x): x is { c: Character; h: number } => x.h != null).sort((a, b) => b.h - a.h);
+  const missing = known.filter((x) => x.h == null).map((x) => x.c.name);
+  if (withH.length < 2) return { line: null, missing: withH.length ? missing : [] };
+  const fmt = (h: number) => (h < 1 ? `${Math.round(h * 100)} cm` : `${h.toFixed(h * 10 === Math.round(h * 10) ? 1 : 2)} m`);
+  return { line: `Heights: ${withH.map((x) => `${x.c.name} ${fmt(x.h)}`).join(", ")}; keep these proportions in every shot.`, missing };
+}
+
 /** Qué NO usar de las hojas, una vez para todas (Buzzy: «no uses el fondo blanco ni la hoja»). */
 const COMPACT_SHEET_RULE =
   "From each reference use only the person, place or object: never its white background, several views, grid or labels. Pose, expression and light come from this shot.";
@@ -973,6 +1002,11 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     }
   }
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE.replace("come from this shot", "come from each shot"));
+  const heights = heightsLine(onScreen);
+  if (heights.line) refLines.push(heights.line);
+  if (heights.missing.length) {
+    warnings.push(`${heights.missing.join(", ")} no tiene(n) altura en su ficha (campo «build», p. ej. «About 1.80 m»): sin ella el modelo no sabe su tamaño junto a los demás.`);
+  }
   if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous clip: keep the same set, positions, props, wardrobe and light; do not copy its framing.`);
   if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
   if (refLines.length) out.push(refLines.join("\n"));

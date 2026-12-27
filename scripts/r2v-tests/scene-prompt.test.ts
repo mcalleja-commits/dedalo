@@ -10,7 +10,7 @@ import type { DialogueLine, Shot } from "@/lib/types";
 register("./_alias-loader.mjs", import.meta.url);
 delete process.env.DEDALO_LLM;
 
-const { compileShot, clipKindFor, SCENE_PROMPT_MAX_WORDS, sceneTextWarnings } = await import("@/lib/r2v/compiler");
+const { compileShot, clipKindFor, SCENE_PROMPT_MAX_WORDS, sceneTextWarnings, characterHeightM } = await import("@/lib/r2v/compiler");
 const { buzzyShotWarnings } = await import("@/lib/director/tool-groups/shots");
 const { makeGraph, makeShot, makeLine, maria, beekeeper, node, apiary } = await import("./_fixtures");
 
@@ -190,6 +190,26 @@ const graphOf = (shots: Shot[], lines: DialogueLine[] = []) => {
   const t2 = c.line_timings?.find((t) => t.line_id === "l2");
   assert.match(c.prompt, /Shot 3 \(8-15 s\):[^\n]*Maria says: "Vete ahora mismo\."/, "la segunda frase en el plano 3");
   assert.ok(t2 && t2.start >= 8, `empieza en el plano 3 (${t2?.start})`);
+}
+
+// Escala (27-12-2026, E1 clip 9: Oren de 2,1 m salía como un enano): las alturas de la ficha van al prompt.
+{
+  assert.equal(characterHeightM({ build: "About 1.80 m, lean and wiry" }), 1.8);
+  assert.equal(characterHeightM({ build: "Humanoid automaton 2.1 m tall, slender" }), 2.1);
+  assert.equal(characterHeightM({ build: null, description: "a tall mechanical humanoid about 2.4-meter-tall" }), 2.4);
+  assert.equal(characterHeightM({ build: "About 70 cm tall, plump and round" }), 0.7);
+  assert.equal(characterHeightM({ build: "Sturdy, broad shoulders" }), null);
+  const shot = makeShot({ clip_kind: "scene", duration_seconds: 6, description: "En el @apiary: @maria y @beekeeper.", timeline: [
+    { from: 0, to: 3, shot: "Two-shot, static", action: "@beekeeper mira a @maria desde arriba." },
+    { from: 3, to: 6, shot: "Close-up of @maria, static", action: "@maria sonríe." },
+  ] });
+  const g = graphOf([shot]);
+  const g2 = { ...g, characters: g.characters.map((c) => (c.id === maria.id ? { ...c, build: "About 1.65 m, slim" } : c.id === beekeeper.id ? { ...c, build: "A giant, 2.4 m tall" } : c)) };
+  const c = compileShot({ graph: g2, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.match(c.prompt, /^Heights: Beekeeper 2\.4 m, Maria 1\.65 m; keep these proportions in every shot\.$/m);
+  const g3 = { ...g, characters: g.characters.map((c) => (c.id === maria.id ? { ...c, build: "About 1.65 m, slim" } : c.id === beekeeper.id ? { ...c, build: "Sturdy" } : c)) };
+  const c3 = compileShot({ graph: g3, node, shot, lines: [], modelId: SEEDANCE_WIRO });
+  assert.ok(!/^Heights:/m.test(c3.prompt) && c3.warnings.some((w) => /Beekeeper no tiene\(n\) altura/.test(w)), "sin altura: aviso, sin línea");
 }
 
 // Avisos del planificador para una escena montada: la escena admite 50 palabras y no exige cámara.

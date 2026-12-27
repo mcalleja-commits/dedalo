@@ -165,6 +165,10 @@ ella, Elian sentado en sitios distintos).
   `layout`, una frase de ≤ 30 palabras: «Puerta metálica en la pared opuesta a la ventana redonda; mesa de
   cobre delante de la ventana; estanterías a la izquierda»). El compilador la pega a la referencia del
   sitio en cada clip y avisa si falta. Los planos y el eje no la contradicen.
+- **Tamaños**: con dos o más personajes, el compilador añade «Heights: VOSS 2.4 m, Oren 2.1 m, Elian Vale
+  1.8 m; keep these proportions in every shot», sacado de la complexión de cada ficha (avisa si falta).
+  Cuando el tamaño importa (un autómata que domina a un humano), enséñalo en un plano: contrapicado o los
+  dos de cuerpo entero en el mismo cuadro; no pongas al alto lejos y al bajo cerca.
 - **Si el texto ya está bien y el fallo es azar**, regenerar la misma escena suele dar mejor resultado
   que reescribirla.
 

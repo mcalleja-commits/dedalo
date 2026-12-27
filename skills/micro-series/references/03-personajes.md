@@ -59,7 +59,7 @@ la voz que ponga el modelo, porque no tiene que coincidir con ningún otro clip.
 | **Personalidad y deseo** | En una frase. Sirve para dirigir su actuación en los clips |
 | **Rostro** | Forma, tono y textura de piel, color de ojos, expresión habitual y **un rasgo distintivo** (cicatriz, lunar, pecas, un diente torcido) |
 | **Pelo** | Color, largo, textura y peinado. Barba o bigote si los hay |
-| **Complexión** | Altura aproximada, constitución |
+| **Complexión** | **Altura en cifras** («About 1.80 m», «2.1 m tall», «70 cm») y constitución. El compilador la lee para la línea de alturas de cada escena: sin cifra, el modelo no sabe su tamaño junto a los demás (un autómata de 2,1 m salía como un enano) |
 | **Vestuario** | Prenda por prenda, **con tejidos y colores** (*faded red cotton apron over a white tee, a rolled paisley bandana at the neck, a steel wristwatch*). Es el vestuario por defecto de la serie |
 | **Vestuarios alternativos** | **Todos** los demás que la historia necesita, cada uno con un nombre corto (`Traje`, `Armadura`, `Gala`) y descrito igual de concreto que el por defecto. Van en `wardrobe_variants` de la misma ficha. Si el personaje siempre viste igual, se deja vacío |
 | **Voz** | Campo estructurado `voice` (ver «Alias y voz», abajo): cómo habla, y opcionalmente una muestra o un id de voz de catálogo |
