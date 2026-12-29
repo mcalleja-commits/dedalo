@@ -6,12 +6,11 @@
  * y al guardar se vuelve a partir en los campos (ver `src/lib/clip-script.ts`).
  *
  * Los datos siguen separados (description, timeline, lines, last_frame_context, sound, on_screen_text):
- * el compilador los necesita así para atar cada frase a su voz y su segundo, avisar y comprobar la
- * continuidad.
+ * el compilador los necesita así para atar cada frase a su voz y su segundo.
  */
 import { VOICE_FX_LABEL } from "@/lib/voice-fx";
 import { useMemo, useState } from "react";
-import { AlertTriangle, Loader2, Pencil, ShieldCheck, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Pencil } from "lucide-react";
 import { useStudio } from "@/lib/store";
 import { Badge } from "@/components/ui/primitives";
 import { Button } from "@/components/ui/button";
@@ -24,37 +23,9 @@ import {
   sortedBeats,
   type Timing,
 } from "@/lib/clip-script";
-import type { DialogueLine, QAFinding, SeriesGraph, Shot, ShotBeat } from "@/lib/types";
+import type { DialogueLine, SeriesGraph, Shot } from "@/lib/types";
 
 const overline = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground";
-
-/** Aviso del compilador que empieza por «Tramo X-Y s»: ¿es de este tramo? */
-function warningForBeat(w: string, b: ShotBeat): boolean {
-  const m = w.match(/^Tramo ([\d.]+)-([\d.]+) s/);
-  return !!m && Math.abs(Number(m[1]) - b.from) < 0.05 && Math.abs(Number(m[2]) - b.to) < 0.05;
-}
-
-/** Hallazgo del revisor «TIMELINE 0-4 s»: ¿es de este tramo? */
-function findingForBeat(f: QAFinding, b: ShotBeat): boolean {
-  const m = (f.where ?? "").match(/TIMELINE\s*([\d.,]+)\s*[-–]\s*([\d.,]+)/i);
-  if (!m) return false;
-  const n = (x: string) => Number(x.replace(",", "."));
-  return Math.abs(n(m[1]) - b.from) < 0.05 && Math.abs(n(m[2]) - b.to) < 0.05;
-}
-
-function FindingRow({ f, ignored }: { f: QAFinding; ignored: boolean }) {
-  const block = f.severity === "blocker" && !ignored;
-  return (
-    <div className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs text-foreground ${block ? "border-danger/30 bg-danger/10" : "border-warning/30 bg-warning/10"}`}>
-      {block ? <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-danger" /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />}
-      <div className="min-w-0">
-        {f.where && !/^TIMELINE/i.test(f.where) && <span className="mr-1 font-mono text-muted-foreground">[{f.where}]</span>}
-        {f.message}
-        {f.fix && <div className="mt-1 text-muted-foreground">→ {f.fix}</div>}
-      </div>
-    </div>
-  );
-}
 
 /** Resalta las @menciones (las que llevan imagen de referencia). */
 function Mentions({ text }: { text: string }) {
@@ -79,8 +50,6 @@ export function ClipScript({
   graph,
   lines,
   timings,
-  warnings,
-  reviewStale,
   prevShot,
   clipNumber,
 }: {
@@ -88,41 +57,10 @@ export function ClipScript({
   graph: SeriesGraph;
   lines: DialogueLine[];
   timings: Timing[];
-  warnings: string[];
-  /** La revisión guardada es de otro prompt (el clip cambió desde entonces). */
-  reviewStale: boolean | null;
   prevShot: Shot | null;
   clipNumber: number;
 }) {
   const mutate = useStudio((s) => s.mutate);
-  const reloadGraph = useStudio((s) => s.reloadGraph);
-  const [reviewing, setReviewing] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const review = shot.scene_review ?? null;
-  const findings = review?.findings ?? [];
-  const ignored = !!review?.ignored;
-  const nBlock = findings.filter((f) => f.severity === "blocker").length;
-
-  const runReview = async (force: boolean) => {
-    setReviewing(true);
-    setReviewError(null);
-    try {
-      const res = await fetch(`/api/series/${graph.series.id}/shots/${shot.id}/review`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force }),
-      });
-      const json = (await res.json()) as { review_status?: string; error?: string };
-      if (!res.ok) throw new Error(json.error || "No se pudo revisar.");
-      if (json.review_status === "unavailable") setReviewError("No se pudo hacer la revisión de coherencia (¿sin modelo de texto configurado?).");
-      await reloadGraph();
-    } catch (e) {
-      setReviewError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setReviewing(false);
-    }
-  };
-  const setIgnored = (v: boolean) => review && mutate("shot", "update", { id: shot.id, data: { scene_review: { ...review, ignored: v } } });
   const [draft, setDraft] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -205,17 +143,6 @@ export function ClipScript({
         <div className="text-sm font-semibold">Guion del clip</div>
         <span className="text-xs tabular-nums text-muted-foreground">{fmtSecs(duration)} s</span>
         <div className="ml-auto flex items-center gap-1">
-          {!editing && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void runReview(!!review && !reviewStale)}
-              disabled={reviewing}
-              title="QA: revisa el prompt entero antes de generar (contradicciones, hora, continuidad, personajes…). No genera vídeo."
-            >
-              {reviewing ? <Loader2 className="animate-spin" /> : <ShieldCheck />} {reviewing ? "Revisando…" : review && !reviewStale ? "Revisar otra vez" : "Revisar escena"}
-            </Button>
-          )}
           {editing ? (
             <>
               <Button
@@ -251,35 +178,6 @@ export function ClipScript({
               <span className="text-warning">El clip anterior no tiene «así termina».</span>
             )}
           </div>
-        </div>
-      )}
-
-      {(review || reviewError) && !editing && (
-        <div className="space-y-2 rounded-lg border border-border bg-surface-2/60 p-3">
-          {review && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-semibold text-foreground">QA de la escena</span>
-              <span className="tabular-nums">
-                {findings.length === 0 ? "Sin problemas" : `${nBlock} bloqueo(s), ${findings.length - nBlock} aviso(s)`}
-                {" · "}
-                {new Date(review.checked_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}
-              </span>
-              {reviewStale && <Badge tone="warning">El clip ha cambiado: vuelve a revisar</Badge>}
-              {ignored && <Badge>Bloqueos ignorados</Badge>}
-              {nBlock > 0 && (
-                <button type="button" onClick={() => void setIgnored(!ignored)} className="ml-auto text-primary hover:underline">
-                  {ignored ? "Dejar de ignorar" : "Ignorar bloqueos y generar igualmente"}
-                </button>
-              )}
-            </div>
-          )}
-          {reviewError && <div className="text-xs text-danger">{reviewError}</div>}
-          {findings
-            .filter((f) => !beats.some((b) => findingForBeat(f, b)))
-            .map((f, k) => (
-              <FindingRow key={k} f={f} ignored={ignored} />
-            ))}
-          {nBlock > 0 && <div className="text-xs text-muted-foreground">Corrígelo en «Editar guion» o pídeselo al Director: «revisa y corrige el clip {clipNumber}».</div>}
         </div>
       )}
 
@@ -335,21 +233,6 @@ export function ClipScript({
                     </div>
                   </div>
                   {lines.filter((l) => beatOf.get(l.id) === i).map(lineRow)}
-                  {findings
-                    .filter((f) => findingForBeat(f, b))
-                    .map((f, k) => (
-                      <div key={`qa${k}`} className="ml-[108px]">
-                        <FindingRow f={f} ignored={ignored} />
-                      </div>
-                    ))}
-                  {warnings
-                    .filter((w) => warningForBeat(w, b))
-                    .map((w, k) => (
-                      <div key={k} className="ml-[108px] flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-xs text-foreground">
-                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-                        {w.replace(/^Tramo [\d.]+-[\d.]+ s: /, "")}
-                      </div>
-                    ))}
                 </div>
               ))}
             </div>

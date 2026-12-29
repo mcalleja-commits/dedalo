@@ -140,8 +140,6 @@ const LABELS: Record<string, StepLabelEntry> = {
   check_video_setup: entry("Comprobando la configuración de vídeo…", () => null, () => "Configuración de vídeo comprobada"),
   plan_shots: entry("Planificando los clips…", (i) => (code(i) ? `Planificando los clips de ${code(i)}` : null), (i) => (code(i) ? `Clips de ${code(i)} planificados` : "Clips planificados")),
   update_shot: entry("Actualizando un clip…", () => null, () => "Clip actualizado"),
-  review_scene_continuity: entry("Revisando la continuidad de las escenas…", (i) => (code(i) ? `Revisando la continuidad de ${code(i)}` : null), (i) => (code(i) ? `Continuidad de ${code(i)} revisada` : "Continuidad revisada")),
-  review_shots: entry("Revisando las escenas (QA)…", (i) => (code(i) ? `Revisando las escenas de ${code(i)}` : null), (i) => (code(i) ? `Escenas de ${code(i)} revisadas` : "Escenas revisadas")),
   estimate_production_cost: entry("Estimando el coste de producción…", () => null, () => "Coste de producción estimado"),
   list_video_models: entry("Consultando los modelos de vídeo disponibles…", () => null, () => "Modelos de vídeo consultados"),
   set_production_settings: entry("Guardando los ajustes de producción…", () => null, () => "Ajustes de producción guardados"),
@@ -183,7 +181,6 @@ const LABELS: Record<string, StepLabelEntry> = {
   update_script_scene: entry("Retocando una escena del guion…", (i) => (str(i.scene_id) ? `Retocando la escena ${str(i.scene_id)}` : null), (i) => (str(i.scene_id) ? `Escena ${str(i.scene_id)} retocada` : "Escena retocada")),
   review_episode_script: entry("Revisando el guion con el editor…", (i) => (code(i) ? `Revisando el guion de ${code(i)} con el editor` : null), (i) => (code(i) ? `Guion de ${code(i)} revisado por el editor` : "Guion revisado por el editor")),
   approve_episode_script: entry("Aprobando el guion…", () => null, (i) => (code(i) ? `Guion de ${code(i)} aprobado` : "Guion aprobado")),
-  review_take: entry("Revisando una toma…", () => null, () => "Toma revisada"),
 
   // ──────────────────────────────── Música ─────────────────────────────────
   propose_music_kit: entry("Componiendo el kit musical…", () => null, () => "Kit musical propuesto"),

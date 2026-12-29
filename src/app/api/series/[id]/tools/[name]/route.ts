@@ -37,7 +37,6 @@ const ALLOWED_TOOLS = new Set([
   "build_montage", "update_montage", "render_montage", "generate_montage_audio", "assemble_episode",
   "approve_music_kit", "update_music_kit", "generate_music_demo",
   "review_episode_script", "approve_episode_script",
-  "review_take",
   // Doblaje (24-12-2026, docs/doblaje-y-voces.md): panel «Doblajes» de la sección Ver. Las de pago
   // (create_dub, generate_dub_voices) piden el coste en el diálogo de confirmación.
   "create_dub", "update_dub_line", "generate_dub_voices", "prepare_dub_sfx", "get_dub_status", "delete_dub",

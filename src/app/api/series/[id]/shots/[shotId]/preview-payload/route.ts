@@ -4,7 +4,6 @@ import { listAllProviderCapabilities } from "@/lib/providers";
 import { buildVulcanoVideoRequest } from "@/lib/providers/vulcano";
 import { assembleR2VJobPayload, firstLastFrames } from "@/lib/jobs/submit";
 import type { JobPayload } from "@/lib/providers/types";
-import { savedReviewFor } from "@/lib/scene-qa";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { compileShot, planVoices, shotSpeakers, type CompiledShot, type VoicePlanItem } from "@/lib/r2v/compiler";
 import { startStateFor } from "@/lib/continuity-check";
@@ -33,7 +32,6 @@ interface LegacyPreview {
   /** El flujo antiguo resuelve el fotograma al enviar: su cuerpo exacto solo se ve en «Último envío». */
   request: null;
   refs: [];
-  warnings: [];
   blockers: [];
   /** Quién habla y con qué voz (nada se adjunta: el flujo normal no envía audio de referencia). */
   voices: VoicePlanItem[];
@@ -102,7 +100,6 @@ export async function POST(
       transport: "legacy",
       request: null,
       refs: [],
-      warnings: [],
       blockers: [],
       voices: planVoices(shotSpeakers(graph, lines), null, false),
       line_timings: [],
@@ -162,11 +159,8 @@ export async function POST(
     transport: compiled.transport,
     request,
     blockers,
-    warnings: compiled.warnings,
     refs: compiled.refs,
     voices: compiled.voices,
     line_timings: compiled.line_timings,
-    // QA de la escena: ¿la revisión guardada es de este mismo prompt? (si no, «Revisar escena» otra vez).
-    review_stale: savedReviewFor(graph, patchedShot, compiled.prompt)?.stale ?? null,
   });
 }

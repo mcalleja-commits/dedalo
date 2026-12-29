@@ -4,7 +4,6 @@ import { Link2 } from "lucide-react";
 import { formatUsd } from "@/lib/ui-copy";
 import { Badge } from "@/components/ui/primitives";
 import type { Job, Shot } from "@/lib/types";
-import { ShotContinuityPanel } from "../ShotContinuityPanel";
 import { overline, PayloadBlock, type PreviewPayloadResult } from "./shot-parts";
 
 function Frame({ url, label, title }: { url: string; label: string; title?: string }) {
@@ -19,8 +18,7 @@ function Frame({ url, label, title }: { url: string; label: string; title?: stri
 }
 
 export function ShotContinuityTab({ shot, prevShot, transition }: { shot: Shot; prevShot: Shot | null; transition: "continue" | "cut" }) {
-  const cc = shot.continuity_check;
-  const hasAny = shot.start_frame_url || shot.last_frame_url || transition === "continue" || cc || shot.continuity_states?.length || shot.take_reviews?.length || shot.clip_cut_check;
+  const hasAny = shot.start_frame_url || shot.last_frame_url || transition === "continue";
   if (!hasAny) return <p className="text-sm text-muted-foreground">Sin datos de continuidad todavía: aparecen al generar el clip.</p>;
   return (
     <div className="space-y-6">
@@ -40,33 +38,6 @@ export function ShotContinuityTab({ shot, prevShot, transition }: { shot: Shot; 
         </div>
       </section>
 
-      {/* Comprobación de continuidad con el último fotograma REAL del anterior (bloquea si el guion lo contradice) */}
-      {cc && (
-        <section className="space-y-2 border-t border-border pt-5 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={overline}>Comprobación con el clip anterior</span>
-            <span className="text-xs text-muted-foreground">
-              {prevShot?.last_frame_url && cc.frame_url !== prevShot.last_frame_url ? "De un fotograma anterior: se repetirá al generar" : "Con su último fotograma real"}
-              {cc.cost_usd != null ? ` · ${formatUsd(cc.cost_usd)}` : ""}
-            </span>
-          </div>
-          <p className="text-muted-foreground">
-            Se ve: <span className="text-foreground">{cc.observed_state}</span>
-          </p>
-          {cc.conflicts.length > 0 ? (
-            <ul className="list-disc space-y-1 pl-5 text-danger">
-              {cc.conflicts.map((c, k) => (
-                <li key={k}>{c}</li>
-              ))}
-              {cc.ignored && <li className="text-warning">Ignoradas: se genera igualmente.</li>}
-            </ul>
-          ) : (
-            <p className="text-success">Sin contradicciones.</p>
-          )}
-        </section>
-      )}
-
-      <ShotContinuityPanel shot={shot} />
     </div>
   );
 }

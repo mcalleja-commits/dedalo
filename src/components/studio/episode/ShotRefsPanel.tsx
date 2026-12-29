@@ -193,7 +193,7 @@ export function ShotRefsPanel({
         )}
       </section>
 
-      {/* Camino que sigue el modelo + avisos */}
+      {/* Camino que sigue el modelo */}
       {preview && (
         <section className="space-y-2 border-t border-border pt-5 text-sm">
           <p className="text-muted-foreground">
@@ -203,14 +203,6 @@ export function ShotRefsPanel({
                 ? `Por referencias: las imágenes y las voces se adjuntan al modelo de vídeo con su etiqueta${effectiveMode === "first_last" ? ", más la imagen de inicio y la de final" : ""}.`
                 : `Por referencias: se adjuntan las imágenes${effectiveMode === "first_last" ? ", más la imagen de inicio y la de final" : ""}. Voz «del modelo»: las voces se describen en el texto; elige «Voz por referencia» para adjuntarlas.`}
           </p>
-          {preview.warnings
-            .filter((w) => !w.startsWith("Modelo sin reglas R2V"))
-            .map((w, i) => (
-              <div key={`w${i}`} className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-xs text-foreground">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-                {w}
-              </div>
-            ))}
         </section>
       )}
       {previewError && (

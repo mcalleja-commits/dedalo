@@ -163,8 +163,7 @@ de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
      el último fotograma del anterior, así que su **primer plano sigue desde el «así termina»** (mismo
      encuadre, ~2 s) y a partir del segundo ya corta a donde quiera. Fija posiciones y decorado: en la
      prueba del 27-12-2026 la unión no se notaba y la puerta, la estantería y los tamaños se mantuvieron.
-     Se genera en orden (cada clip espera al anterior) y la comprobación de continuidad frena el envío si
-     el guion no cuadra con el fotograma real.
+     Se genera en orden (cada clip espera al anterior).
    - `cut` cuando el clip siguiente abre en otro momento o con otro encuadre: el contraplano de quien
      habla después, una reacción, un salto de tiempo. El último fotograma del anterior viaja igual como
      referencia de continuidad (mismo decorado y posiciones, sin copiar su encuadre).
@@ -258,8 +257,9 @@ Artificial», cada corrección AÑADÍA frases («siempre en el mismo taburete�
 mano más») y el clip 5 llegó a 608: el modelo se perdió (puerta junto a la ventana, el robot entrando por
 ella, Elian sentado en sitios distintos).
 
-- **Más de 480 palabras = bloqueo**: no se genera. El aviso da el reparto (descripción, planos, «así
-  termina» y la parte fija de referencias, estilo y líneas técnicas, ~280-320 con 5-7 referencias).
+- **Unas 480 palabras como mucho.** Nada lo comprueba ya (el QA se retiró el 29-12-2026): mira el prompt
+  compilado en «Debug» del clip. Reparto: descripción, planos, «así termina» y la parte fija de
+  referencias, estilo y líneas técnicas (~280-320 con 5-7 referencias).
 - **Corrige SUSTITUYENDO, no añadiendo.** Si un plano sale mal, reescribe ese plano en sus ≤ 15 palabras;
   no añadas una frase a la descripción para «recordárselo».
 - **Sin horas en la descripción** («hasta el 9», «en el 2», «desde el 2,5»): lo que pasa en un momento va
@@ -334,12 +334,11 @@ Así que cada plano es corto y sencillo, y el prompt también:
    es el primero del clip); `cut` si se abre en otro momento o encuadre (el último fotograma viaja como
    referencia de continuidad).
 
-`plan_shots` avisa (no bloquea) de lo que se sale de estas reglas: escena de más de 15 s o de 35 palabras,
-planos de más de 15 palabras, más de 4 imágenes de referencia, más de 2 personajes en un plano,
-planos sin encuadre, de menos de 1,5 s o con el mismo encuadre que el anterior, más de 6 planos, sin eje,
-alguien que entra o sale, horas en la descripción, frases en negativo sobre manos o personas, una mano
-sobre la otra, localización sin disposición fija. **Bloquea** un prompt de escena de más de 480 palabras.
-No hay repaso con LLM: escríbelo bien a la primera.
+Nada comprueba estas reglas (el QA, avisos fijos incluidos, se retiró el 29-12-2026): escena de ≤ 15 s y
+≤ 35 palabras, planos de ≤ 15 palabras, ≤ 4 imágenes de referencia, ≤ 2 personajes por plano, cada plano
+con su encuadre, ≥ 1,5 s y distinto del anterior, ≤ 6 planos, con eje, nadie entra ni sale, sin horas en
+la descripción ni frases en negativo sobre manos o personas, localización con disposición fija.
+Escríbelo bien a la primera.
 
 ## Antes de planificar
 
@@ -425,9 +424,8 @@ forma de rayo y Rai de pie en el fondo. Nadie vio formarse el cráter. Lo correc
 revienta el suelo bajo Rai en un cráter en forma de rayo, y el «así termina» lo muestra con Rai dentro.
 
 Al terminar de planificar un episodio, repasa cada pareja de clips seguidos en el mismo lugar: el «así
-termina» del primero frente a la descripción del segundo. El QA de la escena lo comprueba. Al generar, se
-compara además con el último fotograma REAL del clip anterior: si el segundo da por hecho algo que ese
-fotograma no tiene, el envío se para antes de gastar.
+termina» del primero frente a la descripción del segundo. Nada lo comprueba después (el QA se retiró el
+29-12-2026): lo que no cuadre aquí sale así en el vídeo.
 
 **Lo que alguien señala o mira tiene que estar en el cuadro desde el principio.** Si un tramo pide
 señalar algo que aún no se ha visto («señala el estadio flotante»), el modelo recompone el plano entero
@@ -563,26 +561,13 @@ apoyada en el respaldo; en el plato queda UNA manzana; @hugo ha salido por la pu
 El compilador abre el prompt del clip B con ese estado. Si cambias la acción de un clip, actualiza su
 `last_frame_context` y revisa el clip siguiente si encadena con él.
 
-#### Al generar: comprobación con el fotograma real
+#### Al generar: el último fotograma real
 
-El modelo de vídeo no siempre obedece: el A puede acabar distinto de lo previsto. Por eso, al enviar un
-clip continue, el sistema pasa el **último fotograma real** del anterior, junto con el guion del clip,
-a un modelo de visión:
-
-- **Sin contradicciones**, lo que se ve sustituye a tu «así termina» como estado inicial del prompt.
-- **Con contradicciones** (el guion hace entrar a quien ya está, el diálogo habla de «la última
-  manzana» y el plato está lleno…), **el clip no se envía**: queda bloqueado con el motivo y lo que se
-  ve en el fotograma.
-
-Ante ese bloqueo, enséñaselo al usuario y propón una salida:
-
-- adaptar la acción al estado real (`update_shot`);
-- pasar el clip a `cut`;
-- regenerar el clip anterior si fue él el que se desvió;
-- si es un falso aviso y el usuario lo decide, generar igualmente con
-  `update_shot({ shot_id, ignore_continuity_conflicts: true })`.
-
-El resultado de la comprobación queda en el clip (`continuity_check`, visible en «Debug · Continuidad»).
+El modelo de vídeo no siempre obedece: el A puede acabar distinto de lo previsto. Al enviar un clip
+continue, el sistema le pasa el **último fotograma real** del anterior como imagen de partida; el texto
+sigue siendo tu «así termina». No hay comprobación automática de que el guion cuadre con ese fotograma
+(se retiró con el QA el 29-12-2026): si el usuario ve que el A acabó distinto, adapta el B (`update_shot`),
+pásalo a `cut` o regenera el A.
 
 ### B · Corte dentro de la misma escena (`transition: "cut"`)
 
@@ -1020,11 +1005,10 @@ Plano a plano:
 
 ## Repaso de coherencia (antes de escribir cada clip)
 
-El QA de la escena (`15-qa-escena.md`) avisa de todo lo que el modelo de vídeo tendría que adivinar o de lo
-que se contradice. Cada hallazgo cuesta una ronda de corrección y revisión, así que el clip tiene que salir
-**sin bloqueos ni avisos a la primera**. Esta lista sale de los hallazgos reales que más se repiten.
-Repásala clip a clip mientras lo escribes, no al final: `plan_shots` no hace repaso con LLM (v5,
-26-12-2026), así que lo que no evites aquí llega tal cual al vídeo.
+El modelo de vídeo inventa todo lo que tenga que adivinar y se lía con lo que se contradice. Esta lista
+sale de los fallos reales que más se repetían cuando había QA (retirado el 29-12-2026). Repásala clip a
+clip mientras lo escribes, no al final: nada lo revisa después, así que lo que no evites aquí llega tal
+cual al vídeo.
 
 **La regla que evita la mitad de los hallazgos: una cosa, un sitio.** Casi todas las contradicciones salen de
 contar lo mismo dos veces con palabras distintas: el encuadre final en `camera_motion` y en el «así termina»,

@@ -37,15 +37,11 @@ export interface PreviewPayloadResult {
   /** Petición EXACTA a Vulcano (ruta + cuerpo), la misma que haría el envío. null si no va a Vulcano o es el flujo antiguo. */
   request: { route: string; body: Record<string, unknown> } | null;
   refs: { tag: string | null; alias: string | null; kind: string; label: string; look?: string | null; url: string | null }[];
-  /** Avisos para corregir el plano (no frenan el envío). */
-  warnings: string[];
   /** Frenos: con alguno, no se envía nada (incluye las voces de referencia que falten). */
   blockers: string[];
   voices: VoicePlanItem[];
   /** Turno de cada frase tal como va en el prompt (solo R2V). */
   line_timings?: { line_id: string; start: number; end: number }[];
-  /** QA de la escena: true si la revisión guardada es de otro prompt (el clip cambió); null si no hay revisión. */
-  review_stale?: boolean | null;
 }
 
 /** Cuerpo exacto de una petición a Vulcano (ruta + JSON), con botón de copiar. */

@@ -24,7 +24,6 @@ import type { Job, JobBatch } from "@/lib/types";
 import { getVideoProvider, getImageProvider, getAudioProvider } from "@/lib/providers";
 import { persistAsset } from "@/lib/storage";
 import { extractLastFrame } from "@/lib/frames";
-import { detectHiddenCuts } from "@/lib/hidden-cuts";
 import { applyContinuity } from "@/lib/continuity";
 import { mergeClipsWithFFmpeg } from "@/lib/merge";
 import type { JobsEngineDeps } from "./types";
@@ -251,19 +250,7 @@ function defaultDeps(repo: Repo): JobsEngineDeps {
     getAudioProvider,
     persistAsset,
     extractLastFrame,
-    detectHiddenCuts,
     applyContinuity,
-    autoReviewTake: async (r, seriesId, shotId) => {
-      const { autoTakeReviewMode, reviewAndStoreTake } = await import("@/lib/clip-qa");
-      const graph = await r.getGraph(seriesId);
-      const shot = graph?.shots.find((x) => x.id === shotId);
-      if (!graph || !shot) return null;
-      const mode = autoTakeReviewMode(graph);
-      if (mode === "off") return null;
-      const review = await reviewAndStoreTake({ graph, shot, mode, updateShot: (id, patch) => r.updateShot(id, patch) });
-      if (review) console.log(`[jobs] revisión de toma · plano ${shot.order_index + 1}: ${review.verdict} (${review.findings.length} hallazgo(s), $${(review.cost_usd ?? 0).toFixed(3)})`);
-      return review;
-    },
     mergeClipsWithFFmpeg,
     onBatchCompleted: async (batch) => {
       // Import dinámico: evita un ciclo estático engine.ts ↔ director/auto-events.ts.

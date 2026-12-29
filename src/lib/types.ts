@@ -316,11 +316,6 @@ export interface ProductionSettings {
    */
   narration_mode?: "montage" | "clip" | null;
   /**
-   * Revisión automática de cada toma al terminar (ver `autoTakeReviewMode` en clip-qa.ts): "off" (por
-   * defecto desde v5, 26-12-2026), "vision" o "free" (solo comprobaciones fijas). Con "retake", la escena se para.
-   */
-  auto_take_review?: "vision" | "free" | "off" | null;
-  /**
    * Formato del prompt de vídeo (v5, 26-12-2026): "compact" (por defecto, corto como Buzzy) o "sections"
    * (el de secciones REFERENCES…CONSTRAINTS, más largo). Ver `promptStyleFor` en r2v/compiler.ts.
    */
@@ -626,7 +621,7 @@ export interface StoryNode {
   script_doc?: EpisodeScript | null;
   /** Línea de tiempo de montaje y sonido del episodio (montador). */
   montage?: EpisodeMontage | null;
-  /** Hojas de continuidad por escena (ver `src/lib/scene-continuity.ts`); caché por firma del guion. */
+  /** Hojas de continuidad por escena (datos del QA retirado el 29-12-2026; ya no se escriben). */
   continuity_sheets?: ContinuitySheet[] | null;
   /** Memoria de cada escena (rama v5_memoria): decorado, eje, vestuario, objetos y mano, posiciones de inicio. */
   scene_memories?: SceneMemory[] | null;
@@ -1175,17 +1170,9 @@ export interface Shot {
    * incrusta en postproducción al montar el episodio. Los modelos escriben mal el texto.
    */
   on_screen_text?: string | null;
-  /**
-   * Comprobación de continuidad de ESTE plano "continue" contra el último fotograma REAL del anterior
-   * (la hace el envío con un modelo de visión, ver `src/lib/continuity-check.ts`). `observed_state` es
-   * lo que se ve en ese fotograma (pasa a ser el estado inicial del prompt) y `conflicts`, lo que el
-   * guion de este plano contradice; con contradicciones el envío se bloquea salvo `ignored`.
-   */
+  /** Comprobación de continuidad con el fotograma real (QA retirado el 29-12-2026: dato antiguo, ya no se escribe). */
   continuity_check?: ContinuityCheck | null;
-  /**
-   * QA de la escena (ver `src/lib/scene-qa.ts`): revisión de coherencia del prompt compilado entero por un
-   * modelo de texto antes de generar. Se reutiliza mientras no cambie el prompt (`hash`).
-   */
+  /** Revisión de coherencia del QA de la escena (retirado el 29-12-2026: dato antiguo, ya no se escribe). */
   scene_review?: SceneReview | null;
   reference_audio_urls?: string[] | null;
   // Transición desde el plano anterior al montar: "continue" = empieza en su último fotograma
@@ -1229,12 +1216,9 @@ export interface Shot {
   approved_at?: string | null;
   /** Quién aprobó el clip (login). */
   approved_by?: string | null;
-  /** Revisiones del clip GENERADO (revisión de rodaje), una por toma, la última al final. */
+  /** Revisiones de toma (QA retirado el 29-12-2026: dato antiguo, ya no se escribe). */
   take_reviews?: TakeReview[] | null;
-  /**
-   * Comprobación GRATUITA de cortes escondidos del clip generado (FFmpeg, `lib/hidden-cuts.ts`): segundos
-   * con un salto aislado de imagen, donde el modelo pudo cortar y recomponer la escena. `[]` = continua.
-   */
+  /** Cortes escondidos del clip (QA retirado el 29-12-2026: dato antiguo, ya no se escribe). */
   clip_cut_check?: { clip_url: string; cuts_at: number[]; checked_at: string } | null;
   /** Voz y fondo separados del audio del clip (subtítulos exactos y doblaje; ver `AudioStems`). */
   audio_stems?: AudioStems | null;

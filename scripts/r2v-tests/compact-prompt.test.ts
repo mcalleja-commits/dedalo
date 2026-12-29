@@ -9,8 +9,7 @@ import type { DialogueLine, Shot } from "@/lib/types";
 register("./_alias-loader.mjs", import.meta.url);
 delete process.env.DEDALO_LLM;
 
-const { compileShot, promptStyleFor, COMPACT_PROMPT_MAX_WORDS } = await import("@/lib/r2v/compiler");
-const { buzzyShotWarnings } = await import("@/lib/director/tool-groups/shots");
+const { compileShot, promptStyleFor } = await import("@/lib/r2v/compiler");
 const { makeGraph, makeShot, makeLine, maria, node } = await import("./_fixtures");
 
 const SEEDANCE_WIRO = "seedance_25_vulcano_wiro";
@@ -44,7 +43,7 @@ const compactGraph = (shots: Shot[], lines: DialogueLine[] = []) => {
   const c = compileShot({ graph, node, shot, lines: [line], modelId: SEEDANCE_WIRO });
   const p = c.prompt;
   assert.ok(!/^REFERENCES:/.test(p), "no es el formato de secciones");
-  assert.match(p, /is Maria: the same face, hair, build and outfit\./, "uso claro de la hoja del personaje");
+  assert.match(p, /is Maria: take the whole appearance from this sheet: face, hair, body, outfit, colours and every detail exactly as drawn\./, "uso claro de la hoja del personaje");
   assert.match(p, /is Apiary: the same place, layout and materials/, "uso claro de la hoja del sitio");
   assert.match(p, /never its white background, several views, grid or labels\./, "qué no usar de las hojas, una vez");
   assert.match(p, /^Axis: La cámara al sur de las colmenas; Maria a la izquierda\.$/m, "el eje en una frase, con nombres");
@@ -56,30 +55,7 @@ const compactGraph = (shots: Shot[], lines: DialogueLine[] = []) => {
   assert.match(p, /Spoken in Spanish/);
   assert.match(p, /no music/);
   assert.match(p, /One continuous shot, no cuts\. No on-screen text\./);
-  const words = p.split(/\s+/).length;
-  assert.ok(words < COMPACT_PROMPT_MAX_WORDS, `corto (${words} palabras)`);
-  assert.ok(!c.warnings.some((w) => /palabras \(objetivo/.test(w)), "sin aviso de largo");
   assert.equal((c.payload.reference_images as unknown[]).length, 2, "las referencias viajan igual");
-}
-
-// Sin eje con dos personajes → aviso; prompt largo → aviso.
-{
-  const shot = makeShot({ description: `@maria y @apiary. ${"palabra ".repeat(300)}` });
-  const c = compileShot({ graph: compactGraph([shot]), node, shot, lines: [], modelId: SEEDANCE_WIRO });
-  assert.ok(c.warnings.some((w) => /palabras \(objetivo/.test(w)), "avisa del prompt largo");
-}
-
-// Avisos de plan_shots «como Buzzy».
-{
-  const w = buzzyShotWarnings(
-    { description: "palabra ".repeat(50), camera_motion: "word ".repeat(20), last_frame_context: "x ".repeat(40), characters: ["Maria"] },
-    "Clip 1",
-  );
-  assert.ok(w.some((x) => /descripción de 50 palabras/.test(x)));
-  assert.ok(w.some((x) => /la cámara tiene 20 palabras/.test(x)));
-  assert.ok(w.some((x) => /«así termina» de 40 palabras/.test(x)));
-  assert.ok(w.some((x) => /sin eje/.test(x)));
-  assert.deepEqual(buzzyShotWarnings({ description: "Plano medio de @maria.", axis: "La cámara al sur.", characters: ["Maria"] }, "Clip 1"), []);
 }
 
 console.log("compact-prompt.test.ts OK");

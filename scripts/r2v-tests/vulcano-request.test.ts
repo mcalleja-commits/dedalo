@@ -47,7 +47,7 @@ const SEEDANCE = { provider: "wiroai", model: "bytedance/seedance-2-5-reference"
   assert.deepEqual(preview.body, body);
 }
 
-// 2) Narración sin personaje: con voz por referencia es un freno; con voz del modelo, un aviso.
+// 2) Narración sin personaje: con voz por referencia es un freno; con voz del modelo, no.
 {
   const line = makeLine({ id: "n1", shot_id: "s2", kind: "narration", character_id: null, speaker: "Narrador", text: "Antigua Grecia." });
   const refs = makeShot({ id: "s2", ...SEEDANCE, audio_mode: "references", description: "Vista del mar." });
@@ -56,7 +56,6 @@ const SEEDANCE = { provider: "wiroai", model: "bytedance/seedance-2-5-reference"
   assert.ok(a.blockers.some((b) => /no tiene personaje/.test(b)), "con voz por referencia frena");
   const b = compileShot({ graph: g, node, shot: { ...refs, audio_mode: "model" }, lines: [line], modelId: "seedance_25_vulcano_wiro" });
   assert.ok(!b.blockers.some((x) => /no tiene personaje/.test(x)));
-  assert.ok(b.warnings.some((w) => /no tiene personaje/.test(w)), "con voz del modelo solo avisa");
 }
 
 // 3) Voz por referencia que falta (voiceCheck) → freno.

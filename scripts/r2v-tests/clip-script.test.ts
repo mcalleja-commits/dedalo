@@ -22,9 +22,9 @@ const shot = makeShot({
   on_screen_text: null,
 });
 const lines = [
-  makeLine({ id: "l1", order_index: 0, character_id: maria.id, speaker: "Maria", text: "Mira cuánta miel." }),
-  makeLine({ id: "l2", order_index: 1, character_id: beekeeper.id, speaker: "Beekeeper", text: "Ha sido un buen año.", direction: "orgulloso", audio_url: "https://x/a.mp3" }),
-  makeLine({ id: "l3", order_index: 2, kind: "narration", character_id: narrador.id, speaker: "Narrador", text: "Y así empezó todo." }),
+  makeLine({ id: "l1", order_index: 0, beat_index: 0, character_id: maria.id, speaker: "Maria", text: "Mira cuánta miel." }),
+  makeLine({ id: "l2", order_index: 1, beat_index: 1, character_id: beekeeper.id, speaker: "Beekeeper", text: "Ha sido un buen año.", direction: "orgulloso", audio_url: "https://x/a.mp3" }),
+  makeLine({ id: "l3", order_index: 2, beat_index: 1, kind: "narration", character_id: narrador.id, speaker: "Narrador", text: "Y así empezó todo." }),
 ];
 const timings = [
   { line_id: "l1", start: 0.3, end: 2 },

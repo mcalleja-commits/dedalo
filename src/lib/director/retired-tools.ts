@@ -8,6 +8,10 @@
  * en el mismo turno en vez de quedarse en el error.
  */
 export const RETIRED_TOOLS: Record<string, string> = {
+  // QA retirado el 29-12-2026 (se rehará más adelante).
+  review_shots: "ya no existe: el QA de la escena se retiró. Antes de generar solo se comprueban los bloqueos de envío (hojas, voces, fotogramas).",
+  review_scene_continuity: "ya no existe: el QA de la escena se retiró.",
+  review_take: "ya no existe: la revisión de tomas se retiró. Revisa el clip con el usuario.",
   generate_character_voice:
     "ya no existe. Usa design_character_voice (devuelve 3 muestras temporales, gratis y sin confirmar coste) " +
     "y, cuando el usuario elija, choose_character_voice (la sube a S3 de forma permanente).",

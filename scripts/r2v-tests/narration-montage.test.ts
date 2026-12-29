@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 register("./_alias-loader.mjs", import.meta.url);
 
 const { compileShot } = await import("@/lib/r2v/compiler");
-const { qaShot } = await import("@/lib/scene-qa");
 const { makeShot, makeGraph, makeLine, narrador, maria } = await import("./_fixtures");
 
 // Test 1: con narration_mode "montage", las líneas de narración NO van en el prompt del clip.
@@ -90,25 +89,3 @@ console.log("narration-montage: narration_mode sin definir (por defecto montage)
   console.log("narration-montage: narration_mode 'clip' (sin filtrado) OK");
 }
 
-// Test 4: qaShot con narration_mode "montage": no debe avisar por falta de VOICE-OVER.
-// El revisor de coherencia recibe el prompt ya compilado (sin la narración) y el contexto que dice que va en montaje.
-// Si el revisor está bien hecho, no avisará por falta de VOICE-OVER cuando narration_mode es "montage".
-// Este test es más difícil de hacer sin llamar al LLM real, pero al menos podemos comprobar que el contexto
-// que se le pasa al revisor incluye la nota de narration_mode.
-{
-  const graph = makeGraph();
-  graph.series.production_settings = { provider: "grok", model: "grok-imagine-video-1.5", resolution: "720p", aspect_ratio: "9:16", soundtrack: { enabled: false }, narration_mode: "montage" };
-  const node = graph.nodes[0];
-  const shot = makeShot({ id: "shot_4", duration_seconds: 8, description: "@maria camina por @apiary." });
-  const lines = [
-    makeLine({ id: "line_4", shot_id: "shot_4", character_id: narrador.id, kind: "narration", text: "Esta narración va en el montaje.", order_index: 0 }),
-  ];
-  graph.shots = [shot];
-  graph.lines = lines;
-
-  // qaShot sin updateShot ni LLM real (modo "saved") no llama al revisor, pero podemos comprobar que
-  // compileForQA devuelve un prompt sin la narración.
-  const qa = await qaShot({ graph, shot, review: "saved" });
-  assert.ok(!qa.prompt.includes("Esta narración va en el montaje"), "el prompt del QA no debe incluir la narración con narration_mode 'montage'");
-  console.log("narration-montage: qaShot con narration_mode 'montage' (prompt sin narración) OK");
-}

@@ -164,7 +164,7 @@ export function ShotEditor({ shot }: { shot: Shot }) {
     const t = setTimeout(() => void fetchPreview(), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPreview lee estos mismos valores
-  }, [provider, model, audioMode, resolution, aspectRatio, durationSeconds, effectiveMode, shot.start_frame_url, shot.end_frame_url, shot.description, shot.timeline, shot.scene_review, graph.lines, graph.characters]);
+  }, [provider, model, audioMode, resolution, aspectRatio, durationSeconds, effectiveMode, shot.start_frame_url, shot.end_frame_url, shot.description, shot.timeline, graph.lines, graph.characters]);
 
   // Último job con debug de envío real guardado (cualquier estado).
   const lastDebugJob = useMemo(
@@ -211,7 +211,7 @@ export function ShotEditor({ shot }: { shot: Shot }) {
 
   // Genera con la MISMA tool que el Director (generate_shot): guarda antes los ajustes y deja que
   // `runTool` enseñe el diálogo (coste, avisos u opciones, p. ej. una cadena «continue» sin el anterior).
-  // Mientras se comprueba (QA de la escena: 20-40 s si cambió) el botón responde, y si algo frena, se enseña.
+  // Mientras se comprueba el botón responde, y si algo frena (bloqueos de envío), se enseña.
   const [checking, setChecking] = useState(false);
   const [genNotice, setGenNotice] = useState<string | null>(null);
   const generate = async (regenerate: boolean) => {
@@ -596,8 +596,6 @@ export function ShotEditor({ shot }: { shot: Shot }) {
                 graph={graph}
                 lines={shotLines}
                 timings={preview?.line_timings ?? []}
-                warnings={preview?.warnings ?? []}
-                reviewStale={preview?.review_stale ?? null}
                 prevShot={prevShot}
                 clipNumber={clipNumber}
               />

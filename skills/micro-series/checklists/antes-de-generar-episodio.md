@@ -78,12 +78,11 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
       efecto lo deja cambiado: el tramo dice que pasa y el «así termina» describe el rasgo normal.
 - [ ] El último clip es el cliffhanger.
 
-## QA de la escena
+## Antes de enviar
 
-- [ ] `review_shots` del episodio sin **bloqueos** (ver `references/15-qa-escena.md`). Cada bloqueo se ha
-      enseñado al usuario con su arreglo y se ha corregido (`update_shot` + `review_shots`), o el usuario
-      ha decidido generar igualmente (`ignore_review_blockers` / `ignore_scene_qa`).
-- [ ] Los **avisos** del QA se han contado al usuario (no frenan, pero los decide él).
+- [ ] Ningún clip con **bloqueos de envío** (`send_blockers`: falta una hoja, una voz o un fotograma). No
+      hay QA de la escena (retirado el 29-12-2026): el repaso es el «Repaso de coherencia» de
+      `references/09-planificacion-clips.md`, hecho al escribir cada clip.
 - [ ] Ninguna frase sin personaje: la narración la dice el **narrador**, creado como personaje con su voz.
 
 ## Coste

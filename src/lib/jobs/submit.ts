@@ -23,8 +23,7 @@ import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-refe
 import { canSendFirstFrameInRefs, effectiveFirstFrameMode, findR2VEntryByNativeModel, resolveEntryForTransport, type FirstFrameMode, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
 import { firstFrameFallbackPatch } from "./first-frame-fallback";
-import { continuityBlockMessage, cutContinuityFrame, ensureContinuityCheck, startStateFor } from "@/lib/continuity-check";
-import { autoTakeReviewMode, sceneStopFor } from "@/lib/clip-qa";
+import { cutContinuityFrame, startStateFor } from "@/lib/continuity-check";
 
 /** `modelId` (el modelo NATIVO efectivo del plano, ver `resolveR2VPayload`) solo se usa para vídeo. */
 async function providerFor(providers: ProviderGetters, job: Job, modelId?: string) {
@@ -504,48 +503,13 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
       ),
     );
   }
-  // Escena parada: el plano anterior no pasó la revisión automática de su toma (ver `sceneStopFor`).
-  if (autoTakeReviewMode(graph) !== "off") {
-    const stop = sceneStopFor(shot, graph);
-    if (stop) {
-      return {
-        payload,
-        debug: { transport: r2vEntry.transport, model: job.model ?? null, provider: job.provider ?? null, blockers: [stop] },
-        blockedMessage: stop,
-      };
-    }
-  }
   // Memoria de escena: un corte (o el primer plano de la escena) NO usa el último fotograma del anterior.
   const fromMemory = composesFromMemory(graph, shot);
   const previousFrame = fromMemory ? null : previousShotLastFrame(shot, graph);
-  // "continue" con el último fotograma real del anterior: se comprueba que el guion de este clip no lo
-  // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
-  // v5 (26-12-2026, como Buzzy): en un CORTE ya no se comprueba con LLM ni se bloquea (un corte a otro ángulo
-  // enseña lo que el fotograma anterior no veía: falsos bloqueos en la prueba de modelo); el fotograma sigue
-  // viajando como referencia (`cutContinuityFrame`). Solo un "continue", que arranca en ese fotograma.
-  const stateFrame = previousFrame ?? null;
-  let continuity = null as Awaited<ReturnType<typeof ensureContinuityCheck>>;
-  if (!firstLast && stateFrame) {
-    continuity = await ensureContinuityCheck({ graph, shot, lines, frameUrl: stateFrame, updateShot: (id, patch) => repo.updateShot(id, patch) });
-    if (continuity) {
-      shot.continuity_check = continuity;
-      if (continuity.conflicts.length > 0 && !continuity.ignored) {
-        const msg = continuityBlockMessage(continuity);
-        return {
-          payload,
-          debug: { transport: r2vEntry.transport, model: job.model ?? null, provider: job.provider ?? null, continuity, blockers: [msg] },
-          blockedMessage: msg,
-        };
-      }
-    }
-  }
   const startState = firstLast ? null : startStateFor(shot, graph);
-  // Corte en la misma escena con el fotograma real del anterior como referencia (si está activado): lo que el
-  // verificador vio en ESE fotograma va con él.
+  // Corte en la misma escena con el fotograma real del anterior como referencia (si está activado).
   const cutRef = firstLast || sceneMemoryFor(graph, shot) ? null : cutContinuityFrame(shot, graph);
-  const cutFrame = cutRef
-    ? { url: cutRef.url, observed: continuity && continuity.mode === "cut" && continuity.frame_url === cutRef.url ? continuity.observed_state : null }
-    : null;
+  const cutFrame = cutRef ? { url: cutRef.url, observed: null } : null;
   const compiled = compileShot({ graph, node, shot, lines, modelId: r2vEntry.id, previousShotLastFrameUrl: previousFrame, firstLast, startState, cutFrame });
   const frames = firstLast ? firstLastFrames(shot, payload, previousFrame) : null;
   const frameBlockers =
@@ -564,7 +528,6 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
         model: job.model ?? null,
         provider: job.provider ?? null,
         prompt: compiled.prompt,
-        warnings: compiled.warnings,
         blockers,
       },
       blockedMessage: blockers.join("; "),
@@ -583,10 +546,8 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
     params,
     refs: compiled.refs,
     alias_map: compiled.aliasMap,
-    warnings: compiled.warnings,
     ...(startState ? { start_state: startState } : {}),
     ...(cutFrame ? { continuity_frame: cutFrame } : {}),
-    ...(continuity ? { continuity } : {}),
     ...(frames ? { mode: "first_last", start_frame: frames.start, end_frame: frames.end } : { mode: "r2v" }),
     ...(typeof finalPayload.first_frame_mode === "string"
       ? {

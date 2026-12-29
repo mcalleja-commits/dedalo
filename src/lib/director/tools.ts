@@ -17,7 +17,6 @@ import { COVER_TOOLS } from "./tool-groups/cover";
 import { SHOT_TOOLS } from "./tool-groups/shots";
 import { DUB_TOOLS } from "./tool-groups/dub";
 import { LOCALIZATION_TOOLS } from "./tool-groups/localization";
-import { TAKE_TOOLS } from "./tool-groups/takes";
 import { MUSIC_TOOLS } from "./tool-groups/music";
 import { MONTAGE_TOOLS } from "./tool-groups/montage";
 import { SHARE_TOOLS } from "./tool-groups/share";
@@ -41,7 +40,6 @@ export const TOOLS: ToolDef[] = [
   ...PRODUCTION_TOOLS,
   ...COVER_TOOLS,
   ...SHOT_TOOLS,
-  ...TAKE_TOOLS,
   ...MUSIC_TOOLS,
   ...MONTAGE_TOOLS,
   ...DUB_TOOLS,

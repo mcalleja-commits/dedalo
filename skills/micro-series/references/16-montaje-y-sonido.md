@@ -28,7 +28,7 @@ El montaje es el último paso antes de entregar el episodio. Hasta ahora, los cl
 ## Flujo de trabajo
 
 1. **Generar el guion estructurado** (`write_episode_script`): escenas con beats, diálogos, música y ambiente por escena. Aprobarlo.
-2. **Planificar planos** (`plan_shots`) desde el guion. Revisar (`review_shots`).
+2. **Planificar planos** (`plan_shots`) desde el guion y repasarlos con el usuario.
 3. **Generar clips** (`generate_episode`): rodaje.
 4. **Construir el montaje** (`build_montage`): crea el timeline por defecto desde los planos generados. Rótulos, subtítulos, narración, ambiente y música (sin assets aún).
 5. **Generar assets de audio** (el agente de música): narración TTS, ambientes (sound_effects), música (Eleven Music por cue).

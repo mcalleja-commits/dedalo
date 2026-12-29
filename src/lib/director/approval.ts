@@ -7,10 +7,8 @@
  * (`/api/series/[id]/tools/[name]`): ambos caminos ejecutan la MISMA tool y deben aplicar el mismo
  * reset de aprobación tras una mutación.
  *
- * NO incluye `review_take` (solo guarda la revisión de una toma ya rodada), ni el kit musical ni el
- * montaje (`approve_music_kit`, `update_music_kit`, `build_montage`, `update_montage`): no cambian los
- * planos aprobados. Estaban en la lista y cada revisión de toma desaprobaba el storyboard a mitad de
- * rodaje, bloqueando las repeticiones (21-12-2026).
+ * NO incluye el kit musical ni el montaje (`approve_music_kit`, `update_music_kit`, `build_montage`,
+ * `update_montage`): no cambian los planos aprobados.
  *
  * NO incluye tools de solo lectura/consulta (get_*, list_*, check_*, estimate_production_cost), ni
  * `generate_shot`/`generate_episode` (comprueban la aprobación, no la tocan), ni `approve_storyboard`
