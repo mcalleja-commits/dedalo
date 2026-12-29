@@ -185,6 +185,13 @@ una escena una frase se oye **a través de un aparato o de una pared**, márcala
   voz del otro lado. Si el que vemos es el que escucha, la frase del otro va con efecto.
 - En el **clip**, el compilador pide ese sonido solo para esa frase. En la **voz en off** del montaje, el
   render aplica un filtro de radio/teléfono a esa pista al montar.
+- **Quien habla por radio y no sale en cuadro** (el compañero de escuadrilla, la torre): su frase va en
+  `lines` como voz en off (`kind: "narration"`, su personaje, `voice_fx: "radio"`) y con **`beat`**: el
+  plano de `timeline` (0 = el primero) en el que se oye. Elige un plano en el que nadie hable en cuadro y
+  respeta el orden de la conversación: si Jack contesta en el plano 2, el aviso de la radio va en el 1. El
+  montaje la coloca dentro de ese plano; sin `beat`, la pone en los planos callados del clip, en orden.
+  Ejemplo: `lines: [{kind: "narration", character: "Tommy Brooks", text: "¡Callahan, dos cazas en las
+  seis!", voice_fx: "radio", beat: 0}]` y la respuesta de Jack en `timeline[1].dialogue`.
 - Nunca pongas el efecto en la ficha ni en `voice_prompt` del personaje (ver `03-personajes.md`).
 - El usuario también puede cambiarlo en el detalle del clip («Cómo se oye»). En una frase del clip, el
   clip queda para rehacer; en una voz en off, basta con volver a montar.

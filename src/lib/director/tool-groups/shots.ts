@@ -31,6 +31,15 @@ const LINE_SCHEMA = z.object({
   character: z.string().optional().describe("nombre exacto del personaje que habla (vacío en narración)"),
   text: z.string(),
   voice_fx: z.enum(VOICE_FX).optional().describe("Solo si en la historia esta frase se oye A TRAVÉS de un aparato o de una pared: radio, phone (teléfono), walkie, megaphone, intercom, muffled (a través de una pared o puerta). Es de la FRASE: la voz del personaje sigue siendo la suya y limpia. Omítelo en una frase normal."),
+  beat: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      "Voz en off de una escena montada: plano de `timeline` (0 = el primero) en el que se OYE la frase; el montaje la coloca " +
+        "dentro de ese plano. Elige un plano en el que nadie hable en cuadro (la voz por radio no se pisa con el diálogo del clip).",
+    ),
 });
 
 /** Frase de diálogo dentro de un plano de la línea de tiempo (28-12-2026: el diálogo se escribe en su plano). */
@@ -265,7 +274,7 @@ function clipLines(spoken: PlacedLine[], lines: z.infer<typeof LINE_SCHEMA>[] | 
   const inBeats = new Set(spoken.map((l) => speechKey(l.text)));
   const rest: PlacedLine[] = (lines ?? [])
     .filter((l) => !(l.kind === "dialogue" && inBeats.has(speechKey(l.text))))
-    .map((l) => ({ ...l, beat_index: null }));
+    .map(({ beat, ...l }) => ({ ...l, beat_index: typeof beat === "number" ? beat : null }));
   return [...spoken, ...rest];
 }
 
@@ -921,7 +930,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         .map((l) => ({ kind: "dialogue", character: l.speaker, text: l.text, voice_fx: l.voice_fx ?? undefined, beat_index: l.beat_index ?? null }));
       const keptNarration = existingLines
         .filter((l) => l.kind === "narration")
-        .map((l) => ({ kind: "narration" as const, character: l.speaker ?? undefined, text: l.text, voice_fx: l.voice_fx ?? undefined }));
+        .map((l) => ({ kind: "narration" as const, character: l.speaker ?? undefined, text: l.text, voice_fx: l.voice_fx ?? undefined, beat: l.beat_index ?? undefined }));
       const newLines: PlacedLine[] = !rebuildLines
         ? []
         : timelineSpoken

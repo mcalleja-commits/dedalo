@@ -182,7 +182,7 @@ de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
 | `timeline[].shot` | El encuadre **en inglés**, ≤ 10 palabras: tamaño, ángulo y cámara. Puede llevar `@alias` («Close-up of @bibo, static») |
 | `timeline[].action` | Lo que pasa en ese plano, ≤ 15 palabras en español con `@alias`: un gesto, una mirada, una reacción, con 1-2 personajes como mucho. Sin la frase (va en `dialogue`) |
 | `timeline[].dialogue` | **Lo que se dice en ese plano**, literal y en orden: `[{character: "Bibo", text: "¿Tiene arreglo, Elian?…"}]`. Toda frase de diálogo del clip va en el plano donde se oye; el compilador la escribe ahí (`Bibo says: "…"`) |
-| `lines` | Solo la **voz en off** (la pone el montaje). El diálogo no va aquí: va en el `dialogue` de su plano |
+| `lines` | Solo la **voz en off** (la pone el montaje), cada frase con `beat`: el plano en el que se oye, uno en el que nadie hable en cuadro (la radio de quien no sale, ver `14-dialogo-y-voz.md` 5b). El diálogo no va aquí: va en el `dialogue` de su plano |
 | `duration_seconds` | La suma de los planos, ≤ 15 s |
 | `camera_motion` | **No se usa** (se ignora): la cámara de cada plano va en su `shot` |
 | `characters` / `props` / `wardrobe` / `location` | Todos los que salen en algún plano del clip, como siempre |

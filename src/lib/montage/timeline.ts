@@ -326,29 +326,48 @@ function assignLineTimestamps(
     const shotTime = clipTimestamps.get(shot.id);
     if (!shotTime) continue;
 
+    // Cada frase con plano asignado (`beat_index`, 30-12-2026) va DENTRO de ese plano del clip: la voz por
+    // radio de quien no sale en cuadro no se pisa con el diálogo del clip. Las frases de un mismo plano se
+    // reparten su tramo por palabras; las que no tienen plano, el clip entero (lo de siempre).
     const shotDuration = shotTime.to - shotTime.from;
-    const totalWords = shotLines.reduce((sum, l) => sum + l.text.split(/\s+/).length, 0);
-
-    if (totalWords === 0) continue;
-
-    let offset = 0;
-    for (const line of shotLines) {
-      const words = line.text.split(/\s+/).length;
-      const duration = (words / totalWords) * shotDuration;
-
-      result.push({
-        line_id: line.id,
-        shot_id: shot.id,
-        speaker: line.speaker ?? "desconocido",
-        text: line.text,
-        kind: line.kind,
-        from: shotTime.from + offset,
-        to: shotTime.from + offset + duration,
-      });
-
-      offset += duration;
+    const beats = shot.timeline ?? [];
+    const planned = beats.length ? beats[beats.length - 1].to : shot.duration_seconds || shotDuration;
+    const scale = planned > 0 ? shotDuration / planned : 1;
+    const groups = new Map<number, DialogueLine[]>();
+    // Red de seguridad: una voz en off SIN plano en un clip cuyo diálogo sí lo tiene (la añadió el planificador
+    // desde el guion, o el Director no puso `beat`) va a los planos donde nadie habla en cuadro, en orden, en
+    // vez de repartirse por todo el clip encima del diálogo. Sin planos callados, el clip entero (lo de antes).
+    const placed = new Set(shotLines.filter((l) => typeof l.beat_index === "number").map((l) => l.beat_index as number));
+    // `placed` incluye el diálogo en cuadro (cada frase lleva el plano en el que se dice) y las voces en off ya colocadas.
+    const quiet = placed.size && beats.length ? beats.map((_, k) => k).filter((k) => !placed.has(k)) : [];
+    let nextQuiet = 0;
+    for (const l of [...shotLines].sort((a, b) => a.order_index - b.order_index)) {
+      let j = typeof l.beat_index === "number" && beats.length ? Math.min(Math.max(0, l.beat_index), beats.length - 1) : -1;
+      if (j < 0 && l.kind === "narration" && quiet.length) j = quiet[Math.min(nextQuiet++, quiet.length - 1)];
+      groups.set(j, [...(groups.get(j) ?? []), l]);
+    }
+    for (const [j, group] of groups) {
+      const from = j >= 0 ? shotTime.from + beats[j].from * scale : shotTime.from;
+      const span = j >= 0 ? (beats[j].to - beats[j].from) * scale : shotDuration;
+      const totalWords = group.reduce((sum, l) => sum + l.text.split(/\s+/).length, 0);
+      if (totalWords === 0) continue;
+      let offset = 0;
+      for (const line of group) {
+        const duration = (line.text.split(/\s+/).length / totalWords) * span;
+        result.push({
+          line_id: line.id,
+          shot_id: shot.id,
+          speaker: line.speaker ?? "desconocido",
+          text: line.text,
+          kind: line.kind,
+          from: from + offset,
+          to: from + offset + duration,
+        });
+        offset += duration;
+      }
     }
   }
+  result.sort((a, b) => a.from - b.from);
 
   return result;
 }

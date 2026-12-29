@@ -49,6 +49,11 @@ const ALLOWED_TOOLS = new Set([
   // muestras de voz (gratis, nunca se guardan en ElevenLabs; el botón de la ficha sigue yendo por el
   // Director) y proponer el kit musical (~0,015 $ de LLM; se aprueba aparte con approve_music_kit).
   "design_character_voice", "propose_music_kit",
+  // Rehacer la estructura de una serie desde fuera del chat (29-12-2026, «Fuera de su tiempo»): episodios,
+  // decisiones, biblia y guion estructurado. Todas gratis: solo texto y estructura.
+  "create_episode", "update_episode", "delete_episode", "add_choice", "link_scene", "delete_choice",
+  "update_series", "update_series_script", "set_episode_plan", "write_episode_script", "update_script_scene",
+  "compose_scene_from_shots", "write_scene",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {
