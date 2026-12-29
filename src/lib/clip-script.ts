@@ -9,7 +9,7 @@
  *   ESCENA
  *   Plano medio de @castor y @ofion bajo la parra de @patio…
  *
- *   [0–4 s] @castor se despierta de golpe y dice, moviendo los labios, que ha soñado algo
+ *   [0–4 s] @castor se despierta de golpe, moviendo los labios
  *   CÁSTOR: ¡Soñé que era Campeón!
  *   [4–7,5 s] @ofion contesta sin levantar la vista
  *   OFIÓN (seco): Sigue soñando.
@@ -24,7 +24,8 @@
  *
  * Una frase es «NOMBRE: texto» o «NOMBRE (dirección): texto» si NOMBRE es un personaje de la serie (por
  * nombre o @alias, sin importar mayúsculas ni acentos). Un nombre en MAYÚSCULAS que no es de la serie es
- * un error (no se guarda nada). El segundo de cada frase no se escribe: lo calcula el compilador.
+ * un error (no se guarda nada). La frase escrita debajo de un tramo se dice en ESE plano (`beat_index`, 28-12-2026):
+ * el compilador la escribe ahí, tal cual. El segundo de cada frase no se escribe: lo calcula el compilador.
  */
 import type { Character, DialogueLine, LineKind, SeriesGraph, Shot, ShotBeat } from "@/lib/types";
 
@@ -36,6 +37,8 @@ export interface ParsedLine {
   kind: LineKind;
   direction: string | null;
   text: string;
+  /** Plano (tramo) bajo el que está escrita la frase; null = en ESCENA, sin plano. */
+  beat_index: number | null;
 }
 
 export interface ParsedClipScript {
@@ -76,11 +79,15 @@ function lineToText(l: DialogueLine, graph: SeriesGraph): string {
   return `${name}${tags.length ? ` (${tags.join(", ")})` : ""}: ${l.text.trim()}`;
 }
 
-/** Índice del tramo en que empieza cada frase (por su turno del compilador); -1 = sin tramo. */
+/** Índice del tramo de cada frase: el guardado (`beat_index`) o, en frases antiguas, el de su turno; -1 = sin tramo. */
 export function beatIndexByLine(lines: DialogueLine[], beats: ShotBeat[], timings: Timing[]): Map<string, number> {
   const by = new Map(timings.map((t) => [t.line_id, t]));
   const out = new Map<string, number>();
   for (const l of lines) {
+    if (typeof l.beat_index === "number" && beats.length) {
+      out.set(l.id, Math.min(Math.max(0, l.beat_index), beats.length - 1));
+      continue;
+    }
     const t = by.get(l.id);
     out.set(l.id, t ? beats.findIndex((b, i) => t.start >= b.from && (t.start < b.to || i === beats.length - 1)) : -1);
   }
@@ -143,6 +150,8 @@ export function parseClipScript(text: string, graph: SeriesGraph, durationSecond
   const onScreen: string[] = [];
   const beats: ShotBeat[] = [];
   const lines: ParsedLine[] = [];
+  /** Tramo bajo el que se escribió cada frase (por objeto: los tramos se ordenan al final). */
+  const lineBeat = new Map<ParsedLine, ShotBeat | null>();
   let section: Section = "scene";
   let inBeat = false;
 
@@ -177,13 +186,16 @@ export function parseClipScript(text: string, graph: SeriesGraph, durationSecond
         const direction = tags.filter((t) => !VO_TOKEN.test(t)).join(", ") || null;
         const textOut = unquote(lm[3]);
         if (textOut) {
-          lines.push({
+          const pl: ParsedLine = {
             character_id: who.character?.id ?? null,
             speaker: who.character?.name ?? "Narrador",
             kind: vo ? "narration" : "dialogue",
             direction,
             text: textOut,
-          });
+            beat_index: null,
+          };
+          lines.push(pl);
+          lineBeat.set(pl, inBeat ? beats[beats.length - 1] : null);
           continue;
         }
       } else if (/^[A-ZÁÉÍÓÚÑÜ][A-ZÁÉÍÓÚÑÜ .'-]*$/.test(lm[1].trim())) {
@@ -203,6 +215,10 @@ export function parseClipScript(text: string, graph: SeriesGraph, durationSecond
 
   const block = (rows: string[]) => rows.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const ordered = beats.slice().sort((a, b) => a.from - b.from);
+  for (const l of lines) {
+    const b = lineBeat.get(l);
+    l.beat_index = b ? ordered.indexOf(b) : null;
+  }
   for (let i = 1; i < ordered.length; i++) {
     if (ordered[i].from < ordered[i - 1].to - 0.05) {
       errors.push(`Los tramos ${fmtSecs(ordered[i - 1].from)}–${fmtSecs(ordered[i - 1].to)} s y ${fmtSecs(ordered[i].from)}–${fmtSecs(ordered[i].to)} s se pisan.`);
@@ -254,6 +270,7 @@ export function planLineChanges(existing: DialogueLine[], parsed: ParsedLine[]):
       kind: p.kind,
       direction: p.direction,
       text: p.text,
+      beat_index: p.beat_index,
     };
     const e = match[i];
     if (!e) {

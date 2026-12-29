@@ -66,7 +66,7 @@ Pásala completa antes de pedir aprobación de gasto para un episodio. Si algo f
 - [ ] El primer episodio abre con clips de establecimiento y voz en off; el rótulo va en
       `on_screen_text`, nunca en la descripción.
 - [ ] Cada clip tiene `timeline` (2-4 tramos que cubren su duración, sin diálogo) y el último tramo acaba
-      en su «así termina»; el tramo en que alguien habla lo dice con un verbo («@x le contesta»), sin la frase.
+      en su «así termina»; cada frase va literal en el `dialogue` del tramo donde se dice (nunca en `action`).
 - [ ] Cada clip tiene `sound` (ambiente y efectos) y ninguno pide música: la música va en el montaje.
 - [ ] Ninguna descripción lleva segundos, sonido, rótulos ni movimientos de cámara.
 - [ ] Cada descripción compone en capas (primer término, medio, fondo), dice hacia dónde mira cada

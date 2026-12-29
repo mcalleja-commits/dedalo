@@ -23,6 +23,12 @@ import { buildReferenceItems, checkVoiceReferences, splitWarnings, withShotLocat
 import { languagePhraseForCode } from "@/lib/r2v/language";
 import { hasFreshReference } from "@/lib/voice-reference";
 import type { StartState } from "@/lib/continuity-check";
+import {
+  PROP_SHEET_APPEARANCE, SHEET_APPEARANCE, aliasesToNames, characterHeightM, heightsSentence, memoryAxis, memoryCharacter, memoryCharacterLine, memoryFraming, memoryPropAliases,
+  memoryPropLine, memoryPropsOnScreen, memorySetLine, memoryStartText, sceneMemoryFor, sceneStateAt,
+  sceneStateEndLines, sceneStateStartBlock,
+} from "@/lib/scene-memory";
+import type { SceneMemory } from "@/lib/types";
 
 export interface CompiledShot {
   prompt: string;
@@ -437,8 +443,33 @@ export function compileShot(opts: {
     shot.clip_kind === "scene"
       ? [shot.description ?? "", ...(shot.timeline ?? []).flatMap((b) => [b.shot ?? "", b.action])].join("\n")
       : (shot.description ?? "");
-  const mentions = withShotLocation(graph, shot, extractMentions(mentionText));
+  // Memoria de la escena (plano a plano): viajan TODOS los personajes en cuadro (los fija el plano, igual que
+  // en su fotograma de partida) y los objetos que llevan según la memoria, aunque la descripción no los nombre.
+  const memory = firstLast ? null : sceneMemoryFor(graph, shot);
+  const baseMentions = extractMentions(mentionText);
+  if (memory) {
+    const has = (a: string) => baseMentions.some((m) => m.toLowerCase() === a);
+    for (const id of shot.character_ids ?? []) {
+      const c = graph.characters.find((x) => x.id === id);
+      const a = c && c.kind !== "narrator" ? c.alias?.toLowerCase() : null;
+      if (a && !has(a)) baseMentions.push(a);
+    }
+    for (const a of memoryPropAliases(graph, memory, shot)) if (!has(a)) baseMentions.push(a);
+    // El decorado viaja siempre (el plató de la escena o la hoja de su localización), aunque no se nombre.
+    const locId = shot.location_id ?? opts.node.location_id ?? null;
+    const locAlias = locId ? graph.locations.find((l) => l.id === locId)?.alias?.toLowerCase() : null;
+    if (locAlias && !has(locAlias)) {
+      const firstProp = baseMentions.findIndex((m) => graph.props.some((p) => p.alias?.toLowerCase() === m.toLowerCase()));
+      baseMentions.splice(firstProp >= 0 ? firstProp : baseMentions.length, 0, locAlias);
+    }
+  }
+  const mentions = withShotLocation(graph, shot, baseMentions);
   const built = buildReferenceItems(graph, shot, mentions, imageRule, tagStart);
+  // El plató simplificado de la escena sustituye a la hoja de la localización (misma etiqueta, otra imagen).
+  if (memory?.set_image_url) {
+    const loc = built.items.find((r) => r.kind === "location" && r.url);
+    if (loc) loc.url = memory.set_image_url;
+  }
   // Start & end frame: solo los dos fotogramas (`image` + `last_frame`) y las voces; ninguna imagen de
   // referencia (fichas, localización, objetos). Los @alias quedan como nombres en el prompt y la falta de
   // una ficha no bloquea: el aspecto lo fijan los dos fotogramas.
@@ -446,12 +477,12 @@ export function compileShot(opts: {
   const refWarnings = firstLast ? { blockers: [], warnings: [] } : splitWarnings(built.warnings);
 
   const aliasMap: Record<string, string> = {};
-  for (const r of refs) if (r.alias && r.tag) aliasMap[r.alias] = r.tag;
+  for (const r of refs) if (r.alias && r.tag && r.phase !== "after") aliasMap[r.alias] = r.tag;
 
   // Fotograma del plano anterior (corte en la misma escena): última imagen, con su etiqueta.
   const cutFrameWarnings: string[] = [];
   let cutFrame: { url: string; tag: string; observed: string | null } | null = null;
-  if (!firstLast && opts.cutFrame?.url && (shot.transition ?? "continue") !== "continue") {
+  if (!firstLast && !memory && opts.cutFrame?.url && (shot.transition ?? "continue") !== "continue") {
     const used = refs.filter((r) => r.tag && r.url).length;
     if (imageRule.max && used + 1 > imageRule.max) {
       cutFrameWarnings.push(`No cabe el fotograma del plano anterior como referencia de continuidad: el modelo admite ${imageRule.max} imágenes y ya van ${used}.`);
@@ -512,15 +543,16 @@ export function compileShot(opts: {
     );
   }
 
-  const builder = clipKindFor(shot) === "scene" ? buildScenePrompt : promptStyleFor(graph.series) === "compact" ? buildCompactPrompt : buildPrompt;
+  const builder = clipKindFor(shot) === "scene" ? buildScenePrompt : memory ? buildCompactPrompt : promptStyleFor(graph.series) === "compact" ? buildCompactPrompt : buildPrompt;
   const { prompt, warnings: promptWarnings, timings } = builder({
     graph, shot, lines: orderedLines, refs, speakers, useVoiceRefs, audioRule: model.audio, firstLast,
     hasInputFrame: !!previousShotLastFrameUrl, startState: firstLast ? null : (startState ?? null), cutFrame,
     frameTaggedBySubmit: frameTaggedBySubmit(model, !!previousShotLastFrameUrl && !hasFirstFrame, refs.filter((r) => r.tag && r.url).length),
+    memory,
   });
   promptWarnings.push(...cutFrameWarnings);
   if (clipKindFor(shot) === "scene" && !firstLast) {
-    const tooLong = scenePromptLengthBlocker(shot, prompt);
+    const tooLong = scenePromptLengthBlocker(shot, prompt, memory ? SCENE_MEMORY_PROMPT_MAX_WORDS : SCENE_PROMPT_MAX_WORDS);
     if (tooLong) blockers.push(tooLong);
   }
   // Ratio y resolución EFECTIVOS (plano → ajustes de producción → serie), como el job y el coste. Sin
@@ -567,12 +599,34 @@ function mentionAt(text: string, c: Character): number {
   return hits.length ? Math.min(...hits) : -1;
 }
 
+/** Preposición justo antes de una mención: ese personaje es complemento («junto a @elian», «hacia @voss»), no quien habla. */
+const OBJECT_BEFORE = /\b(a|al|de|del|con|hacia|para|ante|sobre|contra|tras|entre|por|to|at|with|of|toward|towards|from|behind)\s*$/i;
+
+/** Última mención de un personaje como SUJETO (no tras una preposición) en un texto; -1 si no la hay. */
+function lastMentionAt(text: string, c: Character): number {
+  const t = text.toLowerCase();
+  let best = -1;
+  for (const needle of [c.alias ? `@${c.alias.toLowerCase()}` : null, c.name.toLowerCase()]) {
+    if (!needle) continue;
+    for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + 1)) {
+      if (i > best && !OBJECT_BEFORE.test(t.slice(Math.max(0, i - 12), i))) best = i;
+    }
+  }
+  return best;
+}
+
 /** Verbos de habla: el tramo en que el planificador escribe que alguien «dice», «grita»… */
 // Ampliado el 20-12-2026: «pronuncia el juramento», «recita», «lanza su grito» no se reconocían y la frase
 // caía al principio del clip, en un tramo de silencio (el revisor lo marcaba en casi todos los clips).
 // Sin palabras que también son acción o cosa («llama», «ruge», «repite», «sentencia»).
 const SPEECH_VERB =
-  /\b(dice|dicen|diciendo|habla|hablan|hablando|grita|gritan|gritando|grito|responde|contesta|pregunta|exclama|susurra|susurrando|murmura|murmurando|musita|replica|anuncia|narra|pronuncia|pronunciando|recita|recitando|lee|leyendo|explica|explicando|avisa|saluda|jura|declara|proclama|suplica|ruega|reza|insiste|advierte|amenaza|confiesa|interrumpe|balbucea|canta|says|speaks|shouts|replies|answers|asks|whispers|calls|recites)\b/i;
+  /\b(dice|dicen|diciendo|habla|hablan|hablando|grita|gritan|gritando|grito|responde|contesta|pregunta|exclama|susurra|susurrando|murmura|murmurando|musita|replica|anuncia|narra|pronuncia|pronunciando|recita|recitando|lee|leyendo|explica|explicando|avisa|saluda|jura|declara|proclama|suplica|ruega|reza|insiste|advierte|amenaza|confiesa|interrumpe|balbucea|canta|dicta|dictan|dictando|dictamina|ordena|ordenando|afirma|informa|comunica|espeta|añade|concluye|says|speaks|shouts|replies|answers|asks|whispers|calls|recites|states|declares|announces|tells|orders)\b/i;
+
+/**
+ * Tramo marcado como silencio: ahí no va ninguna frase (E1 clip 10, 28-12-2026: «Silencio: las ranuras de
+ * @voss laten» se llevaba «Identidad confirmada…» y el plano siguiente, «dicta su veredicto», salía sin texto).
+ */
+const SILENT_BEAT = /\b(silencio|en silencio|sin hablar|sin decir nada|calla|callado|callada|silence|silent|without a word)\b/i;
 
 const SOFT_VOICE = /(voz baja|entre dientes|susurr|media sonrisa|murmur|musit)/i;
 const MOVES_MOUTH = /(mueve|moviendo|abre|abriendo)[^.;]{0,25}(labios|boca)/i;
@@ -596,8 +650,10 @@ function beatScore(action: string, c: Character | null | undefined, cast: Charac
     // Quien habla es el personaje nombrado más cerca ANTES del verbo («@a se ríe y @b le contesta» → b).
     let speaker: Character | null = null;
     let pos = -1;
+    // La ÚLTIMA mención de cada uno antes del verbo («@oren agarra a @elian; … @oren dice» → Oren; 28-12-2026).
+    const before = action.slice(0, verb);
     for (const x of cast) {
-      const i = mentionAt(action.slice(0, verb), x);
+      const i = lastMentionAt(before, x);
       if (i > pos) [speaker, pos] = [x, i];
     }
     if (speaker?.id === c.id) return 3;
@@ -607,7 +663,8 @@ function beatScore(action: string, c: Character | null | undefined, cast: Charac
 }
 
 /**
- * Turno (s) de cada frase. Con línea de tiempo, la frase de un personaje empieza en el tramo (desde el
+ * Turno (s) de cada frase. Si las frases tienen plano asignado (`beat_index`, lo normal desde el
+ * 28-12-2026), cada una empieza en el suyo. Las antiguas sin plano: la frase de un personaje empieza en el tramo (desde el
  * de la frase anterior) que mejor encaja con ella (ver `beatScore`: el que dice que habla, si no el
  * que protagoniza, si no el que lo nombra), para que lo que se dice caiga cuando el planificador lo
  * puso; sin tramo que lo nombre, sigue a la anterior. Sin línea de tiempo, el reparto de siempre
@@ -625,6 +682,21 @@ export function alignLineTimings(
   const duration = durationSeconds || base[base.length - 1].end;
   const round = (x: number) => Math.round(x * 10) / 10;
   let cursor = base[0].start;
+  // Plano ASIGNADO por el planificador (28-12-2026, decisión del usuario: «hay que poner el diálogo en la
+  // escena con lo que va a decir… no hagamos un mapeo de palabras»): cada frase empieza en SU plano.
+  if (lines.some((l) => typeof l.beat_index === "number")) {
+    return lines.map((l, k) => {
+      const span = Math.max(0.8, base[k].end - base[k].start);
+      const j = typeof l.beat_index === "number" ? Math.min(Math.max(0, l.beat_index), beats.length - 1) : null;
+      let start = j !== null ? Math.max(cursor, beats[j].from + 0.2) : cursor;
+      const limit = duration - SPEECH_TAIL_S >= cursor + span ? duration - SPEECH_TAIL_S : duration;
+      start = Math.min(start, Math.max(cursor, limit - span));
+      const end = Math.min(duration, start + span);
+      cursor = end + 0.3;
+      return { start: round(start), end: round(end) };
+    });
+  }
+  // Frases antiguas sin plano asignado: se deduce del texto de cada plano (aproximado; el compilador lo avisa).
   let beatIdx = 0;
   const used = new Set<number>();
   return lines.map((l, k) => {
@@ -635,8 +707,11 @@ export function alignLineTimings(
     for (let j = beatIdx; j < beats.length; j++) {
       // Un tramo que ya tiene frase cede ante uno posterior donde ese personaje vuelve a hablar (E1 clip 5:
       // la segunda frase de Oren se quedaba en el plano de la primera aunque el plano 4 dice «dice su orden»).
-      const raw = beatScore(beats[j].action, c, graph.characters);
-      const score = used.has(j) ? raw - 0.5 : raw;
+      const raw = SILENT_BEAT.test(beats[j].action) ? 0 : beatScore(beats[j].action, c, graph.characters);
+      // A igualdad, el plano que ENCUADRA a quien habla («Close-up of @voss») gana al general de la puerta
+      // (E1 clip 8, 28-12-2026: la frase de VOSS caía en el plano 1, mientras entraba, y no en su primer plano).
+      const framed = raw > 0 && raw < 3 && c && beats[j].shot && mentionAt(beats[j].shot!, c) >= 0 ? 0.25 : 0;
+      const score = (used.has(j) ? raw - 0.5 : raw) + framed;
       if (score > bestScore) {
         best = j;
         bestScore = score;
@@ -669,12 +744,40 @@ export function promptStyleFor(series: Pick<SeriesGraph["series"], "production_s
 
 /** Palabras (contando «[Image» y «1]» por separado) a partir de las que el prompt corto avisa. */
 export const COMPACT_PROMPT_MAX_WORDS = 320;
+/** Con memoria de escena el prompt lleva el plató, el eje, el vestuario y la mano de cada objeto: la prueba de E1 S3 (Muse) rondaba las 450 y el aviso salta a partir de 650 (Muse se inventaba el decorado con ~2.400). */
+export const MEMORY_PROMPT_MAX_WORDS = 650;
+
+/**
+ * Transformación con dos hojas (29-12-2026): la de partida y la del final, cada una con su momento. Sin la
+ * de partida Muse inventaba la ropa de antes y, mientras se encajaba la armadura, el cuerpo desaparecía.
+ */
+function withPhase(line: string, r: ReferencePlanItem): string {
+  if (r.phase === "before") return line.replace(/^(\S+ is [^:]+):/, "$1 at the START of the clip, before the transformation:");
+  if (r.phase === "after") return line.replace(/^(\S+ is [^:]+):/, "$1 at the END of the clip, after the transformation:");
+  return line;
+}
+
+/** Una frase por personaje que se transforma: de qué hoja a qué hoja, con el cuerpo siempre entero y visible. */
+export function transformationLines(refs: ReferencePlanItem[], graph: SeriesGraph): string[] {
+  const out: string[] = [];
+  for (const before of refs.filter((r) => r.phase === "before" && r.tag)) {
+    const after = refs.find((r) => r.phase === "after" && r.alias === before.alias && r.tag);
+    if (!after) continue;
+    const name = graph.characters.find((c) => c.alias?.toLowerCase() === before.alias)?.name ?? before.label;
+    out.push(
+      `${name} transforms on screen from ${before.tag} to ${after.tag}: the new pieces appear and lock one by one onto ${name}'s visible body, over the starting outfit; ` +
+        `the face, hair and whole body stay solid and fully visible the whole time (glow or flames around them, never instead of them), and the clip ends exactly as ${after.tag}.`,
+    );
+  }
+  return out;
+}
 
 /** Instrucción de uso de cada referencia, clara y corta (como Buzzy: una línea por imagen). */
 function compactReferenceLine(r: ReferencePlanItem, transforms: boolean): string {
-  if (r.kind === "character") return `${r.tag} is ${r.label}: the same face, hair, build and outfit${transforms ? " (only the transformation in the action changes them)" : ""}.`;
+  // La hoja es sagrada (29-12-2026): el aspecto sale de la imagen, el texto nunca lo describe.
+  if (r.kind === "character") return withPhase(`${r.tag} is ${r.label}: ${SHEET_APPEARANCE}${transforms && !r.phase ? " (only the transformation in the action changes it)" : ""}.`, r);
   if (r.kind === "location") return `${r.tag} is ${r.label}: the same place, layout and materials; the camera sees only the part this shot needs.`;
-  return `${r.tag} is ${r.label}: the same shape, size, colours and materials.`;
+  return `${r.tag} is ${r.label}: ${PROP_SHEET_APPEARANCE}.`;
 }
 
 /**
@@ -691,20 +794,8 @@ function withLocationLayout(line: string, r: ReferencePlanItem, graph: SeriesGra
 /** Palabras de la disposición fija a partir de las que avisa (es una frase, no una descripción). */
 export const LOCATION_LAYOUT_MAX_WORDS = 30;
 
-/**
- * Altura de un personaje en metros, leída de su ficha (`build`, si no `description`): «About 1.80 m»,
- * «2.1 m tall», «a 2.4-meter-tall…», «70 cm», «1,65 metros». null si no la dice.
- */
-export function characterHeightM(c: Pick<Character, "build" | "description">): number | null {
-  for (const text of [c.build, c.description]) {
-    const m = (text ?? "").match(/(\d+(?:[.,]\d+)?)\s*-?\s*(cm|centímetros|m|metros?|meters?|metres?)\b/i);
-    if (!m) continue;
-    const n = Number(m[1].replace(",", "."));
-    const h = /^c/i.test(m[2]) ? n / 100 : n;
-    if (h >= 0.1 && h <= 10) return Math.round(h * 100) / 100;
-  }
-  return null;
-}
+/** Altura en metros de la ficha: vive en `scene-memory.ts` (la usa también el fotograma de la memoria). */
+export { characterHeightM };
 
 /**
  * Línea de escala (27-12-2026, E1 clip 9: Oren, de 2,1 m, salía como un enano junto a VOSS): las alturas de
@@ -746,13 +837,57 @@ function compactStyleLine(series: SeriesGraph["series"], hasCharacters: boolean)
   return ensureSentence(first);
 }
 
+function memoryPropShortLine(tag: string | null, owner: string, name: string, description: string | null): string {
+  const head = tag ? `${tag} is ${owner}'s ${name}` : `${owner}'s ${name}`;
+  // Con hoja, su aspecto sale de la imagen; sin hoja, la descripción de la memoria es lo único que hay.
+  const look = tag ? PROP_SHEET_APPEARANCE : description?.trim() ? description.trim().replace(/\.+$/, "") : "the same shape, size, colours and materials";
+  return `${head}: ${look}. Only ONE exists; which hand has it is in the scene state.`;
+}
+
+/**
+ * Líneas de referencia desde la MEMORIA DE LA ESCENA: el plató con su disposición y su luz, cada personaje con
+ * el vestuario y el estado fijos de la escena, y cada objeto con su mano POR POSICIÓN EN PANTALLA. Los objetos
+ * de la memoria sin hoja adjunta van como texto, en la línea de su dueño.
+ */
+function memoryReferenceLines(taggedRefs: ReferencePlanItem[], graph: SeriesGraph, shot: Shot, memory: SceneMemory, transforms: boolean, layoutInState = false): string[] {
+  const lines: string[] = [];
+  const onScreenIds = new Set(shot.character_ids ?? []);
+  const owned = memoryPropsOnScreen(memory, graph.characters.filter((c) => onScreenIds.has(c.id)));
+  const usedProps = new Set<string>();
+  for (const r of taggedRefs) {
+    const tag = r.tag as string;
+    if (r.kind === "location") {
+      lines.push(layoutInState ? `${tag} is ${r.label}: the same place, layout and materials (the fixed set is in the scene state below).` : memorySetLine(tag, r.label, memory, graph, false));
+      continue;
+    }
+    if (r.kind === "character") {
+      const c = graph.characters.find((x) => x.alias?.toLowerCase() === r.alias);
+      // La hoja que viaja (la del vestuario del plano) da todo el aspecto; la memoria solo la colocación y el estado.
+      // Hoja del final de una transformación: solo qué es; la colocación y el estado ya van con la de partida.
+      lines.push(c && r.phase !== "after" ? withPhase(memoryCharacterLine(tag, c, memory, graph, r.look), r) : compactReferenceLine(r, transforms));
+      continue;
+    }
+    const hit = owned.find((o) => o.prop.ref?.replace(/^@/, "").toLowerCase() === r.alias);
+    if (hit) {
+      usedProps.add(hit.prop.name);
+      // Con estado de escena, en qué mano va lo dice el estado (con su lado del cuadro): aquí solo qué es.
+      lines.push(layoutInState ? memoryPropShortLine(tag, hit.owner.name, hit.prop.name, hit.prop.description ?? null) : memoryPropLine(tag, hit.owner, hit.prop, graph));
+    } else lines.push(compactReferenceLine(r, transforms));
+  }
+  for (const o of owned) {
+    if (usedProps.has(o.prop.name)) continue;
+    lines.push(layoutInState ? memoryPropShortLine(null, o.owner.name, o.prop.name, o.prop.description ?? null) : memoryPropLine(null, o.owner, o.prop, graph));
+  }
+  return lines;
+}
+
 /**
  * Prompt CORTO (v5, como Buzzy): una línea por referencia con su uso, el estilo en una línea, el eje en una
  * frase, la cámara, la acción (descripción + 1-2 tramos), cómo acaba, el diálogo literal con su turno, el
  * sonido y las reglas mínimas. Sin repetir nada en varias secciones.
  */
 function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<typeof buildPrompt> {
-  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame, memory } = opts;
   const warnings: string[] = [];
   const out: string[] = [];
   const taggedRefs = refs.filter((r) => r.tag);
@@ -777,11 +912,21 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
     );
   }
 
+  // Estado de la escena al empezar (28-12-2026): va en su propio bloque, antes de la acción.
+  const stateAt = memory ? sceneStateAt(graph, shot) : null;
+
   // 1. Referencias: qué es cada imagen y qué usar de ella.
-  const refLines = taggedRefs.map((r) => withLocationLayout(compactReferenceLine(r, transforms), r, graph));
+  const refLines = memory
+    ? memoryReferenceLines(taggedRefs, graph, shot, memory, transforms, !!stateAt)
+    : taggedRefs.map((r) => withLocationLayout(compactReferenceLine(r, transforms), r, graph));
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE);
+  refLines.push(...transformationLines(taggedRefs, graph));
+  if (memory) {
+    const h = heightsSentence(onScreen);
+    if (h) refLines.push(h);
+  }
   if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous shot: keep the same set, positions, props, wardrobe and light; this is a new camera angle, do not copy its framing.`);
-  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))} (only its timbre: never say the words of that audio).`));
   if (refLines.length) out.push(refLines.join("\n"));
 
   // 2. Estilo (una línea), eje, cámara.
@@ -789,24 +934,39 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   const style = compactStyleLine(graph.series, onScreen.length > 0);
   if (style) head.push(`Style: ${style} Same look in every frame.`);
   else warnings.push("La serie no tiene estilo visual guardado (set_visual_style): cada clip puede salir con un estilo distinto.");
-  if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))}`);
+  if (memory) {
+    if (!stateAt) head.push(`Camera axis: ${memoryAxis(memory, graph)}`);
+  } else if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))}`);
   else if (onScreen.length > 1) warnings.push("El plano no tiene eje (`axis`): escribe en una frase dónde está la cámara y quién queda a cada lado, igual en toda la escena.");
   if (shot.camera_motion?.trim()) head.push(`Camera: ${ensureSentence(shot.camera_motion.trim())}`);
   if (head.length) out.push(head.join("\n"));
+  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt));
 
   // 3. Acción: inicio encadenado, descripción con las etiquetas, tramos, final.
   const action: string[] = [];
   const continues = !firstLast && (shot.transition ?? "continue") === "continue";
-  if (continues && hasInputFrame) action.push("Start: the clip opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
+  if (memory) {
+    // Memoria: el fotograma de partida (compuesto desde la memoria o el último del anterior) va como primer
+    // fotograma; aquí, el encuadre y el estado de ese instante, para que nada «salte» al arrancar.
+    const framing = memoryFraming(shot, graph);
+    if (framing) action.push(`Shot: ${framing}`);
+    if (continues && hasInputFrame) action.push("At the start: the clip opens exactly on the previous clip's last frame; nobody enters again or repeats an action.");
+    else if (!stateAt) {
+      const st = memoryStartText(graph, shot, memory);
+      if (st) action.push(`At the start: ${st}`);
+    }
+  } else if (continues && hasInputFrame) action.push("Start: the clip opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
   else if (continues && startState?.text.trim()) action.push(`Start: ${ensureSentence(namesForAliases(startState.text.trim(), graph))}`);
   const refInfo: Record<string, { tag: string | null; name: string }> = {};
-  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  for (const r of refs) if (r.alias && r.phase !== "after") refInfo[r.alias] = { tag: r.tag, name: r.label };
   const desc = ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo));
   const only = onScreen.length === 1 ? ` Only ${onScreen[0].name} is in the shot.` : onScreen.length > 1 ? ` Only ${listNames(onScreen.map((c) => c.name))} are in the shot, each one once.` : "";
-  if (desc.trim()) action.push(`Shot: ${desc}${only}`);
+  if (desc.trim()) action.push(`${memory ? "Action" : "Shot"}: ${desc}${only}`);
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
   for (const b of beats) action.push(`${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(namesForAliases(b.action.trim(), graph))}`);
-  if (shot.last_frame_context?.trim()) action.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
+  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after) : [];
+  if (endState.length) action.push(`At the end:\n${endState.join("\n")}`);
+  else if (shot.last_frame_context?.trim()) action.push(`${memory ? "At the end" : "End"}: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
   if (action.length) out.push(action.join("\n"));
 
   // 4. Diálogo literal con su turno (la narración va en el montaje, salvo narration_mode "clip").
@@ -828,7 +988,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
       if (narrationOnly(l)) return `Voice-over${when}${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
       return `${c?.name ?? l.speaker ?? "Someone"}${when}${voiceFxPhrase(l.voice_fx)}: "${l.text}"`;
     });
-    const rules: string[] = [`Spoken in ${lang}, word for word.`];
+    const rules: string[] = [`Spoken in ${lang}, word for word; nobody says anything else.`];
     const dialogue = linesForClip.filter((l) => !narrationOnly(l));
     const speakerIds = new Set(dialogue.map((l) => l.character_id).filter(Boolean));
     const silent = onScreen.filter((c) => !speakerIds.has(c.id)).map((c) => c.name);
@@ -849,7 +1009,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   // 5. Sonido y reglas mínimas.
   out.push(
     [
-      `Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Sound effects in sync with the action and the ambience of the place; no music.`,
+      `Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : memory?.sound?.trim() ? `${ensureSentence(memory.sound.trim())} ` : ""}Sound effects in sync with the action and the ambience of the place; no music.`,
       `One continuous shot, no cuts. No on-screen text.${onScreen.length === 0 && lines.every(narrationOnly) ? " No people." : ""}`,
     ].join("\n"),
   );
@@ -859,8 +1019,8 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
 
   const prompt = out.join("\n\n");
   const words = prompt.split(/\s+/).filter(Boolean).length;
-  if (words > COMPACT_PROMPT_MAX_WORDS) {
-    warnings.push(`El prompt tiene ${words} palabras (objetivo ≤ ${COMPACT_PROMPT_MAX_WORDS}, como Buzzy): acorta la descripción (≤ 40 palabras), los tramos (≤ 20 cada uno) y la cámara.`);
+  if (words > (memory ? MEMORY_PROMPT_MAX_WORDS : COMPACT_PROMPT_MAX_WORDS)) {
+    warnings.push(`El prompt tiene ${words} palabras (objetivo ≤ ${memory ? MEMORY_PROMPT_MAX_WORDS : COMPACT_PROMPT_MAX_WORDS}, como Buzzy): acorta la descripción (≤ 40 palabras), los tramos (≤ 20 cada uno) y la cámara.`);
   }
   return { prompt, warnings, timings: lineTimingsOut };
 }
@@ -883,6 +1043,12 @@ function frameTaggedBySubmit(model: R2VModelEntry, hasFrame: boolean, refsCount:
 
 /** Palabras a partir de las que el prompt de una escena montada avisa (escena + 5 referencias + 6 planos de ~20). */
 export const SCENE_PROMPT_MAX_WORDS = 480;
+/**
+ * Con memoria y estado de escena el prompt lleva TODO el contexto (decorado, sitio, postura, mirada y manos de cada
+ * uno, objetos, luz, cómo termina): 850-920 palabras de datos, no de literatura. La prueba manual de E1 S3 del
+ * 28-12-2026 (520-570 palabras) salió fiel en Muse; este tope está en observación con los clips del compilador.
+ */
+export const SCENE_MEMORY_PROMPT_MAX_WORDS = 950;
 
 function beatsCount(shot: Shot): number {
   return (shot.timeline ?? []).filter((b) => b.action?.trim()).length;
@@ -895,9 +1061,9 @@ const countWords = (t: string | null | undefined) => (t ?? "").split(/\s+/).filt
  * La prueba que salió bien tenía 480 palabras; las correcciones del Director iban AÑADIENDO frases (608 en
  * el clip 5 del E1) y el modelo se perdía. Por encima del límite no se genera: hay que acortar o dividir.
  */
-export function scenePromptLengthBlocker(shot: Shot, prompt: string): string | null {
+export function scenePromptLengthBlocker(shot: Shot, prompt: string, maxWords = SCENE_PROMPT_MAX_WORDS): string | null {
   const words = countWords(prompt);
-  if (words <= SCENE_PROMPT_MAX_WORDS) return null;
+  if (words <= maxWords) return null;
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
   const desc = countWords(shot.description);
   const longest = beats.reduce((m, b, k) => {
@@ -913,7 +1079,7 @@ export function scenePromptLengthBlocker(shot: Shot, prompt: string): string | n
     `el resto (referencias, estilo, líneas técnicas) ${words - editable}`,
   ];
   return (
-    `El prompt de la escena tiene ${words} palabras y el máximo es ${SCENE_PROMPT_MAX_WORDS}: con más, el modelo se pierde e inventa. ` +
+    `El prompt de la escena tiene ${words} palabras y el máximo es ${maxWords}: con más, el modelo se pierde e inventa. ` +
     `Reparto: ${parts.join("; ")}. Corrige SUSTITUYENDO, no añadiendo: quita las horas de la descripción (van en los planos), ` +
     `deja 3-4 planos, saca de la escena a quien solo sale un momento (cada referencia suma) o divídela en dos clips.`
   );
@@ -965,18 +1131,20 @@ export const SCENE_MIN_SHOT_SECONDS = 1.5;
  *    sitio y posiciones), el sonido sin música y sin subtítulos ni texto.
  */
 function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<typeof buildPrompt> {
-  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, frameTaggedBySubmit, startState, cutFrame } = opts;
+  const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, frameTaggedBySubmit, startState, cutFrame, memory } = opts;
   const warnings: string[] = [];
   const out: string[] = [];
   const taggedRefs = refs.filter((r) => r.tag);
   const onScreen = onScreenCharacters(graph, shot, refs);
   const transforms = shotTransforms(shot);
+  // Memoria + estado de escena (28-12-2026): el bloque de estado va antes de la acción y lo escribe el código.
+  const stateAt = memory ? sceneStateAt(graph, shot) : null;
   const narrationOnly = (l: DialogueLine) => {
     const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
     return l.kind === "narration" || c?.kind === "narrator";
   };
   const refInfo: Record<string, { tag: string | null; name: string }> = {};
-  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  for (const r of refs) if (r.alias && r.phase !== "after") refInfo[r.alias] = { tag: r.tag, name: r.label };
   const withTags = (t: string) => substituteDescriptionAliases(t, refInfo);
 
   // Personajes de la escena que no se nombran con @alias en la descripción ni en los planos: sin ficha.
@@ -998,16 +1166,19 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   else warnings.push("La escena montada no tiene descripción: escribe dónde, quién y qué pasa en ≤ 35 palabras.");
   const continues = !firstLast && (shot.transition ?? "continue") === "continue";
   // Si el envío ya dice «@ImageN is the first frame of the video…», no se repite (27-12-2026, prueba PCHAIN).
-  if (continues && hasInputFrame) scene.push(frameTaggedBySubmit ? "Start: nobody enters again or repeats an action." : "Start: the first shot opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
+  if (continues && hasInputFrame && memory) scene.push("Start: the action carries on from that image; nothing that already happened is repeated.");
+  else if (continues && hasInputFrame) scene.push(frameTaggedBySubmit ? "Start: nobody enters again or repeats an action." : "Start: the first shot opens exactly on the input image (the previous clip's last frame); nobody enters again or repeats an action.");
   else if (continues && startState?.text.trim()) scene.push(`Start: ${ensureSentence(namesForAliases(startState.text.trim(), graph))}`);
   if (scene.length) out.push(scene.join("\n"));
 
   // 2. Referencias y voces.
-  const refLines = taggedRefs.map((r) =>
-    withLocationLayout(compactReferenceLine(r, transforms).replace("the camera sees only the part this shot needs", "each shot sees only the part it needs"), r, graph),
-  );
+  const refLines = memory
+    ? memoryReferenceLines(taggedRefs, graph, shot, memory, transforms, !!stateAt)
+    : taggedRefs.map((r) =>
+        withLocationLayout(compactReferenceLine(r, transforms).replace("the camera sees only the part this shot needs", "each shot sees only the part it needs"), r, graph),
+      );
   for (const r of taggedRefs) {
-    if (r.kind !== "location" || !r.alias) continue;
+    if (memory || r.kind !== "location" || !r.alias) continue;
     const loc = graph.locations.find((l) => l.alias === r.alias);
     const layout = loc?.layout?.trim();
     if (!layout && beatsCount(shot) >= 2) {
@@ -1017,6 +1188,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     }
   }
   if (taggedRefs.length) refLines.push(COMPACT_SHEET_RULE.replace("come from this shot", "come from each shot"));
+  refLines.push(...transformationLines(taggedRefs, graph));
   const imageCount = taggedRefs.length + (cutFrame ? 1 : 0);
   if (imageCount > SCENE_MAX_IMAGE_REFS) {
     warnings.push(
@@ -1030,7 +1202,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     warnings.push(`${heights.missing.join(", ")} no tiene(n) altura en su ficha (campo «build», p. ej. «About 1.80 m»): sin ella el modelo no sabe su tamaño junto a los demás.`);
   }
   if (cutFrame) refLines.push(`${cutFrame.tag} is the last frame of the previous clip: keep the same set, positions, props, wardrobe and light; do not copy its framing.`);
-  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
+  if (useVoiceRefs && audioRule) speakers.forEach((s, idx) => refLines.push(`${s.name} speaks with the voice in ${audioRule.template.replace("{n}", String(idx + audioRule.start))} (only its timbre: never say the words of that audio).`));
   if (refLines.length) out.push(refLines.join("\n"));
 
   // 3. Estilo y eje.
@@ -1038,9 +1210,13 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   const style = compactStyleLine(graph.series, onScreen.length > 0);
   if (style) head.push(`Style: ${style} Same look in every shot.`);
   else warnings.push("La serie no tiene estilo visual guardado (set_visual_style): cada clip puede salir con un estilo distinto.");
-  if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))} Keep it in every shot.`);
+  if (memory) {
+    if (!stateAt) head.push(`Camera axis: ${memoryAxis(memory, graph)} Keep it in every shot.`);
+  } else if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))} Keep it in every shot.`);
   else if (onScreen.length > 1) warnings.push("La escena no tiene eje (`axis`): escribe en una frase dónde está la cámara y quién queda a cada lado.");
   if (head.length) out.push(head.join("\n"));
+  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt));
+  else if (memory) warnings.push("La memoria de la escena no tiene estado de inicio (`start_state`): el clip no sabe dónde está cada uno ni qué lleva en cada mano. Escríbelo con set_scene_memory.");
 
   // 4. Los planos, con la frase de cada uno dentro.
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
@@ -1072,10 +1248,17 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     return idx >= 0 ? idx : beats.length - 1;
   };
   const byBeat = new Map<number, DialogueLine[]>();
+  const unplaced = linesForClip.filter((l) => !narrationOnly(l) && typeof l.beat_index !== "number");
+  if (beats.length && unplaced.length) {
+    warnings.push(
+      `${unplaced.length === 1 ? "Una frase" : `${unplaced.length} frases`} sin plano asignado (${unplaced.map((l) => `«${l.text}»`).join(" ")}): ` +
+        "se colocan por aproximación. Escribe cada frase en el `dialogue` del plano de la línea de tiempo donde se dice (update_shot).",
+    );
+  }
   linesForClip.forEach((l, k) => {
-    // El plano donde cae el MEDIO de la frase (el inicio puede adelantarse por el silencio de cola).
+    // El plano ASIGNADO; las antiguas sin plano, donde cae el MEDIO de la frase.
     const t = timings?.[k];
-    const j = beats.length ? beatOf(t ? (t.start + t.end) / 2 : 0) : -1;
+    const j = !beats.length ? -1 : typeof l.beat_index === "number" ? Math.min(Math.max(0, l.beat_index), beats.length - 1) : beatOf(t ? (t.start + t.end) / 2 : 0);
     byBeat.set(j, [...(byBeat.get(j) ?? []), l]);
   });
   const shotLines = beats.map((b, k) => {
@@ -1086,7 +1269,10 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   });
   const loose = byBeat.get(-1) ?? [];
   if (loose.length) shotLines.push(...loose.map(spoken));
-  if (shot.last_frame_context?.trim()) shotLines.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
+  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after) : [];
+  if (endState.length) shotLines.push(`AT THE END OF THE CLIP:\n${endState.join("\n")}`);
+  else if (shot.last_frame_context?.trim()) shotLines.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
+  if (memory && shotLines.length) shotLines.unshift(beats.length >= 2 ? `ACTION (one continuous moment seen from ${beats.length} camera angles):` : "ACTION:");
   if (shotLines.length) out.push(shotLines.join("\n"));
 
   // 5. Lo técnico.
@@ -1096,7 +1282,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     if (shot.duration_seconds && needed > shot.duration_seconds + 0.2) {
       warnings.push(`El habla no cabe holgada en ${shot.duration_seconds} s (necesita ~${needed} s): alarga la escena, acorta las réplicas o divídela.`);
     }
-    const rules: string[] = [`Dialogue spoken in ${languagePhraseForCode(graph.series.language)}, word for word, in the shot where it is written.`];
+    const rules: string[] = [`Dialogue spoken in ${languagePhraseForCode(graph.series.language)}, word for word, in the shot where it is written; nobody says anything else.`];
     const dialogue = linesForClip.filter((l) => !narrationOnly(l));
     if (dialogue.length) rules.push("Whoever speaks moves their lips; one person at a time.");
     const speakerIds = new Set(dialogue.map((l) => l.character_id).filter(Boolean));
@@ -1116,10 +1302,13 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   }
   tech.push(
     beats.length >= 2
-      ? `Editing: ${beats.length} shots, hard cuts at the times above, each a different size from the same side of the set; layout, positions, props, wardrobe and light never change.`
+      ? memory
+        ? `Editing: ${beats.length} shots, hard cuts at the times above. Every cut is another camera angle of the SAME moment: the action carries on across the cut without any jump, and everyone keeps the place, posture, hands, props, wardrobe and light of the scene state, changing only what the action says.`
+        : `Editing: ${beats.length} shots, hard cuts at the times above, each a different size from the same side of the set; layout, positions, props, wardrobe and light never change.`
       : "Editing: one continuous shot.",
   );
-  tech.push(`Sound: ${shot.sound?.trim() ? `${ensureSentence(shot.sound.trim())} ` : ""}Synced sound effects and ambience; no music.`);
+  const sceneSound = shot.sound?.trim() || memory?.sound?.trim() || "";
+  tech.push(`Sound: ${sceneSound ? `${ensureSentence(sceneSound)} ` : ""}Synced sound effects and ambience; no music.`);
   tech.push(`No subtitles, no on-screen text, no logos.${onScreen.length === 0 && lines.every(narrationOnly) ? " No people." : ""}`);
   out.push(tech.join("\n"));
   if (/\b(r[oó]tulo|t[ií]tulo|subt[ií]tulo|letras?|texto en pantalla)\b/i.test(shot.description ?? "")) {
@@ -1157,6 +1346,8 @@ function buildPrompt(opts: {
   frameTaggedBySubmit?: boolean;
   startState?: StartState | null;
   cutFrame?: { url: string; tag: string; observed: string | null } | null;
+  /** Memoria de la escena (plano a plano con `scene_memories`): el prompt se escribe desde ella. */
+  memory?: SceneMemory | null;
 }): { prompt: string; warnings: string[]; timings: { line_id: string; start: number; end: number }[] } {
   const { graph, shot, lines, refs, speakers, useVoiceRefs, audioRule, firstLast, hasInputFrame, startState, cutFrame } = opts;
   const warnings: string[] = [];
@@ -1196,7 +1387,8 @@ function buildPrompt(opts: {
 
   // REFERENCES: qué es cada imagen y para qué sirve; qué voz usa quien habla con voz adjunta.
   const transforms = shotTransforms(shot);
-  const refLines = taggedRefs.map((r) => `${r.tag} is ${r.label}: ${referenceRole(r)}${transforms && r.kind === "character" ? `; ${TRANSFORM_REF_NOTE}` : ""}.`);
+  const refLines = taggedRefs.map((r) => withPhase(`${r.tag} is ${r.label}: ${referenceRole(r)}${transforms && r.kind === "character" && !r.phase ? `; ${TRANSFORM_REF_NOTE}` : ""}.`, r));
+  refLines.push(...transformationLines(taggedRefs, graph));
   if (useVoiceRefs && audioRule) {
     speakers.forEach((s, idx) => refLines.push(`${s.name} speaks using ${audioRule.template.replace("{n}", String(idx + audioRule.start))}.`));
   }
@@ -1261,7 +1453,7 @@ function buildPrompt(opts: {
     );
   }
   const refInfo: Record<string, { tag: string | null; name: string }> = {};
-  for (const r of refs) if (r.alias) refInfo[r.alias] = { tag: r.tag, name: r.label };
+  for (const r of refs) if (r.alias && r.phase !== "after") refInfo[r.alias] = { tag: r.tag, name: r.label };
   add("SCENE", [onScreen.length > 0 ? headcountSentence(onScreen) : null, ensureSentence(substituteDescriptionAliases(shot.description ?? "", refInfo))]);
 
   // TIMELINE: qué pasa y cuándo (2-4 tramos que escribe el planificador). Un tramo en que alguien habla

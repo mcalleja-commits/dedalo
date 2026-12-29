@@ -6,6 +6,7 @@ import { VOICE_FX } from "@/lib/voice-fx";
 import { approvalCount, isApproved } from "@/lib/shot-approval";
 import { autoTakeReviewMode } from "@/lib/clip-qa";
 import { continuityFrameOn } from "@/lib/continuity-check";
+import { composesFromMemory, sameFramingShot, sceneMemoryIssues, sceneStateIssues } from "@/lib/scene-memory";
 import { continuityReportText, ensureSceneContinuity, sceneShots } from "@/lib/scene-continuity";
 import { oneOffCharacterWarnings } from "@/lib/director/one-off-characters";
 import { z } from "zod";
@@ -26,6 +27,7 @@ import { checkVoiceReferences } from "@/lib/r2v/validator";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { dialogueSecondsNeeded } from "@/lib/r2v/compiler";
 import { estimateMontageAudioUsd } from "@/lib/music/prompts";
+import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
 import { qaReportText, qaShots, type ShotQA } from "@/lib/scene-qa";
 
 const LINE_SCHEMA = z.object({
@@ -33,6 +35,13 @@ const LINE_SCHEMA = z.object({
   character: z.string().optional().describe("nombre exacto del personaje que habla (vacío en narración)"),
   text: z.string(),
   voice_fx: z.enum(VOICE_FX).optional().describe("Solo si en la historia esta frase se oye A TRAVÉS de un aparato o de una pared: radio, phone (teléfono), walkie, megaphone, intercom, muffled (a través de una pared o puerta). Es de la FRASE: la voz del personaje sigue siendo la suya y limpia. Omítelo en una frase normal."),
+});
+
+/** Frase de diálogo dentro de un plano de la línea de tiempo (28-12-2026: el diálogo se escribe en su plano). */
+const LINE_DIALOGUE_SCHEMA = z.object({
+  character: z.string().describe("nombre exacto del personaje que habla"),
+  text: z.string().describe("la frase literal del guion"),
+  voice_fx: LINE_SCHEMA.shape.voice_fx,
 });
 
 const WARDROBE_SCHEMA = z
@@ -141,8 +150,16 @@ const TIMELINE_SCHEMA = z
         .string()
         .describe(
           "qué ocurre en ese tramo, en español con @alias y en ≤ 20 palabras (≤ 15 en una escena montada): UNA acción física concreta e interpretación (gesto, mirada, emoción " +
-            "visible), de las que el modelo sabe hacer; como mucho 2 personajes en el plano. Sin la frase: va en `lines`. Nadie entra ni sale de cuadro. Si alguien habla en este tramo, escríbelo con un verbo («@castor le contesta con la " +
-            "boca llena»): el compilador coloca la frase de ese personaje en este tramo (en una escena montada, dentro de ese plano).",
+            "visible), de las que el modelo sabe hacer; como mucho 2 personajes en el plano. Nadie entra ni sale de cuadro. Sin la frase: " +
+            "lo que se dice va LITERAL en `dialogue` de este mismo tramo (aquí, como mucho, «@castor le contesta con la boca llena»).",
+        ),
+      dialogue: z
+        .array(LINE_DIALOGUE_SCHEMA)
+        .optional()
+        .describe(
+          "Lo que se DICE en este plano/tramo, literal y en orden: quién (nombre exacto del personaje) y su frase del guion. TODA " +
+            "frase de diálogo del clip va aquí, en el plano donde se oye (el compilador la escribe en ese plano, tal cual; nunca la " +
+            "deduce). Un plano sin frases no lleva `dialogue`. La voz en off NO va aquí: va en `lines` (la pone el montaje).",
         ),
     }),
   )
@@ -243,18 +260,19 @@ export function buzzyShotWarnings(
 }
 
 function normalizeTimeline(
-  beats: { from: number; to: number; action: string; shot?: string | null }[] | undefined,
+  beats: TimelineInput | undefined,
   duration: number,
   label: string,
   warnings: string[],
   kind: "scene" | "shot" = "shot",
-): Shot["timeline"] {
+): TimelineWithDialogue | null {
   const list = (beats ?? [])
     .map((b) => ({
       from: Math.max(0, Number(b.from)),
       to: Math.min(duration, Number(b.to)),
       action: b.action.trim(),
       ...(kind === "scene" && b.shot?.trim() ? { shot: b.shot.trim() } : {}),
+      dialogue: (b.dialogue ?? []).filter((d) => d.text?.trim()),
     }))
     .filter((b) => b.action && b.to > b.from)
     .sort((a, b) => a.from - b.from);
@@ -287,10 +305,61 @@ function normalizeTimeline(
   }
   if (list.some((b) => ENTERS_RE.test(b.action))) warnings.push(`${label}: alguien entra o sale de cuadro durante el clip; el modelo lo hace mal: corta a un plano donde ya está.`);
   for (const b of list) if (/"|«|»/.test(b.action) && /dice|grita|responde|pregunta/i.test(b.action)) {
-    warnings.push(`${label}: un tramo de la línea de tiempo parece llevar diálogo; las frases van en \`lines\` (el compilador las coloca en su tramo).`);
+    warnings.push(`${label}: un tramo de la línea de tiempo lleva la frase dentro de la acción; va literal en \`dialogue\` de ese tramo.`);
     break;
   }
   return list;
+}
+
+type TimelineInput = { from: number; to: number; action: string; shot?: string | null; dialogue?: z.infer<typeof LINE_DIALOGUE_SCHEMA>[] }[];
+type TimelineWithDialogue = (NonNullable<Shot["timeline"]>[number] & { dialogue: z.infer<typeof LINE_DIALOGUE_SCHEMA>[] })[];
+
+/** Frase de diálogo del clip tal como se va a guardar (con su plano). */
+type PlacedLine = { kind: "narration" | "dialogue"; character?: string | null; text: string; voice_fx?: z.infer<typeof LINE_SCHEMA>["voice_fx"]; beat_index: number | null };
+
+/**
+ * Separa el diálogo de la línea de tiempo (28-12-2026): la línea de tiempo se guarda sin frases y cada
+ * frase pasa a ser una línea del clip con `beat_index` = su plano. Las frases son la ÚNICA fuente del
+ * texto (montaje, subtítulos, doblaje); el plano solo dice dónde se dice cada una.
+ */
+function splitTimelineDialogue(list: TimelineWithDialogue | null): { timeline: Shot["timeline"]; spoken: PlacedLine[] } {
+  if (!list) return { timeline: null, spoken: [] };
+  const spoken: PlacedLine[] = list.flatMap((b, k) =>
+    b.dialogue.map((d) => ({ kind: "dialogue" as const, character: d.character, text: d.text.trim(), voice_fx: d.voice_fx, beat_index: k })),
+  );
+  return { timeline: list.map(({ dialogue: _d, ...b }) => b), spoken };
+}
+
+/**
+ * Frases del clip en orden: las de cada plano (con su `beat_index`) y luego las de `lines` (voz en off y,
+ * en planos antiguos, diálogo sin plano). Una frase de `lines` que ya está en un plano no se duplica.
+ */
+function clipLines(
+  spoken: PlacedLine[],
+  lines: z.infer<typeof LINE_SCHEMA>[] | undefined,
+  kind: "scene" | "shot",
+  timeline: Shot["timeline"],
+  label: string,
+  warnings: string[],
+): PlacedLine[] {
+  const inBeats = new Set(spoken.map((l) => speechKey(l.text)));
+  const rest: PlacedLine[] = (lines ?? [])
+    .filter((l) => !(l.kind === "dialogue" && inBeats.has(speechKey(l.text))))
+    .map((l) => ({ ...l, beat_index: null }));
+  const loose = rest.filter((l) => l.kind === "dialogue");
+  if (loose.length && kind === "scene" && (timeline?.length ?? 0) >= 2) {
+    warnings.push(
+      `${label}: ${loose.length === 1 ? "una frase de diálogo va" : `${loose.length} frases de diálogo van`} en \`lines\` sin plano ` +
+        `(${loose.map((l) => `«${l.text}»`).join(" ")}). Escríbelas en el \`dialogue\` del plano de la línea de tiempo donde se dicen: ` +
+        "el compilador no adivina en qué plano va cada frase.",
+    );
+  }
+  return [...spoken, ...rest];
+}
+
+/** El diálogo escrito en la línea de tiempo de la ENTRADA (sin normalizar), para las comprobaciones previas. */
+function inputTimelineDialogue(t: TimelineInput | undefined): { kind: "dialogue"; character: string; text: string }[] {
+  return (t ?? []).flatMap((b) => (b.dialogue ?? []).map((d) => ({ kind: "dialogue" as const, character: d.character, text: d.text })));
 }
 
 const CLIP_KIND_SCHEMA = z
@@ -301,6 +370,27 @@ const CLIP_KIND_SCHEMA = z
       "solo: `description` describe la escena entera y `timeline` lista los planos (encuadre en `shot` + acción). \"shot\" = plano a " +
       "plano: una toma continua sin cortes (para repetir un plano concreto o un plano especial).",
   );
+
+/**
+ * Estado (o cambio de estado) de la escena (28-12-2026): por personaje, dónde está respecto a los muebles,
+ * postura, hacia dónde mira y qué lleva en cada mano (SU mano: el lado del cuadro lo pone el código).
+ */
+const SCENE_CHARACTER_STATE_SCHEMA = z.object({
+  ref: z.string().describe("@alias del personaje"),
+  in_scene: z.boolean().optional().describe("false = no está en el sitio (aún no ha entrado o ya se fue)"),
+  place: z.string().optional().describe("dónde está RESPECTO A LOS MUEBLES, en inglés: «behind the left half of the workbench, in front of the toy shelf»"),
+  posture: z.string().optional().describe("«standing», «sitting on the stool», «crouching behind the bench»"),
+  facing: z.enum(["camera", "away", "frame_left", "frame_right"]).optional().describe("hacia dónde está girado el CUERPO respecto a la cámara (de frente, de espaldas, hacia la izquierda o la derecha del cuadro); decide el lado del cuadro de cada mano"),
+  looks_at: z.string().optional().describe("adónde MIRA, en inglés («Oren», «the round window»): nunca al objetivo; en una conversación, a quien le habla"),
+  right_hand: z.string().optional().describe("qué hay en SU mano derecha, en inglés y sin lado del cuadro: «wears the gauntlet, the jacket sleeve over it»"),
+  left_hand: z.string().optional().describe("qué hay en SU mano izquierda: «bare, empty»"),
+  look: z.string().optional().describe("estado visible que cambia: «visor glows warm amber», «sleeve pulled up»"),
+});
+const SCENE_STATE_SCHEMA = z.object({
+  characters: z.array(SCENE_CHARACTER_STATE_SCHEMA).optional(),
+  objects: z.array(z.object({ name: z.string().describe("objeto o mueble que se mueve, en inglés"), where: z.string().describe("dónde está o quién lo tiene, en inglés") })).optional(),
+  light: z.string().optional().describe("luz: «the desk lamp is ON», «the lamp is OFF; only the cyan window light»"),
+});
 
 const SHOT_SCHEMA = z.object({
   clip_kind: CLIP_KIND_SCHEMA,
@@ -339,7 +429,7 @@ const SHOT_SCHEMA = z.object({
     .string()
     .optional()
     .describe('Obsoleto: los clips NUNCA llevan música (solo diálogo y efectos); la banda sonora va en el montaje. Se ignora.'),
-  lines: z.array(LINE_SCHEMA).optional().describe("Intervenciones habladas del clip (narración o diálogo), en orden"),
+  lines: z.array(LINE_SCHEMA).optional().describe("Voz en off del clip (narración), en orden. El DIÁLOGO va en `timeline[].dialogue`, en el plano donde se dice (en plano a plano con un solo tramo también vale aquí)."),
   last_frame_context: z
     .string()
     .optional()
@@ -359,6 +449,12 @@ const SHOT_SCHEMA = z.object({
   timeline: TIMELINE_SCHEMA,
   sound: SOUND_SCHEMA,
   on_screen_text: ON_SCREEN_TEXT_SCHEMA,
+  framing: z.string().optional().describe("SOLO plano a plano con memoria de escena (set_scene_memory): el ENCUADRE en inglés y en ≤ 20 palabras («medium shot of Elian Vale from the workbench side: the round window behind him, the door off-screen on the LEFT»). Dos planos con el mismo encuadre empiezan igual («wide shot, the whole room»): el segundo usa el fotograma del primero como guía de cámara."),
+  start_context: z.string().optional().describe("SOLO plano a plano con memoria de escena: «así empieza», el PRIMER instante del plano en inglés y con @alias (≤ 35 palabras): dónde está cada uno, por posición en pantalla, y qué hace cada mano. Sin él vale el «así termina» del plano anterior de la escena (o las posiciones de inicio de la memoria en el primero). Escríbelo cuando el plano empiece distinto de como acabó el anterior."),
+  state_after: SCENE_STATE_SCHEMA.optional().describe(
+    "Con memoria de escena: lo que CAMBIA al terminar este clip (quién se movió y adónde, postura, hacia dónde mira al final, qué tiene en cada mano, objetos, luz). " +
+      "Solo lo que cambia; el estado al empezar el clip siguiente lo calcula el código y va en su prompt.",
+  ),
 });
 
 /**
@@ -369,6 +465,13 @@ const SHOT_SCHEMA = z.object({
  * Director normalmente solo usa `user_confirmed_cost`/`estimated_cost_usd`.
  */
 const GENERATE_BASE_SCHEMA = {
+  frames_only: z
+    .boolean()
+    .optional()
+    .describe(
+      "true = solo los FOTOGRAMAS DE PARTIDA que hay que componer (planos con memoria de escena: el primero de cada escena y los cortes), " +
+        "sin vídeo, para revisarlos con el usuario antes de gastar en clips (~0,05 $ cada uno). Luego generate_episode/generate_shot normal usa esos fotogramas.",
+    ),
   user_confirmed_cost: z.boolean().optional().describe("true solo si el usuario ya vio el coste estimado (estimate_production_cost) y pidió generar"),
   estimated_cost_usd: z.number().optional().describe("el importe en USD que le enseñaste al usuario antes de que confirmara"),
   dry_run: z
@@ -428,6 +531,7 @@ const GENERATE_EPISODE_SCHEMA = z.object({
 
 interface GenerateInput {
   node_code: string;
+  frames_only?: boolean;
   shot_order?: number;
   regenerate?: boolean;
   override_approval?: boolean;
@@ -449,7 +553,78 @@ async function videoConcurrencyLabel(): Promise<string> {
   return n === 1 ? "1 clip a la vez: se procesan de uno en uno" : `${n} clips a la vez`;
 }
 
+const SCENE_MEMORY_PROP_SCHEMA = z.object({
+  ref: z.string().optional().describe("@alias del objeto del inventario (su hoja viaja como referencia)"),
+  name: z.string().describe("nombre corto en INGLÉS («gauntlet»)"),
+  description: z.string().optional().describe("aspecto en una frase, en inglés, SOLO si el objeto no tiene hoja (`ref`); con hoja, su aspecto sale de la imagen"),
+  how: z
+    .string()
+    .describe(
+      "cómo y dónde lo lleva, en INGLÉS y por POSICIÓN EN PANTALLA, siempre igual en la escena: «ONE gauntlet only, on his RIGHT hand, always; " +
+        "facing the door this is his hand closest to the door, on the LEFT side of the frame. His other hand is bare skin.»",
+    ),
+});
+
+const SCENE_MEMORY_SCHEMA = z.object({
+  node_code: z.string(),
+  scene_id: z.string().describe("id de la escena del guion (S1, S2…)"),
+  set_image_url: z.string().optional().describe("plató simplificado propio de la escena (https); sin él, la hoja de la localización"),
+  layout: z.string().describe("disposición FIJA del decorado en inglés, ≤ 35 palabras: qué hay a la izquierda, al centro y a la derecha; «nothing else in the room»"),
+  light: z.string().optional().describe("luz de la escena, en inglés"),
+  camera_axis: z.string().describe("eje de cámara de TODA la escena en inglés: «the camera always stays on the workbench side: the door is always on the LEFT of the frame and the round window on the RIGHT»"),
+  start_ambience: z.string().optional().describe("ambiente al empezar (puerta cerrada, una línea roja bajo ella…), en inglés"),
+  sound: z.string().optional().describe("sonido de fondo de la escena, en inglés (lluvia en la ventana…)"),
+  characters: z
+    .array(
+      z.object({
+        ref: z.string().describe("@alias del personaje"),
+        wardrobe: z.string().optional().describe("SOLO si el personaje no tiene hoja, o para decir en qué LADO va algo («copper plate on the LEFT shoulder»), en inglés. Con hoja, el aspecto (cara, pelo, ropa, colores) sale de la hoja: no lo describas; con hoja solo se usan los trozos que dicen un lado."),
+        state: z.string().optional().describe("estado visible de la escena que la hoja no enseña, en inglés: cómo lleva un accesorio o qué está encendido («visor glows RED», «goggles pushed up on the forehead», «hood up»). Nunca su aspecto físico (eso es de la hoja)."),
+        props: z.array(SCENE_MEMORY_PROP_SCHEMA).optional(),
+        start: z.string().optional().describe("dónde está y qué hace al EMPEZAR la escena, en inglés y por posición en pantalla"),
+      }),
+    )
+    .describe("todos los personajes que salen en la escena"),
+  start_state: SCENE_STATE_SCHEMA.optional().describe(
+    "ESTADO AL EMPEZAR LA ESCENA (obligatorio en las escenas con memoria): TODOS los personajes del sitio (también el escondido o el que aún no ha entrado, con in_scene false), " +
+      "con place, posture, facing y cada mano; los objetos que se mueven; la luz. Cada clip suma sus cambios con state_after. El código lo escribe en cada prompt.",
+  ),
+});
+
 export const SHOT_TOOLS: ToolDef[] = [
+  def({
+    name: "set_scene_memory",
+    description:
+      "Guarda la MEMORIA DE UNA ESCENA (sustituye la anterior de esa escena): decorado y su disposición, luz, eje de cámara y, por personaje, " +
+      "vestuario, estado fijo, objetos con la MANO POR POSICIÓN EN PANTALLA y dónde está al empezar. Con memoria, cada plano de la escena " +
+      "(clip_kind \"shot\") empieza así: el primero y cada CORTE desde un fotograma compuesto con la memoria (plató + fichas + objetos + «así " +
+      "empieza»), revisable antes del vídeo; una CONTINUIDAD (\"continue\", mismo encuadre) desde el último fotograma del anterior. " +
+      "Lee «Planos con memoria de escena» en references/09-planificacion-clips.md. Textos en inglés salvo los @alias.",
+    schema: SCENE_MEMORY_SCHEMA,
+    async run(i, ctx) {
+      const sid = needSeries(ctx);
+      const node = await ctx.repo.getNodeByCode(sid, i.node_code);
+      if (!node) return `No existe el nodo ${i.node_code}.`;
+      if (node.script_doc && !node.script_doc.scenes.some((sc) => sc.id === i.scene_id)) {
+        return `⚠️ La escena ${i.scene_id} no existe en el guion de ${i.node_code}.`;
+      }
+      const { node_code: _code, ...mem } = i;
+      const memory = { ...mem, updated_at: new Date().toISOString() };
+      const graph = await ctx.repo.getGraph(sid);
+      const issues = graph ? [...sceneMemoryIssues(memory, graph), ...sceneStateIssues(memory.start_state, graph, "start_state")] : [];
+      if (!memory.start_state?.characters?.length) issues.push("Falta el estado de inicio (start_state): sin él, ningún clip sabe dónde está cada uno ni qué lleva en cada mano.");
+      const others = (node.scene_memories ?? []).filter((m) => m.scene_id !== i.scene_id);
+      await ctx.repo.updateNode(node.id, { scene_memories: [...others, memory] });
+      // Los fotogramas de partida compuestos con la memoria anterior ya no valen: se recomponen al generar.
+      const stale = (graph?.shots ?? []).filter((s) => s.node_id === node.id && s.scene_id === i.scene_id && s.clip_kind !== "scene" && s.start_frame_url);
+      const toReset = graph ? stale.filter((s) => composesFromMemory({ ...graph, nodes: graph.nodes.map((n) => (n.id === node.id ? { ...n, scene_memories: [...others, memory] } : n)) }, s)) : [];
+      for (const s of toReset) await ctx.repo.updateShot(s.id, { start_frame_url: null, clip_stale: s.clip_video_url ? true : s.clip_stale ?? false });
+      ctx.emit({ type: "patch", seriesId: sid });
+      const reset = toReset.length ? ` ${toReset.length} fotograma(s) de partida se recompondrán al generar.` : "";
+      const warn = issues.length ? `\n\n⚠️ Avisos:\n- ${issues.join("\n- ")}` : "";
+      return `Memoria de la escena ${i.scene_id} de ${i.node_code} guardada (${memory.characters.length} personaje(s)).${reset}${warn}`;
+    },
+  }),
   def({
     name: "plan_shots",
     description:
@@ -461,7 +636,7 @@ export const SHOT_TOOLS: ToolDef[] = [
       "antes de llamarla (sobre todo «Escena montada»). Por defecto cada clip es una ESCENA MONTADA (clip_kind \"scene\"): " +
       "una generación de ≤ 15 s por escena (o por tramo de una escena larga) con la escena en `description` (≤ 35 palabras), " +
       "el eje en `axis` y 2-6 planos en `timeline` (encuadre en `shot` + acción ≤ 15 palabras, cada uno de 1,5-4 s, casi todos medios " +
-      "y primeros planos). Plano a plano (clip_kind \"shot\") solo para planos sueltos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
+      "y primeros planos; lo que se dice en cada plano, literal, en su `dialogue`). Plano a plano (clip_kind \"shot\") solo para planos sueltos. Solo pasa las comprobaciones fijas. Para corregir planos ya creados usa update_shot, no vuelvas " +
       "a llamar a plan_shots.",
     schema: z.object({
       node_code: z.string(),
@@ -606,7 +781,9 @@ export const SHOT_TOOLS: ToolDef[] = [
         if (kind === "scene" && duration > 15.05) {
           warnings.push(`Clip ${order + 1}: escena montada de ${duration} s; ≤ 15 s por clip (divide la escena en dos clips, el segundo "continue").`);
         }
-        const speechNeeded = dialogueSecondsNeeded(sh.lines ?? []);
+        // Lo que se dice: las frases escritas en sus planos (`timeline[].dialogue`) + `lines` (voz en off).
+        const spokenInput = [...inputTimelineDialogue(sh.timeline), ...(sh.lines ?? [])];
+        const speechNeeded = dialogueSecondsNeeded(spokenInput);
         if (speechNeeded > duration + 0.2) {
           warnings.push(`Clip ${order + 1}: el habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${duration} s: alárgalo, acorta las réplicas o repártelas.`);
         }
@@ -643,6 +820,7 @@ export const SHOT_TOOLS: ToolDef[] = [
           const prevWide = i.shots.slice(0, order).some((p) => p.scene_id === sh.scene_id && WIDE_RE.test(p.description ?? ""));
           if (prevWide) warnings.push(`Clip ${order + 1}: segundo plano general de la escena; como Buzzy, un general como mucho por escena (para situar) y el resto medios, primeros planos y detalles.`);
         }
+        const split = splitTimelineDialogue(normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings, kind));
         const shot = await ctx.repo.createShot({
           series_id: sid, node_id: node.id, order_index: order,
           duration_seconds: duration, description: sh.description,
@@ -652,14 +830,17 @@ export const SHOT_TOOLS: ToolDef[] = [
           prop_ids: shotPropIds.length ? shotPropIds : null,
           transition: order === 0 && transition === "continue" ? "cut" : transition,
           last_frame_context: sh.last_frame_context?.trim() || null,
+          start_context: sh.start_context?.trim() || null,
+          state_after: sh.state_after ?? null,
+          shot_type: sh.framing?.trim() || null,
           axis: sh.axis?.trim() || null,
           clip_kind: kind,
-          timeline: normalizeTimeline(sh.timeline, duration, `Clip ${order + 1}`, warnings, kind),
+          timeline: split.timeline,
           sound: sh.sound?.trim() || null,
           on_screen_text: onScreenText,
           location_id: shotLocId,
           requires_lip_sync: sh.requires_lip_sync ?? false,
-          audio_mode: defaultAudioMode(sh, chars, `Clip ${order + 1}`, warnings),
+          audio_mode: defaultAudioMode({ audio_mode: sh.audio_mode, lines: spokenInput }, chars, `Clip ${order + 1}`, warnings),
           music_override: sh.music_override ?? null,
           status: "planned",
           scene_id: sh.scene_id,
@@ -675,12 +856,12 @@ export const SHOT_TOOLS: ToolDef[] = [
         });
 
         for (const name of sh.characters ?? []) noteNoSheet(name, order + 1);
-        for (const line of sh.lines ?? []) if (line.kind === "dialogue") noteNoSheet(line.character, order + 1);
+        for (const line of spokenInput) if (line.kind === "dialogue") noteNoSheet(line.character, order + 1);
         let lineOrder = 0;
-        for (const line of sh.lines ?? []) {
+        for (const line of clipLines(split.spoken, sh.lines, kind, split.timeline, `Clip ${order + 1}`, warnings)) {
           const who = lineSpeaker(line, chars, `Clip ${order + 1}`, warnings);
           await ctx.repo.createLine({
-            series_id: sid, node_id: node.id, shot_id: shot.id, order_index: lineOrder++,
+            series_id: sid, node_id: node.id, shot_id: shot.id, beat_index: line.beat_index, order_index: lineOrder++,
             kind: line.kind, character_id: who.character_id, speaker: who.speaker,
             text: line.text, voice_fx: line.voice_fx ?? null,
           });
@@ -788,6 +969,9 @@ export const SHOT_TOOLS: ToolDef[] = [
         "Si cambias la acción y cambia cómo acaba, actualízalo; revisa también el clip siguiente si es \"continue\".",
     ),
       axis: z.string().optional().describe("Eje de la escena en una frase (ver plan_shots). Vacío = sin eje."),
+      framing: z.string().optional().describe("SOLO plano a plano con memoria de escena (set_scene_memory): el ENCUADRE en inglés y en ≤ 20 palabras («medium shot of Elian Vale from the workbench side: the round window behind him, the door off-screen on the LEFT»). Dos planos con el mismo encuadre empiezan igual («wide shot, the whole room»): el segundo usa el fotograma del primero como guía de cámara."),
+      start_context: z.string().optional().describe("SOLO plano a plano con memoria de escena: «así empieza», el PRIMER instante del plano en inglés y con @alias (≤ 35 palabras): dónde está cada uno, por posición en pantalla, y qué hace cada mano. Sin él vale el «así termina» del plano anterior de la escena (o las posiciones de inicio de la memoria en el primero). Escríbelo cuando el plano empiece distinto de como acabó el anterior."),
+      state_after: SCENE_STATE_SCHEMA.nullable().optional().describe("Lo que cambia al terminar el clip (sustituye al anterior; null = nada cambia). Ver plan_shots."),
       timeline: TIMELINE_SCHEMA.describe("Línea de tiempo del clip (sustituye a la anterior; [] = sin tramos). Ver plan_shots."),
       sound: SOUND_SCHEMA,
       on_screen_text: ON_SCREEN_TEXT_SCHEMA,
@@ -814,11 +998,20 @@ export const SHOT_TOOLS: ToolDef[] = [
       if (rest.last_frame_context !== undefined) patch.last_frame_context = rest.last_frame_context.trim() || null;
       if (rest.sound !== undefined) patch.sound = rest.sound.trim() || null;
       if (rest.axis !== undefined) patch.axis = rest.axis.trim() || null;
+      delete patch.framing;
+      if (rest.framing !== undefined) patch.shot_type = rest.framing.trim() || null;
+      if (rest.start_context !== undefined) patch.start_context = rest.start_context.trim() || null;
+      if (rest.state_after !== undefined) patch.state_after = rest.state_after ?? null;
       if (rest.on_screen_text !== undefined) patch.on_screen_text = rest.on_screen_text.trim() || null;
+      // Diálogo escrito en los planos de la nueva línea de tiempo (si lo trae, sustituye al diálogo del clip).
+      let timelineSpoken: PlacedLine[] | null = null;
+      let shotKind: "scene" | "shot" = "shot";
       if (rest.timeline !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
-        const kind = (rest.clip_kind ?? current?.clip_kind) === "scene" ? "scene" : "shot";
-        patch.timeline = normalizeTimeline(rest.timeline, rest.duration_seconds ?? current?.duration_seconds ?? 5, "Plano", warnings0, kind);
+        shotKind = (rest.clip_kind ?? current?.clip_kind) === "scene" ? "scene" : "shot";
+        const split = splitTimelineDialogue(normalizeTimeline(rest.timeline, rest.duration_seconds ?? current?.duration_seconds ?? 5, "Plano", warnings0, shotKind));
+        patch.timeline = split.timeline;
+        if (split.spoken.length) timelineSpoken = split.spoken;
       }
       if (ignore_continuity_conflicts !== undefined) {
         const current = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
@@ -831,7 +1024,7 @@ export const SHOT_TOOLS: ToolDef[] = [
         else warnings0.push("ignore_review_blockers: este clip aún no tiene revisión de coherencia (usa review_shots); no hay nada que ignorar.");
       }
       const warnings: string[] = warnings0;
-      const affectsImage = ["description", "axis", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
+      const affectsImage = ["description", "axis", "framing", "start_context", "characters", "wardrobe", "props", "transition", "location", "generation_mode", "start_frame_url", "end_frame_url"].some(
         (k) => (i as Record<string, unknown>)[k] !== undefined,
       );
 
@@ -895,35 +1088,56 @@ export const SHOT_TOOLS: ToolDef[] = [
           }
         }
       }
-      if (affectsImage || lines !== undefined) patch.clip_stale = true;
+      if (affectsImage || lines !== undefined || timelineSpoken) patch.clip_stale = true;
+      // Memoria de escena: otro encuadre u otro «así empieza» = otro fotograma de partida (se recompone).
+      if (i.framing !== undefined || i.start_context !== undefined) patch.start_frame_url = null;
 
       const shot = await ctx.repo.updateShot(shot_id, patch);
 
       // `lines` reemplaza SOLO las de este plano (plan_shots hace lo mismo pero para todo el nodo).
-      if (lines !== undefined || i.duration_seconds !== undefined) {
+      const existingLines = ((await ctx.repo.getGraph(sid))?.lines ?? []).filter((l) => l.shot_id === shot_id).sort((a, b) => a.order_index - b.order_index);
+      const rebuildLines = lines !== undefined || !!timelineSpoken;
+      // Frases nuevas del clip: el diálogo de los planos (si viene) o el de `lines` o el que ya tenía; la voz en off, de `lines` o la que tenía.
+      const keptDialogue: PlacedLine[] = existingLines
+        .filter((l) => l.kind === "dialogue")
+        .map((l) => ({ kind: "dialogue", character: l.speaker, text: l.text, voice_fx: l.voice_fx ?? undefined, beat_index: l.beat_index ?? null }));
+      const keptNarration = existingLines
+        .filter((l) => l.kind === "narration")
+        .map((l) => ({ kind: "narration" as const, character: l.speaker ?? undefined, text: l.text, voice_fx: l.voice_fx ?? undefined }));
+      const newLines: PlacedLine[] = !rebuildLines
+        ? []
+        : timelineSpoken
+          ? clipLines(timelineSpoken, lines ?? keptNarration, shotKind, patch.timeline as Shot["timeline"], "Plano", warnings)
+          : clipLines([], [...(lines ?? []).filter((l) => l.kind === "dialogue"), ...(lines ?? keptNarration).filter((l) => l.kind === "narration")], shotKind, (patch.timeline as Shot["timeline"]) ?? shot.timeline, "Plano", warnings);
+      if (!rebuildLines && rest.timeline !== undefined) {
+        const n = (patch.timeline as Shot["timeline"])?.length ?? 0;
+        const out = keptDialogue.filter((l) => typeof l.beat_index === "number" && l.beat_index >= n);
+        if (out.length) warnings.push(`La nueva línea de tiempo tiene ${n} plano(s) y ${out.length} frase(s) estaban en un plano que ya no existe: vuelve a escribir el diálogo en el \`dialogue\` de cada plano.`);
+      }
+      if (lines !== undefined || timelineSpoken || i.duration_seconds !== undefined) {
         const cur = (await ctx.repo.listShots(sid)).find((s) => s.id === shot_id);
-        const textLines = lines ?? (await ctx.repo.getGraph(sid))?.lines.filter((l) => l.shot_id === shot_id) ?? [];
+        const textLines = rebuildLines ? newLines : existingLines;
         const dur = i.duration_seconds ?? cur?.duration_seconds ?? 0;
         const speechNeeded = dialogueSecondsNeeded(textLines);
         if (dur && speechNeeded > dur + 0.2) {
           warnings.push(`El habla necesita ~${speechNeeded} s a ~2,5 palabras/s y el clip dura ${dur} s: alárgalo, acorta las réplicas o repártelas.`);
         }
       }
-      if (lines !== undefined) {
+      if (rebuildLines) {
         await ctx.repo.deleteLinesOfShot(shot_id);
         const chars = await ctx.repo.listCharacters(sid);
         let lineOrder = 0;
-        for (const line of lines) {
+        for (const line of newLines) {
           const who = lineSpeaker(line, chars, "Plano", warnings);
           await ctx.repo.createLine({
-            series_id: sid, node_id: shot.node_id, shot_id, order_index: lineOrder++,
+            series_id: sid, node_id: shot.node_id, shot_id, beat_index: line.beat_index, order_index: lineOrder++,
             kind: line.kind, character_id: who.character_id, speaker: who.speaker,
             text: line.text, voice_fx: line.voice_fx ?? null,
           });
         }
       }
       // Narraciones del guion de los beats del plano que no estén ya en ningún plano del episodio.
-      if (lines !== undefined || i.beat_ids !== undefined) {
+      if (rebuildLines || i.beat_ids !== undefined) {
         const node = await ctx.repo.getNode(shot.node_id);
         const beatIds = i.beat_ids ?? shot.beat_ids ?? null;
         if (node?.script_doc && beatIds?.length) {
@@ -1328,6 +1542,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
 
   const isSingleShot = input.shot_order !== undefined;
   const allShots = (await ctx.repo.listShots(sid)).filter((s) => s.node_id === node.id).sort((a, b) => a.order_index - b.order_index);
+  if (input.frames_only) return runFramesOnly(ctx, input, node.id, allShots);
   let targetShots = isSingleShot ? allShots.filter((s) => s.order_index === input.shot_order) : allShots;
   if (targetShots.length === 0) {
     return { status: "error", message: `No hay plano${isSingleShot ? ` con orden ${input.shot_order}` : "s"} en ${input.node_code}.` };
@@ -1716,6 +1931,7 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   let totalCost = 0;
   let orderIndex = 0;
   const videoJobIdByShotId = new Map<string, string>();
+  const frameJobIdByShotId = new Map<string, string>();
   let isFirstShot = true;
 
   for (const shot of targetShots) {
@@ -1729,7 +1945,9 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     const framePlan = framePlanForShot(shotForJob, graph, caps, hasPrev);
     const waitsForPrevVideo = framePlan.fromPreviousShot && (framePlan.mode === "first_last" || !shotForJob.start_frame_url);
     // "regenerate" fuerza un fotograma NUEVO solo cuando se compone.
-    const createFrame = framePlan.composeFrame && (!shotForJob.start_frame_url || forceSingle);
+    // Con memoria de escena el fotograma se revisa aparte: rehacer el clip lo reutiliza (para recomponerlo,
+    // frames_only + regenerate).
+    const createFrame = framePlan.composeFrame && (!shotForJob.start_frame_url || (forceSingle && !composesFromMemory(graph, shotForJob)));
 
     const est = estimateShotCost(shotForJob, graph, caps);
     totalCost += est.cost_usd ?? 0;
@@ -1741,14 +1959,20 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
     let frameJobId: string | null = null;
     if (createFrame) {
       const d = buildShotJobData("image", { shot: shotForJob, graph, caps });
+      // Memoria de escena: si un plano anterior de la escena tiene el MISMO encuadre y su fotograma se hace en
+      // esta tanda, este espera a ese (lo usa como referencia de encuadre; el envío rehace el prompt).
+      const sameFraming = composesFromMemory(graph, shotForJob) ? sameFramingShot(graph, shotForJob) : null;
+      const framingDep = sameFraming && !sameFraming.start_frame_url ? frameJobIdByShotId.get(sameFraming.id) : undefined;
+      const frameDeps = [...extraDeps, ...(framingDep ? [framingDep] : [])];
       const frameJob = await ctx.repo.createJob({
         series_id: sid, kind: "image", provider: d.provider, model: d.model, payload: d.payload, shot_id: shot.id,
         label: `Fotograma · ${shotLabel}`, target: { entity: "shot_frame", id: shot.id },
         batch_id: batch?.id ?? null, order_index: batch ? orderIndex++ : null,
-        depends_on_job_ids: extraDeps.length ? extraDeps : null,
+        depends_on_job_ids: frameDeps.length ? frameDeps : null,
       });
       jobsCreated.push(frameJob.id);
       frameJobId = frameJob.id;
+      frameJobIdByShotId.set(shot.id, frameJob.id);
     }
 
     // Dependencias del vídeo: su propio fotograma (si se crea en esta tanda) o, en una cadena
@@ -1830,13 +2054,71 @@ async function runGenerateStructured(ctx: ToolContext, input: GenerateInput, pri
   };
 }
 
+/**
+ * Solo los fotogramas de partida (memoria de escena): un job de imagen por plano que compone fotograma y aún no
+ * lo tiene (o el plano pedido con `regenerate`), sin vídeo. Para revisarlos antes de pagar los clips; el
+ * fotograma de un plano con el mismo encuadre que otro anterior espera a ese (lo usa como guía de cámara).
+ */
+async function runFramesOnly(ctx: ToolContext, input: GenerateInput, nodeId: string, allShots: Shot[]): Promise<ToolOutcome> {
+  const sid = needSeries(ctx);
+  const graph = await ctx.repo.getGraph(sid);
+  if (!graph) return { status: "error", message: "No se pudo cargar la serie." };
+  const caps = await listAllProviderCapabilities().catch(() => null);
+  const isSingleShot = input.shot_order !== undefined;
+  const scope = isSingleShot ? allShots.filter((s) => s.order_index === input.shot_order) : allShots;
+  const force = isSingleShot && input.regenerate === true;
+  const targets = scope.filter((s) => {
+    const plan = framePlanForShot(s, graph, caps, allShots.some((o) => o.order_index < s.order_index));
+    return plan.composeFrame && (force || !s.start_frame_url);
+  });
+  if (targets.length === 0) {
+    return { status: "ok", message: `No hay fotogramas de partida pendientes en ${input.node_code} (ya están hechos o los planos encadenan). Usa regenerate:true en un plano para rehacer el suyo.` };
+  }
+  const cost = targets.length * FRAME_IMAGE_COST_USD;
+  if (ctx.actor === "director" && input.user_confirmed_cost !== true) {
+    return {
+      status: "blocked",
+      code: "cost_not_confirmed",
+      message: `Son ${targets.length} fotograma(s), ~$${cost.toFixed(2)}. Enséñale el coste al usuario y vuelve a llamar con user_confirmed_cost:true cuando lo acepte.`,
+      cost_usd: cost,
+    };
+  }
+  if (input.dry_run) {
+    return { status: "needs_confirmation", code: "ready", message: `Listo para componer ${targets.length} fotograma(s) de partida.`, cost_usd: cost, options: [{ id: "confirm", label: "Componer fotogramas", input_patch: { dry_run: false } }] };
+  }
+  const jobIds: string[] = [];
+  const byShot = new Map<string, string>();
+  for (const s of targets) {
+    const d = buildShotJobData("image", { shot: s, graph, caps });
+    const same = composesFromMemory(graph, s) ? sameFramingShot(graph, s) : null;
+    const dep = same && (!same.start_frame_url || byShot.has(same.id)) ? byShot.get(same.id) : undefined;
+    const job = await ctx.repo.createJob({
+      series_id: sid, kind: "image", provider: d.provider, model: d.model, payload: d.payload, shot_id: s.id,
+      label: `Fotograma · ${input.node_code} · plano ${s.order_index + 1}`, target: { entity: "shot_frame", id: s.id },
+      depends_on_job_ids: dep ? [dep] : null,
+    });
+    jobIds.push(job.id);
+    byShot.set(s.id, job.id);
+  }
+  void nodeId;
+  const { getEngine } = await import("@/lib/jobs/engine");
+  getEngine().kick();
+  ctx.emit({ type: "patch", seriesId: sid });
+  return {
+    status: "ok",
+    message: `Encolados ${jobIds.length} fotograma(s) de partida de ${input.node_code} (planos ${targets.map((s) => s.order_index + 1).join(", ")}), ~$${cost.toFixed(2)}. Revísalos con el usuario (manos y objetos) antes de generar los clips.`,
+    cost_usd: cost,
+    data: { job_ids: jobIds, target_shot_ids: targets.map((s) => s.id) },
+  };
+}
+
 /** De qué plano anterior depende la cadena "continue" de este plano (si la hay), según
  * `buildShotJobData("video", …)`: para enlazar el job de vídeo nuevo al job de vídeo del anterior. */
 /** Plan de fotogramas de un plano con su modelo EFECTIVO (ver `planClipFrames` en production.ts). */
 function framePlanForShot(shot: Shot, graph: SeriesGraph, caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null, hasPreviousShot: boolean): ClipFramePlan {
   const eff = resolveEffectiveProduction(shot, graph.series);
   const modelCaps = resolveVideoModelCaps(caps, eff.provider, eff.model || null);
-  return planClipFrames(shot, { modelCaps, provider: eff.provider, model: eff.model, hasPreviousShot, hasReferences: shotHasMentionReferences(shot, graph) });
+  return planClipFrames(shot, { modelCaps, provider: eff.provider, model: eff.model, hasPreviousShot, hasReferences: shotHasMentionReferences(shot, graph), memoryCompose: composesFromMemory(graph, shot) });
 }
 
 function chainDependsOnShotId(shot: Shot, graph: SeriesGraph, caps: Awaited<ReturnType<typeof listAllProviderCapabilities>> | null): string | null {

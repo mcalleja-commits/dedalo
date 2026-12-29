@@ -177,6 +177,7 @@
     "generate_cover",
     "set_cover",
     "plan_shots",
+    "set_scene_memory",
     "update_shot",
     "review_shots",
     "review_scene_continuity",

@@ -16,6 +16,10 @@ import { FRAME_IMAGE_COST_USD } from "@/lib/pricing/vulcano-prices";
 import { findR2VEntryByNativeModel } from "@/lib/r2v/registry";
 import { extractMentions } from "@/lib/elements/alias";
 import { languagePhraseForCode } from "@/lib/r2v/language";
+import {
+  aliasesToNames, composesFromMemory, heightsSentence, memoryAxis, memoryCharacterLine, memoryFraming, memoryOnScreen,
+  memoryPropLine, memoryPropsOnScreen, memorySetLine, memoryStartText, sameFramingFrame, sceneMemoryFor, sentence,
+} from "@/lib/scene-memory";
 
 export interface SceneRef {
   label: string;
@@ -201,6 +205,8 @@ export function planClipFrames(
     hasPreviousShot?: boolean;
     /** El clip menciona elementos con `@alias` (ver `shotHasMentionReferences`). Por defecto, sí. */
     hasReferences?: boolean;
+    /** Memoria de escena: primer plano de la escena o corte → fotograma compuesto desde la memoria (`composesFromMemory`). */
+    memoryCompose?: boolean;
   },
 ): ClipFramePlan {
   const mode = resolveClipMode(shot, opts.modelCaps);
@@ -213,6 +219,9 @@ export function planClipFrames(
     if (!startFrameUrl && !fromPreviousShot) missing.push("fotograma inicial");
     if (!endFrameUrl) missing.push("fotograma final");
     return { mode, composeFrame: false, fromPreviousShot, startFrameUrl, endFrameUrl, missing };
+  }
+  if (opts.memoryCompose) {
+    return { mode, composeFrame: true, fromPreviousShot: false, startFrameUrl: null, endFrameUrl: null, missing: [] };
   }
   return {
     mode,
@@ -567,6 +576,7 @@ export function estimateShotCost(shot: Shot, graph: Pick<SeriesGraph, "series">,
     provider: effective.provider,
     model: effective.model,
     hasReferences: shotHasMentionReferences(shot, graph as Partial<SeriesGraph>),
+    memoryCompose: "nodes" in graph && "shots" in graph ? composesFromMemory(graph as SeriesGraph, shot) : false,
   });
   const needsFrameCost = framePlan.composeFrame && !shot.start_frame_url;
   const frameCost = needsFrameCost ? FRAME_IMAGE_COST_USD : 0;
@@ -668,6 +678,72 @@ const FRAME_IMAGE_MODEL = {
 } as const;
 
 /**
+ * Fotograma de partida desde la MEMORIA DE LA ESCENA (rama v5_memoria; mismo prompt que la prueba de E1 S3 con
+ * Muse, que mantuvo el guante en la misma mano en los 3 planos). Referencias, en orden: el plató (el propio de
+ * la escena o la hoja de la localización), la ficha de cada personaje en cuadro (por vestuario), la hoja de los
+ * objetos que llevan según la memoria y, si un plano anterior de la escena tiene el mismo encuadre, su
+ * fotograma (solo para el encuadre). El prompt es el INSTANTE inicial: encuadre + estado de inicio, no la acción.
+ */
+export function memoryFrameJob(graph: SeriesGraph, node: StoryNode, shot: Shot): { prompt: string; urls: string[] } | null {
+  const mem = sceneMemoryFor(graph, shot);
+  if (!mem) return null;
+  const urls: string[] = [];
+  const lines: string[] = [];
+  const tag = (u: string) => {
+    const i = urls.indexOf(u);
+    if (i >= 0) return `Image ${i + 1}`;
+    urls.push(u);
+    return `Image ${urls.length}`;
+  };
+  // Plató.
+  const locId = shot.location_id ?? node.location_id ?? null;
+  const loc = locId ? graph.locations.find((l) => l.id === locId) : null;
+  const setUrl = mem.set_image_url || (loc ? locationRefImage(loc) : null);
+  const placeName = loc?.name ?? "the place";
+  if (setUrl) lines.push(memorySetLine(tag(setUrl), placeName, mem, graph, true));
+  else lines.push(`${placeName}: ${sentence(aliasesToNames(mem.layout, graph))}`);
+  lines.push(`Camera axis: ${memoryAxis(mem, graph)}`);
+  // Personajes en cuadro (una hoja por vestuario del plano; la por defecto si el vestuario no tiene hoja).
+  const onScreen = memoryOnScreen(graph, shot);
+  const who: string[] = [];
+  for (const c of onScreen) {
+    const look = shotLooksFor(shot, c.id)[0];
+    const url = (look ? characterLookSheet(c, look) : null) ?? characterRefImage(c);
+    who.push(memoryCharacterLine(url ? tag(url) : null, c, mem, graph, look));
+  }
+  // Objetos de la memoria (con su mano por posición en pantalla).
+  for (const { owner, prop } of memoryPropsOnScreen(mem, onScreen)) {
+    const p = prop.ref ? graph.props.find((x) => x.alias?.toLowerCase() === prop.ref!.replace(/^@/, "").toLowerCase()) : null;
+    const url = p ? p.sheet_url || p.image_url || null : null;
+    who.push(memoryPropLine(url ? tag(url) : null, owner, prop, graph));
+  }
+  // Otros objetos fijados en el plano que la memoria no recoge.
+  for (const pid of (shot.prop_ids ?? []).slice(0, MAX_PROP_REFS_PER_SHOT)) {
+    const p = graph.props.find((x) => x.id === pid);
+    const url = p ? p.sheet_url || p.image_url || null : null;
+    if (p && url && !urls.includes(url)) who.push(`${tag(url)} is ${p.name}: the same shape, size, colours and materials.`);
+  }
+  if (who.length) lines.push(`${who.join(" ")} From each reference use only the person, place or object, never its background, views or labels.`);
+  const h = heightsSentence(onScreen);
+  if (h) lines.push(h);
+  // Encuadre (y el fotograma de un plano anterior con el mismo encuadre, solo como guía de cámara).
+  const framing = memoryFraming(shot, graph) ?? sentence(frameVisualPrompt(aliasesToNames(shot.description ?? "", graph)));
+  const same = sameFramingFrame(graph, shot);
+  const sameSentence = same ? ` Use ${tag(same)} only as the framing and layout reference of this shot (same camera, same room), not for the poses.` : "";
+  const ratio = shot.aspect_ratio ?? graph.series.production_settings?.aspect_ratio ?? graph.series.aspect_ratio ?? "9:16";
+  const style = graph.series.visual_style_spec?.medium?.trim() || seriesVisualStyleText(graph.series)?.split(/(?<=\.)\s/)[0] || "photoreal film still";
+  const start = memoryStartText(graph, shot, mem);
+  const prompt = [
+    `Vertical ${ratio} film still, the FIRST frame of a shot. Style: ${sentence(style)} Shot: ${framing}${sameSentence}`,
+    "Keep exactly this framing: in a medium shot or a close-up the room is cropped, and whatever falls outside the frame is not visible.",
+    ...lines,
+    start ? `Exactly this moment: ${start}` : null,
+    "No text, no subtitles.",
+  ].filter(Boolean).join("\n");
+  return { prompt, urls };
+}
+
+/**
  * Construye el payload de un job de generación (imagen/vídeo) de un plano. Centraliza el mapeo
  * ajustes → payload de Vulcano para que el editor de plano y la generación en lote del episodio
  * produzcan exactamente lo mismo. Usa `settings` si se pasan (p. ej. el estado local del editor);
@@ -723,7 +799,7 @@ export function buildShotJobData(
 
   // Fotograma multi-referencia: cuando es imagen y hay al menos una referencia https, usa el modelo
   // por defecto del fotograma (nano-banana vía Wiro); si no, se mantiene Grok (y TextToImage si no hay refs).
-  const frame = kind === "image" && httpsRefs.length > 0 ? FRAME_IMAGE_MODEL : null;
+  const frame = kind === "image" && (httpsRefs.length > 0 || composesFromMemory(graph, shot)) ? FRAME_IMAGE_MODEL : null;
 
   const imageProvider = frame ? frame.vulcano_provider : provider === "auto" ? null : provider;
   const imageModel = frame ? frame.model : model || null;
@@ -753,17 +829,22 @@ export function buildShotJobData(
   //
   // Modo del clip (Omni Reference / Start & end frame, ver `planClipFrames`): decide qué fotograma
   // inicial lleva el vídeo y, en Start & end frame, el final (`last_frame`, como lo pide Vulcano).
+  const memoryCompose = composesFromMemory(graph, { ...shot, generation_mode: generationMode });
   const framePlan = planClipFrames(
     { ...shot, generation_mode: generationMode },
-    { modelCaps, provider, model, hasPreviousShot: !!prevShot, hasReferences: shotHasMentionReferences(shot, graph) },
+    { modelCaps, provider, model, hasPreviousShot: !!prevShot, hasReferences: shotHasMentionReferences(shot, graph), memoryCompose },
   );
   // `frame_source` le dice al motor de jobs (`jobs/submit.ts`) si puede recoger el fotograma guardado
   // del plano: solo cuando se compone ("composed") o se encadena ("previous"); nunca en un corte de
   // Omni Reference con referencias (iría solo con ellas) ni en Start & end frame (va la imagen elegida).
-  const frameSource: "composed" | "previous" | "user" | "none" =
+  // "scene_memory": fotograma compuesto desde la memoria de la escena; el envío lo pone como PRIMER fotograma
+  // detrás de las referencias (Muse: `in_refs`), no en `image` como el compuesto de los modelos sin referencias.
+  const frameSource: "composed" | "previous" | "user" | "none" | "scene_memory" =
     framePlan.mode === "first_last"
       ? framePlan.fromPreviousShot ? "previous" : "user"
-      : framePlan.fromPreviousShot ? "previous" : framePlan.composeFrame ? "composed" : "none";
+      : memoryCompose ? "scene_memory" : framePlan.fromPreviousShot ? "previous" : framePlan.composeFrame ? "composed" : "none";
+  // Fotograma de la memoria: referencias y prompt propios (plató, fichas, objetos y la mano en pantalla).
+  const memoryFrame = kind === "image" && memoryCompose && node ? memoryFrameJob(graph, node, shot) : null;
   const videoFrameUrl =
     framePlan.mode === "first_last"
       ? framePlan.startFrameUrl
@@ -779,19 +860,24 @@ export function buildShotJobData(
     model: kind === "video" ? vulcanoModel : imageModel,
     payload: {
       prompt:
-        kind === "image"
+        memoryFrame
+          ? memoryFrame.prompt
+          : kind === "image"
           ? `${shot.frame_prompt ?? frameVisualPrompt(shot.description ?? "")}${refsLegend}${styleSuffix}${NO_TEXT_SUFFIX}`
           : `${legacyVideoText(shot, graph, buildShotActionText(shot))}${styleSuffix}${soundtrackSuffix}`,
       generation_mode: kind === "video" ? framePlan.mode : generationMode,
       // `frame_image_url` es el campo de TRANSPORTE del job (el proveedor lo envía como `image`); el
       // del plano es `start_frame_url`.
-      frame_image_url: kind === "video" ? videoFrameUrl : shot.start_frame_url,
-      frame_source: kind === "video" ? frameSource : undefined,
+      // Memoria: nunca editar un fotograma anterior (nano-banana editaría esa imagen e ignoraría las fichas).
+      frame_image_url: kind === "video" ? videoFrameUrl : memoryFrame ? null : shot.start_frame_url,
+      // Imagen: "scene_memory" pide al envío rehacer el prompt con el grafo de ese momento (el fotograma de un
+      // plano anterior con el mismo encuadre puede no existir aún al encolar).
+      frame_source: kind === "video" ? frameSource : memoryFrame ? "scene_memory" : undefined,
       // Start & end frame: imagen final (clave `last_frame` de ImageToVideo en Vulcano).
       last_frame: kind === "video" && framePlan.mode === "first_last" ? framePlan.endFrameUrl : undefined,
       last_frame_url: shot.last_frame_url,
       depends_on_shot_id: dependsOnShotId,
-      reference_image_urls: httpsRefs,
+      reference_image_urls: memoryFrame ? memoryFrame.urls : httpsRefs,
       reference_audio_urls: shot.reference_audio_urls,
       duration_seconds: durationSeconds,
       resolution: frame ? frame.resolution : resolution,

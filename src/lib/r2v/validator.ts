@@ -68,6 +68,8 @@ export interface ReferencePlanItem {
   label: string;
   look?: string | null;
   url: string | null;
+  /** Transformación en el plano (dos vestuarios): «before» = la hoja con la que empieza, «after» = la del final. */
+  phase?: "before" | "after" | null;
 }
 
 export interface ReferencePlanWarning {
@@ -147,7 +149,7 @@ export function resolveAliasVisual(
   graph: SeriesGraph,
   shot: Shot,
   el: AliasedElement,
-): { label: string; look: string | null; url: string | null; wardrobeWarning?: string } | null {
+): { label: string; look: string | null; url: string | null; wardrobeWarning?: string; after?: { label: string; look: string; url: string | null } } | null {
   if (el.kind === "character") {
     const character = graph.characters.find((c) => c.id === el.id) ?? null;
     if (!character || character.kind === "narrator") return null; // sin retrato/hoja: nunca es referencia visual.
@@ -155,11 +157,16 @@ export function resolveAliasVisual(
     const look = looks[0] ?? null;
     const url = (look ? characterLookSheet(character, look) : null) ?? characterRefImage(character);
     const label = look && !isDefaultLook(look) ? `${character.name} · ${look}` : character.name;
-    const wardrobeWarning =
-      looks.length > 1
-        ? `"${character.name}" tiene una transformación de vestuario en este plano; R2V aún no admite un par antes/después por alias, se usa solo "${look}".`
-        : undefined;
-    return { label, look, url, wardrobeWarning };
+    // Transformación (29-12-2026, Guardianes): viajan las DOS hojas, la de antes y la de después. Con solo la
+    // del final, Muse inventaba la ropa de partida y el cuerpo desaparecía mientras se encajaba la armadura.
+    if (looks.length > 1) {
+      const endLook = looks[1];
+      const endUrl = characterLookSheet(character, endLook);
+      const endLabel = isDefaultLook(endLook) ? character.name : `${character.name} · ${endLook}`;
+      const wardrobeWarning = endUrl ? undefined : `"${endLabel}" no tiene hoja: la transformación de ${character.name} irá solo con su hoja de partida.`;
+      return { label, look, url, wardrobeWarning, after: { label: endLabel, look: endLook, url: endUrl } };
+    }
+    return { label, look, url };
   }
   if (el.kind === "location") {
     const location = graph.locations.find((l) => l.id === el.id) ?? null;
@@ -202,7 +209,7 @@ export function buildReferenceItems(
 
     const resolved = resolveAliasVisual(graph, shot, el);
     if (!resolved) continue; // narrador o entidad borrada: sin referencia visual.
-    if (resolved.wardrobeWarning) warnings.push({ code: "wardrobe_pair_unsupported", message: resolved.wardrobeWarning });
+    if (resolved.wardrobeWarning) warnings.push({ code: "wardrobe_after_sheet_missing", message: resolved.wardrobeWarning });
 
     if (!resolved.url) {
       warnings.push({ code: "missing_sheet", message: `"${resolved.label}" todavía no tiene imagen/hoja de referencia: este plano se generará sin su identidad visual anclada.` });
@@ -221,7 +228,14 @@ export function buildReferenceItems(
 
     const tag = rule.template.replace("{n}", String(assignedCount + tagStart));
     assignedCount++;
-    items.push({ tag, alias: el.alias, kind: el.kind, label: resolved.label, look: resolved.look, url: resolved.url });
+    const pair = resolved.after?.url ? resolved.after : null;
+    items.push({ tag, alias: el.alias, kind: el.kind, label: resolved.label, look: resolved.look, url: resolved.url, phase: pair ? "before" : null });
+    if (pair) {
+      const fits = rule.max == null || assignedCount < rule.max;
+      const endTag = fits ? rule.template.replace("{n}", String(assignedCount + tagStart)) : null;
+      if (fits) assignedCount++;
+      items.push({ tag: endTag, alias: el.alias, kind: el.kind, label: pair.label, look: pair.look, url: pair.url, phase: "after" });
+    }
   }
 
   return { items, warnings };

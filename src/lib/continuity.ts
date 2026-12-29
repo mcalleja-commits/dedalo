@@ -32,6 +32,9 @@ export function reconcileContinuity(shots: Shot[]): ContinuityUpdate[] {
     // Start & end frame: el inicio lo elige el usuario (si lo deja vacío, el envío ya usa el último
     // fotograma del anterior); la continuidad no lo pisa.
     if (cur.generation_mode === "first_last") continue;
+    // Plano a plano y escena nueva: arranca desde la memoria de SU escena (si la tiene), nunca desde el
+    // último fotograma de la escena anterior (rama v5_memoria).
+    if (cur.clip_kind !== "scene" && cur.scene_id && prev.scene_id && cur.scene_id !== prev.scene_id) continue;
 
     const boundary = prev.last_frame_url ?? null;
     if (!boundary) continue; // el anterior aún no tiene fotograma final conocido

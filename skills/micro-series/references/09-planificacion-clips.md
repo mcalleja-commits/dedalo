@@ -8,6 +8,110 @@ Es la fase que más decide si el episodio funciona. Léela antes de cada `plan_s
 Partir el episodio en clips que, montados, se vean como **una película continua**: sin saltos de cara,
 de ropa, de luz ni de posición, con el diálogo completo y con lip-sync.
 
+## Estado de escena: cada clip sabe dónde está todo (rama v5_memoria, 28-12-2026) — LO PRIMERO
+
+**Qué pidió el usuario:** «si el personaje está sentado a la izquierda de la mesa y el siguiente clip es un corte
+de plano, el modelo debe saber que está sentado a la izquierda de la mesa; que no cambien ventanas, puertas…;
+haz un bloque en el prompt y luego indica la acción». Fallos que esto corrige: el guante que salta de mano, la
+lámpara que vuelve a encenderse, el personaje que aparece sentado donde estaba de pie.
+
+**Cómo se planifica una escena con memoria:**
+1. Clips de **≤ 15 s con los cortes dentro** (`clip_kind: "scene"`, 2-4 planos en `timeline`): dentro de una
+   misma generación el modelo mantiene posiciones, luz y vestuario. Los fallos están en las UNIONES entre clips:
+   cuantas menos, mejor.
+2. `set_scene_memory` con `layout`, `camera_axis`, `light` y **`start_state`** (el vestuario NO: lo pone la hoja; ver «La hoja es sagrada»): TODOS
+   los personajes del sitio (también el escondido, y el que aún no ha entrado con `in_scene: false`), cada uno con:
+   - `place`: dónde está **respecto a los muebles Y a los demás** («behind the left half of the workbench, in
+     front of the toy shelf»; «one step in front of Elian, on Elian's LEFT side, between him and the door»), nunca
+     «a la izquierda del cuadro» (eso cambia con cada ángulo). El modelo lo cumple al pie de la letra: en la
+     prueba, un «between Elian and the workbench» mal puesto le cambió el lado a Oren en el clip siguiente;
+   - `posture` («standing», «sitting on the stool»), `facing` (`camera`, `away`, `frame_left`, `frame_right`);
+   - `right_hand` / `left_hand`: qué hay en **SU** mano («wears the gauntlet, the sleeve over it», «bare»). No
+     escribas el lado del cuadro: **lo calcula el código** según `facing` y lo escribe en el prompt;
+   - y `objects` (lo que se mueve: el juguete en brazos de Bibo) y `light` (la lámpara ENCENDIDA).
+3. En cada clip, **`state_after`: solo lo que cambia** al terminar (quién se movió y adónde, hacia dónde mira,
+   qué tiene ahora en cada mano, la lámpara que se apaga). El estado al empezar el clip siguiente lo calcula el
+   código (inicio + cambios de los clips anteriores) y va en su prompt, aunque sea un corte.
+4. Encadenado entre clips:
+   - `"continue"`: el clip arranca en el último fotograma real del anterior (la acción sigue en el mismo plano).
+   - `"cut"`: sin último fotograma (puede ser una cara y no dice nada del sitio); viajan el plató, las fichas y el
+     bloque de estado. Los cortes se pueden generar en paralelo.
+
+**Qué escribe el código en cada prompt** (no lo repitas en la descripción): referencias → estilo → **SCENE STATE
+AT THE START** (decorado fijo, eje, cada personaje con su sitio, postura, mirada y cada mano con su lado del
+cuadro, la regla de las manos, objetos, luz) → **ACTION** (los planos con su encuadre, acción y frase) → **AT THE
+END OF THE CLIP** (los cambios) → diálogo, montaje, sonido.
+
+**Coreografía que evita errores tontos:**
+- El objeto lo usa la mano que la pose hace natural. Si el guante va en la derecha y la acción es tocar a alguien
+  que está a la IZQUIERDA del cuadro, el personaje queda **de frente** (`facing: camera`) y estira ese brazo hacia
+  él; nunca girado tres cuartos hacia él (con ese giro la derecha queda atrás y Muse pasa el guante a la otra).
+- **El diálogo se escribe en su plano** (28-12-2026): cada frase del guion va literal en `timeline[].dialogue`
+  del plano donde se dice (`{character, text}`). El compilador la escribe en ese plano tal cual; nunca la
+  deduce de la acción. Un plano en el que alguien habla y no lleva su frase hace que el modelo se la invente
+  (Muse copia palabras de la muestra de voz). Una acción por plano; como mucho dos personas por plano; nunca
+  una mano sobre la otra.
+
+## La hoja es sagrada (29-12-2026) — el físico sale de la imagen, nunca del texto
+
+**Qué pidió el usuario:** «la hoja de referencia del personaje es sagrada, el modelo debe revisar las hojas
+para ver cómo son los personajes. El texto debe decir la acción, encuadre, posiciones, qué lleva en cada mano,
+cómo lleva los accesorios, si se quita las gafas…, pero la parte física debe sacarla de la hoja; para eso
+indicamos en el prompt que el elemento tiene la @ImageN».
+
+**Por qué:** en el clip 8 del E1 del Imperio, la memoria resumía a VOSS con otras palabras («black obsidian
+plates with thin dark-gold seams, a long cape of filaments»): quitó la insignia del pecho, no decía dónde cae
+la capa (salió como una melena) y Muse exageró el dorado. La hoja se envió, pero el texto la contradecía.
+
+- Con hoja adjunta, el compilador escribe solo «@ImageN is X: take the whole appearance from this sheet…».
+  No describe cara, pelo, cuerpo, ropa ni colores, aunque la memoria o la ficha los tengan.
+- Tú tampoco: ni en `description`, ni en `timeline`, ni en la memoria. Escribe la acción, el encuadre, las
+  posiciones, qué hay en cada mano y cómo lleva cada accesorio (en qué lado, encendido, subido, quitado).
+- Que el personaje que importa salga **grande al menos una vez** (plano medio o primer plano): pequeño en un
+  general, el modelo no mira la hoja y dibuja uno genérico (VOSS en la puerta, delgado y sin capa).
+- Sin hoja (el personaje de un solo plano, descrito sin @), el texto es lo único que hay: ahí sí se describe.
+
+## Planos con memoria de escena (rama v5_memoria, 27-12-2026)
+
+**Cuándo:** cuando el usuario pide planos de uno en uno con consistencia estricta (el objeto en la misma mano,
+el decorado que no se mueve), o cuando lo fije en los ajustes. Es plano a plano (`clip_kind: "shot"`): un clip
+por plano, con su propio fotograma de partida. Sin memoria, sigue valiendo «Escena montada».
+
+**Por qué:** en la prueba de E1 S3 el guante cambió de mano entre clips. Cada fotograma se hizo por separado y
+nadie los comparaba. Con la memoria, los 3 planos de la escena mantuvieron el guante en la misma mano, el
+decorado y el visor rojo (Muse, ~1,64 $).
+
+**Cómo funciona:**
+- **Continuidad** (`transition: "continue"`, mismo encuadre y la acción sigue en el mismo instante): el plano
+  arranca en el último fotograma del anterior. Úsala poco: solo si la acción cruza el corte.
+- **Corte** (`transition: "cut"`) y **primer plano de la escena**: NO se usa el último fotograma. Dedalo
+  compone un fotograma de partida desde la memoria (plató, fichas de los personajes en cuadro, hojas de sus
+  objetos, encuadre y «así empieza») y lo envía al vídeo como primer fotograma. Los cortes no dependen unos de
+  otros: se generan en paralelo.
+
+**Paso a paso, escena por escena:**
+1. `set_scene_memory` con TODO lo que no cambia en la escena, **en inglés** (salvo los @alias):
+   - `layout`: qué hay a la izquierda, al centro y a la derecha, y «nothing else in the room».
+   - `light` y `camera_axis`: la cámara siempre del mismo lado («the door is always on the LEFT of the frame»).
+   - Por personaje: `state` (visor rojo, gafas subidas a la frente), `start` (dónde está al empezar) y `props`
+     con `how`. `wardrobe` solo si no tiene hoja o para decir un LADO («copper plate on the LEFT shoulder»).
+   - **La mano, por su POSICIÓN EN PANTALLA**, no solo «derecha/izquierda» del personaje: «ONE gauntlet only,
+     on his RIGHT hand, always; facing the door this is his hand closest to the door, on the LEFT side of the
+     frame. His other hand is bare skin.» Si no, el modelo de imagen lo pone en la otra mano.
+2. `plan_shots` con `clip_kind: "shot"` en cada plano y, por plano:
+   - `framing`: el encuadre **en inglés** («medium shot of @elian from the workbench side: the round window
+     behind him, the door off-screen on the LEFT»). Un general como mucho por escena; si repites encuadre,
+     escribe el mismo texto (el segundo usa el fotograma del primero como guía de cámara).
+   - `description`: la ACCIÓN del plano (≤ 40 palabras), con @alias.
+   - `characters`: todos los que se ven (sus fichas viajan aunque la descripción no los nombre).
+   - `start_context` («así empieza»), en inglés, cuando el plano no empiece como acabó el anterior: dónde
+     está cada uno y qué hace cada mano en el PRIMER instante. El fotograma se hace de ese instante, no de la
+     acción: si el plano consiste en levantar la mano, aquí la mano está todavía abajo.
+   - `last_frame_context` («así termina») en todos: es el «así empieza» por defecto del plano siguiente.
+   - El primer plano de cada escena, `"cut"`.
+3. Antes del vídeo, los fotogramas: el usuario los revisa (sobre todo las manos y los objetos). Si uno falla,
+   corrige la memoria o el `start_context` (se recompone solo) y vuelve a generar ese plano.
+
 ## Escena montada (por defecto, 26-12-2026): cómo se planifica ahora
 
 **Esta sección manda sobre el resto del documento.** Las secciones 0-7 y el repaso de coherencia vienen de
@@ -77,8 +181,9 @@ de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
 | `axis` | El eje en una frase: dónde está la cámara y quién queda a cada lado. El mismo en todos los clips de la escena; el compilador pide mantenerlo en todos los planos |
 | `timeline` | **Los planos**: 2-6 tramos `{from, to, shot, action}` seguidos de 0 a la duración, cada uno de 1,5-4 s |
 | `timeline[].shot` | El encuadre **en inglés**, ≤ 10 palabras: tamaño, ángulo y cámara. Puede llevar `@alias` («Close-up of @bibo, static») |
-| `timeline[].action` | Lo que pasa en ese plano, ≤ 15 palabras en español con `@alias`: un gesto, una mirada, una reacción, con 1-2 personajes como mucho. Si alguien habla en él, con un verbo y sin la frase («@bibo le pregunta, preocupado») |
-| `lines` | Las frases del clip, en orden. Cada una cae en el plano donde su personaje habla (el compilador la escribe dentro de ese plano: `Bibo says: "…"`) |
+| `timeline[].action` | Lo que pasa en ese plano, ≤ 15 palabras en español con `@alias`: un gesto, una mirada, una reacción, con 1-2 personajes como mucho. Sin la frase (va en `dialogue`) |
+| `timeline[].dialogue` | **Lo que se dice en ese plano**, literal y en orden: `[{character: "Bibo", text: "¿Tiene arreglo, Elian?…"}]`. Toda frase de diálogo del clip va en el plano donde se oye; el compilador la escribe ahí (`Bibo says: "…"`) |
+| `lines` | Solo la **voz en off** (la pone el montaje). El diálogo no va aquí: va en el `dialogue` de su plano |
 | `duration_seconds` | La suma de los planos, ≤ 15 s |
 | `camera_motion` | **No se usa** (se ignora): la cámara de cada plano va en su `shot` |
 | `characters` / `props` / `wardrobe` / `location` | Todos los que salen en algún plano del clip, como siempre |
@@ -117,17 +222,16 @@ timeline:
   0-3      shot "Wide shot, three-quarter angle, static"
            action "@elian gira el bailarín roto bajo la lupa; @bibo se inclina hacia él."
   3-7      shot "Close-up of @bibo, static"
-           action "@bibo le pregunta, preocupado, retorciendo la bufanda."
+           action "@bibo mira a @elian, preocupado, retorciendo la bufanda."
+           dialogue [{character: "Bibo", text: "¿Tiene arreglo, Elian? Es el favorito de mis crías."}]
   7-9.5    shot "Insert of @guante_resonancia on the toy, slow push-in"
            action "Los filamentos del guante se encienden en turquesa sobre el engranaje."
   9.5-12.5 shot "Medium close-up of @elian, static"
-           action "@elian levanta la vista hacia @bibo y le contesta con media sonrisa."
+           action "@elian levanta la vista hacia @bibo, con media sonrisa."
+           dialogue [{character: "Elian Vale", text: "Todo tiene arreglo, Bibo. Casi todo."}]
   12.5-15  shot "Medium shot over the bench toward @bibo, static"
-           action "El bailarín gira solo sobre el banco; @bibo grita de alegría, con las orejas brillando."
-lines:
-  Bibo  «¿Tiene arreglo, Elian? Es el favorito de mis crías.»   → plano 2
-  Elian «Todo tiene arreglo, Bibo. Casi todo.»                  → plano 4
-  Bibo  «¡Baila! ¡Ha vuelto a bailar!»                          → plano 5
+           action "El bailarín gira solo sobre el banco; @bibo salta de alegría, con las orejas brillando."
+           dialogue [{character: "Bibo", text: "¡Baila! ¡Ha vuelto a bailar!"}]
 last_frame_context: "@bibo a la derecha, sonriendo con las orejas brillando; el bailarín girando sobre el banco."
 sound: "Lluvia en la ventana redonda y tictac suave de mecanismos."
 ```
@@ -582,9 +686,18 @@ campo `wardrobe` del clip es lo que hace que se adjunte la hoja correcta:
 |---|---|---|
 | Lleva su ropa de siempre | Nada (omítelo) | La por defecto |
 | Lleva un vestuario alternativo | `[{ character: "Max", looks: ["Armadura"] }]` | La de la armadura |
-| **Se transforma durante el clip** | `[{ character: "Max", looks: ["default", "Armadura"] }]` (antes, después) | Las dos |
+| **Se transforma durante el clip** | `[{ character: "Max", looks: ["default", "Armadura"] }]` (antes, después) | Las DOS: la de partida («at the START») y la de la armadura («at the END»), con una frase de transformación que pone el compilador |
 
 - Usa los **nombres exactos** de los vestuarios de la ficha; `default` es el por defecto.
+- **Transformación = dos hojas (29-12-2026).** Con solo la de la armadura, Muse inventaba la ropa de
+  partida (Aristeo empezó con una túnica verde) y, mientras se encajaban las piezas, el cuerpo desaparecía
+  (el tigre de Cástor fue una llamarada sin cuerpo). Con las dos, el modelo sabe de dónde parte y adónde
+  llega; el compilador añade «las piezas se encajan una a una sobre el cuerpo visible; cara, pelo y cuerpo
+  siempre sólidos». Cuenta 2 imágenes por cada personaje que se transforma: no metas más de dos
+  transformaciones por clip y deja fuera objetos que no importen (tope de referencias del modelo).
+- En la acción, escribe la transformación como un proceso visible y con cuerpo («el aura del tigre lo
+  envuelve y las piezas de la armadura se le cierran sobre el quitón, de los pies al yelmo»), nunca como
+  un destello que lo sustituye.
 - **La ropa la pone la hoja, no el texto.** No enumeres prendas en `description` ni en `timeline`: el
   vestuario elegido en `wardrobe` ya adjunta su hoja, y una lista en el texto compite con ella. Si la
   lista sale a medias («el vestido azul y el chal gris»), el modelo la toma como el vestuario entero y
@@ -670,10 +783,8 @@ la hace:
 5-7:  @aristeo aparta la mirada hacia el templo del fondo.
 ```
 
-- **Nada de diálogo en los tramos**: las frases van en `lines`. Pero sí **escribe en el tramo que alguien
-  habla**, con un verbo (*dice*, *contesta*, *grita*, *susurra*) y sin la frase: *"2-5: @castor se inclina
-  hacia @ofion y le dice algo con la boca llena"*. El compilador hace caer cada frase en el tramo en que
-  su personaje habla (si no lo hay, en el que protagoniza): así lo que se dice coincide con lo que se ve.
+- **La frase va en el `dialogue` del tramo donde se dice**, literal (`{character, text}`), nunca dentro de
+  `action`. El compilador la escribe en ese tramo tal cual: no la coloca por los verbos de la acción.
 - El último tramo **termina en el «así termina»** (`last_frame_context`).
 - En un clip encadenado, el primer tramo **parte del estado inicial**: nadie entra ni se sienta si ya
   estaba.
@@ -841,8 +952,8 @@ montada»).
 | `camera_motion` | En inglés y en ≤ 12 palabras: casi siempre «Static camera, tripod.» o un movimiento lento (nunca en la descripción) |
 | `transition` | `continue` (encadenado) o `cut` |
 | `requires_lip_sync` | `true` si alguien habla en pantalla, en un encuadre donde se le ve la cara |
-| `lines` | Las intervenciones habladas del clip |
-| `timeline` | 1 o 2 tramos `{from, to, action}` de ≤ 20 palabras que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase. En el tramo en que alguien habla, escribe que habla («@castor le contesta…») |
+| `lines` | La voz en off del clip (el diálogo va en el `dialogue` de su tramo) |
+| `timeline` | 1 o 2 tramos `{from, to, action, dialogue}` de ≤ 20 palabras que cubren la duración: una acción visible por tramo, con `@alias`, sin la frase; lo que se dice, literal en `dialogue` del tramo donde se oye |
 | `last_frame_context` | «Así termina» en una frase (≤ 25 palabras): quién, en qué lado, postura y qué tiene en las manos. En todos los clips; el siguiente continue parte de aquí |
 | `sound` | Ambiente y efectos del clip, sin música |
 | `on_screen_text` | Rótulo o texto en pantalla (lugar, fecha). No se envía al modelo: se incrusta en el montaje |
@@ -861,7 +972,7 @@ En una escena montada:
 - Encuadres o cámara en `description`: van en el `shot` de cada plano.
 - Planos de menos de 1,5 s, más de 6 por clip o dos seguidos con el mismo encuadre.
 - Dos frases en el mismo plano, o una frase que no cabe en su plano (~2,5 palabras/s).
-- Un plano en el que alguien habla sin decirlo con un verbo en su `action`: la frase cae en otro plano.
+- Un plano en el que alguien habla sin su frase en `dialogue`: el modelo se inventa lo que dice.
 - Alguien que sale en un plano y no se nombra con `@alias` ni en la escena ni en ese plano: sin ficha.
 - Cambiar el `axis` o la luz entre clips de la misma escena.
 - Escribir «corte», «hard cut» o reglas de montaje en los campos: las pone el compilador.

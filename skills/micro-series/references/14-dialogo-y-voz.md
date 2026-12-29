@@ -23,12 +23,15 @@ las tres condiciones:
    de referencia sumando todas (cada recorte dura ≤ 8 s, así que caben 3). Si te pasas, el compilador
    bloquea el clip y pide dividirlo o cambiar de modelo.
 
-Pon en `lines` cada réplica en el orden en que se oye, con su `character`. El texto de **todas** las
-réplicas tiene que caber en la duración del clip (punto 3), con ~0,5 s de pausa entre turnos.
+Cada réplica va **escrita en el plano donde se dice**: en `timeline[].dialogue` de ese plano,
+`{character, text}`, literal y en el orden en que se oye. El texto de **todas** las réplicas tiene que
+caber en la duración del clip (punto 3), con ~0,5 s de pausa entre turnos.
 
 En una **escena montada** (por defecto) varios personajes hablan en el mismo clip, pero **cada frase en
-su plano** (plano y contraplano): una frase por plano, en el plano de quien la dice, y el compilador la
-escribe dentro de ese plano. Lo que sigue sobre hablantes por clip es para **plano a plano**.
+su plano** (plano y contraplano): una frase por plano, en el plano de quien la dice. El compilador la
+escribe en ese plano tal cual (28-12-2026: nunca la deduce de los verbos de la acción). Un plano en el
+que alguien habla sin su frase hace que el modelo invente lo que dice: Muse copia palabras de la muestra
+de voz. Lo que sigue sobre hablantes por clip es para **plano a plano**.
 
 Usa **un solo hablante** por clip cuando:
 
@@ -68,8 +71,10 @@ El compilador hace el resto solo (punto 10):
 
 ## 2. Las líneas del clip (`lines`)
 
-Cada intervención hablada de un clip se anota en `lines` (en `plan_shots` y `update_shot`), en el
-orden en que se oye. Cada línea tiene:
+El diálogo de un clip se anota en el `dialogue` del plano donde se dice (`timeline[].dialogue`, en
+`plan_shots` y `update_shot`); Dedalo lo guarda como las líneas del clip, cada una con su plano. La voz
+en off va en `lines`. En plano a plano con un solo tramo, el diálogo también puede ir en `lines`. Cada
+línea tiene:
 
 | Campo | Qué poner |
 |---|---|

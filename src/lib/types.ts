@@ -628,6 +628,8 @@ export interface StoryNode {
   montage?: EpisodeMontage | null;
   /** Hojas de continuidad por escena (ver `src/lib/scene-continuity.ts`); caché por firma del guion. */
   continuity_sheets?: ContinuitySheet[] | null;
+  /** Memoria de cada escena (rama v5_memoria): decorado, eje, vestuario, objetos y mano, posiciones de inicio. */
+  scene_memories?: SceneMemory[] | null;
   pos_x: number;
   pos_y: number;
   created_by?: string | null;
@@ -668,6 +670,105 @@ export interface ScriptBeat {
 }
 
 /** Estado de un personaje u objeto al empezar o acabar una escena (continuidad). */
+/**
+ * MEMORIA DE LA ESCENA (rama v5_memoria, 27-12-2026; prueba de E1 S3 con Muse, «el guante cambia de mano»).
+ * Lo que NO cambia en toda la escena y cada plano debe respetar: el decorado y su disposición, la luz, el eje
+ * de cámara, y por personaje su vestuario, su estado fijo y sus objetos con la mano EN PANTALLA («su mano
+ * derecha; mirando a la puerta es la más cercana a la puerta, a la IZQUIERDA del cuadro»).
+ * - Continuidad (mismo encuadre, la acción sigue): el plano arranca en el último fotograma del anterior.
+ * - Corte o primer plano: NO se usa el último fotograma; el fotograma de partida se compone desde la memoria
+ *   (plató + fichas + objetos + estado de inicio) y va a Muse como primer fotograma.
+ * Textos EN INGLÉS (van tal cual al prompt) salvo los @alias.
+ */
+export interface SceneMemoryProp {
+  /** @alias del objeto del inventario (su hoja viaja como referencia); sin él, solo el texto. */
+  ref?: string | null;
+  /** Nombre corto en inglés («gauntlet»). */
+  name: string;
+  /** Aspecto en una frase, en inglés (si no hay hoja o para reforzarla). */
+  description?: string | null;
+  /** Cómo y dónde lo lleva, por POSICIÓN EN PANTALLA: «ONE gauntlet only, on his RIGHT hand, always; … on the LEFT side of the frame. His other hand is bare skin.» */
+  how: string;
+}
+
+export interface SceneMemoryCharacter {
+  /** @alias del personaje. */
+  ref: string;
+  /** Vestuario de toda la escena, en inglés. */
+  wardrobe?: string | null;
+  /** Estado fijo visible («visor glows RED», «hidden behind the shelf, only ears and eyes peeking out»). */
+  state?: string | null;
+  props?: SceneMemoryProp[] | null;
+  /** Dónde está y qué hace al empezar la escena (en inglés, posiciones de pantalla). */
+  start?: string | null;
+}
+
+export interface SceneMemory {
+  /** id de la escena del guion (S1, S2…): la usan los planos con ese `scene_id`. */
+  scene_id: string;
+  /** Plató simplificado propio de la escena (sustituye a la hoja de la localización como referencia). */
+  set_image_url?: string | null;
+  /** Disposición fija del decorado, en inglés: qué hay a la izquierda, al centro y a la derecha. */
+  layout: string;
+  /** Luz de la escena. */
+  light?: string | null;
+  /** Eje de cámara de toda la escena («camera always on the workbench side: door LEFT of frame, window RIGHT»). */
+  camera_axis: string;
+  /** Ambiente al empezar (puerta cerrada, una línea roja bajo ella…). */
+  start_ambience?: string | null;
+  characters: SceneMemoryCharacter[];
+  /** Sonido de fondo de la escena (lluvia en la ventana…). */
+  sound?: string | null;
+  /**
+   * Estado al EMPEZAR la escena (28-12-2026): dónde está cada personaje respecto a los muebles, postura,
+   * hacia dónde mira, qué lleva en cada mano, objetos y luz. Cada clip suma sus cambios (`Shot.state_after`).
+   */
+  start_state?: SceneStateChange | null;
+  updated_at?: string | null;
+}
+
+/**
+ * Hacia dónde mira un personaje respecto a la cámara. Con esto el código traduce «mano derecha» al lado del
+ * cuadro: de frente, la derecha queda a la IZQUIERDA del cuadro; girado hacia la izquierda del cuadro, la
+ * derecha es la mano de atrás (la lejana) — el gesto que hizo que Muse cambiara el guante de mano (28-12-2026).
+ */
+export type SceneFacing = "camera" | "away" | "frame_left" | "frame_right";
+
+/** Estado de un personaje en la escena (en inglés, salvo los @alias). Solo los campos que se dicen. */
+export interface SceneCharacterState {
+  /** @alias del personaje. */
+  ref: string;
+  /** false = no está en el sitio (aún no ha entrado, o ya se fue). */
+  in_scene?: boolean | null;
+  /** Dónde está RESPECTO A LOS MUEBLES: «behind the left half of the workbench, in front of the toy shelf». */
+  place?: string | null;
+  /** «standing», «sitting on the stool», «crouching behind the bench». */
+  posture?: string | null;
+  facing?: SceneFacing | null;
+  /** Adónde MIRA (no el cuerpo): «Oren», «the round window». Nadie mira al objetivo. */
+  looks_at?: string | null;
+  /** Qué hay en su mano DERECHA (la suya, no la del cuadro): «wears the gauntlet, the jacket sleeve over it». */
+  right_hand?: string | null;
+  /** Qué hay en su mano IZQUIERDA: «bare, empty». */
+  left_hand?: string | null;
+  /** Estado visible que cambia (vestuario, luz propia…): «visor glows warm amber», «sleeve pulled up». */
+  look?: string | null;
+}
+
+/** Dónde está un objeto o mueble que se puede mover (el fijo va en `layout`). */
+export interface SceneObjectState {
+  name: string;
+  where: string;
+}
+
+/** Estado (o cambio de estado) de la escena; en los cambios, solo lo que cambia. */
+export interface SceneStateChange {
+  characters?: SceneCharacterState[] | null;
+  objects?: SceneObjectState[] | null;
+  /** Luz: «the desk lamp is ON», «the lamp is OFF; only the cyan window light». */
+  light?: string | null;
+}
+
 export interface ContinuityState {
   /** @alias del personaje, objeto o lugar. */
   ref: string;
@@ -1035,6 +1136,19 @@ export interface Shot {
    */
   last_frame_context?: string | null;
   /**
+   * «Así empieza» (rama v5_memoria, 27-12-2026): estado al PRIMER instante de un plano con memoria de escena
+   * (corte o primer plano de la escena): quién se ve, dónde y qué hace cada mano. Sin él, el del «así termina»
+   * del plano anterior de la escena o, en el primero, las posiciones de inicio de la memoria.
+   */
+  start_context?: string | null;
+  /**
+   * ESTADO DE ESCENA (rama v5_memoria, 28-12-2026): lo que CAMBIA al terminar este clip (quién se movió,
+   * qué tiene en cada mano, la lámpara que se apagó…). El estado al empezar el clip siguiente de la escena es
+   * el inicial de la memoria (`SceneMemory.start_state`) más los `state_after` de los clips anteriores; el
+   * compilador lo escribe en el bloque «SCENE STATE AT THE START» de cada prompt. Solo lo que cambia.
+   */
+  state_after?: SceneStateChange | null;
+  /**
    * EJE de la escena en UNA frase (v5, 26-12-2026, como Buzzy): dónde está la cámara y quién queda a cada
    * lado del cuadro («la cámara al sur del banco; Elian a la izquierda, Bibo a la derecha»). El mismo en
    * todos los planos de la escena salvo que la cámara cambie de lado a propósito. Va al prompt como «Axis».
@@ -1224,6 +1338,12 @@ export interface DialogueLine {
   node_id: string;
   /** Plano/clip al que pertenece el habla (narración en off o diálogo). `plan_shots` siempre lo fija. */
   shot_id?: string | null;
+  /**
+   * Plano de la línea de tiempo del clip (0 = el primero) en el que se DICE esta frase (28-12-2026). Lo fija
+   * el planificador al escribir el diálogo dentro de cada plano (`timeline[].dialogue`): el compilador pone la
+   * frase literal en ese plano, sin deducirlo del texto. null = frase antigua sin plano asignado.
+   */
+  beat_index?: number | null;
   order_index: number;
   kind: LineKind;
   /** Personaje que habla (null en narración). */

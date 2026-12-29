@@ -43,6 +43,13 @@ const ALLOWED_TOOLS = new Set([
   "create_dub", "update_dub_line", "generate_dub_voices", "prepare_dub_sfx", "get_dub_status", "delete_dub",
   // Ficha, portada y publicación de cada idioma (la de pago, generate_dub_cover, confirma el coste).
   "update_dub_text", "generate_dub_cover", "set_language_published",
+  // Memoria de escena (rama v5_memoria, 27-12-2026): planificar plano a plano con su memoria y retocar planos,
+  // gratis (no generan nada). plan_shots con replace:true borra los clips del episodio: lo pide la UI con confirmación.
+  "plan_shots", "set_scene_memory", "update_shot",
+  // Para preparar una serie desde fuera del chat (28-12-2026, clon de «Guardianes del Santuario»): diseñar
+  // muestras de voz (gratis, nunca se guardan en ElevenLabs; el botón de la ficha sigue yendo por el
+  // Director) y proponer el kit musical (~0,015 $ de LLM; se aprueba aparte con approve_music_kit).
+  "design_character_voice", "propose_music_kit",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {

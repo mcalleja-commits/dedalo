@@ -308,8 +308,8 @@ export function ClipScript({
             </div>
           ))}
           <div className="text-xs leading-relaxed text-muted-foreground">
-            <span className="font-mono">[0–4 s]</span> abre un tramo: qué pasa, con @alias; si alguien habla, di que habla
-            (sin la frase). Debajo, cada frase como <span className="font-mono">NOMBRE: texto</span> o{" "}
+            <span className="font-mono">[0–4 s]</span> abre un tramo: qué pasa, con @alias. Debajo, lo que se DICE en ese
+            plano, cada frase como <span className="font-mono">NOMBRE: texto</span> o{" "}
             <span className="font-mono">NOMBRE (dirección): texto</span>; <span className="font-mono">(voz en off)</span> si no
             se le ve hablar. Los segundos de cada frase los pone el compilador. Solo lo nombrado con @alias en ESCENA lleva
             imagen de referencia. ⌘↵ guarda, Esc cancela.

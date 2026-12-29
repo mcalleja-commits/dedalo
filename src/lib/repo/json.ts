@@ -768,6 +768,8 @@ export class JsonRepo implements Repo {
       end_frame_url: input.end_frame_url ?? null,
       last_frame_url: input.last_frame_url ?? null,
       last_frame_context: input.last_frame_context ?? null,
+      start_context: input.start_context ?? null,
+      state_after: input.state_after ?? null,
       axis: input.axis ?? null,
       clip_kind: input.clip_kind ?? "scene", // escena montada por defecto en todo plano nuevo
       timeline: input.timeline ?? null,
@@ -832,6 +834,7 @@ export class JsonRepo implements Repo {
       series_id: input.series_id,
       node_id: input.node_id,
       shot_id: input.shot_id ?? null,
+      beat_index: input.beat_index ?? null,
       order_index: input.order_index ?? 0,
       kind: input.kind ?? "dialogue",
       character_id: input.character_id ?? null,

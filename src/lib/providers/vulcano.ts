@@ -471,7 +471,10 @@ export class VulcanoImageProvider implements ImageProvider {
       // pero el camino normal es guardar `ext_job_id` y sondear, igual que vídeo.
       asynchronous_method: true,
     };
-    if (hasImage) body.image = imageInput;
+    // Wiro (nano-banana): varias referencias van en UN texto separado por comas. Con un array el modelo solo
+    // aprovechaba la primera (el plató): las caras de las fichas salían inventadas (27-12-2026, E1 plano 18;
+    // mismo prompt con comas = Elian fiel a su ficha).
+    if (hasImage) body.image = provider === "wiroai" && Array.isArray(imageInput) ? imageInput.join(",") : imageInput;
 
     // Parámetros específicos del proveedor elegido (grok/wiroai/imagerouter/openrouter).
     applyImageProviderParams(provider, body, job);

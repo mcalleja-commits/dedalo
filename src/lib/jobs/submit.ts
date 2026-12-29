@@ -17,7 +17,8 @@ import type { Job, Shot, SeriesGraph } from "@/lib/types";
 import type { JobPayload, SubmitResult } from "@/lib/providers/types";
 import type { ProviderGetters } from "./types";
 import { leaseUntil, nowIso, SUBMIT_LEASE_MS, WORK_LEASE_MS } from "./lease";
-import { resolveEffectiveProduction } from "@/lib/production";
+import { memoryFrameJob, resolveEffectiveProduction } from "@/lib/production";
+import { composesFromMemory, sceneMemoryFor } from "@/lib/scene-memory";
 import { ensureVoiceReference, perVoiceReferenceSeconds } from "@/lib/voice-reference";
 import { canSendFirstFrameInRefs, effectiveFirstFrameMode, findR2VEntryByNativeModel, resolveEntryForTransport, type FirstFrameMode, type R2VModelEntry } from "@/lib/r2v/registry";
 import { compileShot, type CompiledShot } from "@/lib/r2v/compiler";
@@ -401,9 +402,11 @@ export function assembleR2VJobPayload(opts: {
   let finalPayload: JobPayload = { ...payload, ...(compiled.payload as JobPayload) };
   // Fotograma compuesto en esta misma tanda (job de imagen previo): al encolar el vídeo aún no existía,
   // así que se recoge ahora del plano (mismo criterio que `resolveVideoFrame` en la ruta legacy).
-  if (!firstLast && (payload as { frame_source?: string }).frame_source === "composed" && !finalPayload.frame_image_url && shot.start_frame_url) {
+  const source = (payload as { frame_source?: string }).frame_source;
+  if (!firstLast && (source === "composed" || source === "scene_memory") && !finalPayload.frame_image_url && shot.start_frame_url) {
     finalPayload.frame_image_url = shot.start_frame_url;
   }
+  const memoryFrame = !firstLast && source === "scene_memory" && !!shot.start_frame_url && finalPayload.frame_image_url === shot.start_frame_url;
   // En Start & end frame el inicio lo fija `frames`, no el encadenado: los adaptadores no deben pisarlo.
   const adapterPrevFrame = firstLast ? null : previousFrame;
   if (compiled.transport === "vulcano_wiro") finalPayload = adaptVulcanoWiroPayload(finalPayload, r2vEntry, adapterPrevFrame);
@@ -411,7 +414,8 @@ export function assembleR2VJobPayload(opts: {
   if (compiled.transport === "vulcano_openrouter") finalPayload = adaptVulcanoOpenRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
   if (compiled.transport === "vulcano_imagerouter") finalPayload = adaptVulcanoImageRouterPayload(finalPayload, r2vEntry, adapterPrevFrame);
   // Solo el fotograma de un "continue" (el compuesto va sin referencias: ImageToVideo de siempre).
-  if (!firstLast && previousFrame && finalPayload.frame_image_url === previousFrame) {
+  // Y el de la memoria de escena: es el primer fotograma, junto a las referencias (Muse: detrás de ellas).
+  if (memoryFrame || (!firstLast && previousFrame && finalPayload.frame_image_url === previousFrame)) {
     // Misma entrada que usó el compilador (la hermana del transporte activo, si tiene reglas de imagen).
     const resolved = resolveEntryForTransport(r2vEntry);
     const modeEntry = resolved.image ? resolved : r2vEntry;
@@ -447,6 +451,16 @@ export interface ResolvedSubmitPayload {
  * los de Vulcano de siempre).
  */
 export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayload): Promise<ResolvedSubmitPayload> {
+  // Fotograma de la memoria de escena: el prompt y las referencias se rehacen con el grafo de AHORA (la memoria
+  // o el fotograma de un plano con el mismo encuadre pueden haber cambiado desde que se encoló).
+  if (job.kind === "image" && job.shot_id && (payload as { frame_source?: string }).frame_source === "scene_memory") {
+    const g = await repo.getGraph(job.series_id);
+    const sh = g?.shots.find((s) => s.id === job.shot_id) ?? null;
+    const nd = sh ? (g?.nodes.find((n) => n.id === sh.node_id) ?? null) : null;
+    const fresh = g && sh && nd ? memoryFrameJob(g, nd, sh) : null;
+    const out = fresh ? { ...payload, prompt: fresh.prompt, reference_image_urls: fresh.urls, frame_image_url: null } : payload;
+    return { payload: out, debug: { ...genericDebug(job, out), mode: "scene_memory_frame" } };
+  }
   if (job.kind !== "video" || !job.shot_id) {
     return { payload, debug: genericDebug(job, payload) };
   }
@@ -501,7 +515,9 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
       };
     }
   }
-  const previousFrame = previousShotLastFrame(shot, graph);
+  // Memoria de escena: un corte (o el primer plano de la escena) NO usa el último fotograma del anterior.
+  const fromMemory = composesFromMemory(graph, shot);
+  const previousFrame = fromMemory ? null : previousShotLastFrame(shot, graph);
   // "continue" con el último fotograma real del anterior: se comprueba que el guion de este clip no lo
   // contradiga (ver `continuity-check.ts`) y lo que se ve pasa a ser el estado inicial del prompt.
   // v5 (26-12-2026, como Buzzy): en un CORTE ya no se comprueba con LLM ni se bloquea (un corte a otro ángulo
@@ -526,7 +542,7 @@ export async function resolveR2VPayload(repo: Repo, job: Job, payload: JobPayloa
   const startState = firstLast ? null : startStateFor(shot, graph);
   // Corte en la misma escena con el fotograma real del anterior como referencia (si está activado): lo que el
   // verificador vio en ESE fotograma va con él.
-  const cutRef = firstLast ? null : cutContinuityFrame(shot, graph);
+  const cutRef = firstLast || sceneMemoryFor(graph, shot) ? null : cutContinuityFrame(shot, graph);
   const cutFrame = cutRef
     ? { url: cutRef.url, observed: continuity && continuity.mode === "cut" && continuity.frame_url === cutRef.url ? continuity.observed_state : null }
     : null;
@@ -602,6 +618,33 @@ async function doSubmit(
   return provider.submit(resolved.payload);
 }
 
+const httpsList = (v: unknown): string[] | null => {
+  const list = (Array.isArray(v) ? v : typeof v === "string" ? [v] : [])
+    .map((x) => (typeof x === "string" ? x : x && typeof x === "object" && typeof (x as { url?: unknown }).url === "string" ? (x as { url: string }).url : null))
+    .filter((u): u is string => !!u && u.startsWith("https://"));
+  return list.length ? list : null;
+};
+
+/**
+ * Vídeo de un plano (29-12-2026): el payload guardado al encolar NO es el que se envía. El envío recompila
+ * el plano con el grafo de ahora (plató de la memoria, objetos, hojas de vestuario, voces) y la lista vieja
+ * quedaba en el job: 4 imágenes en otro orden cuando a Vulcano le llegaron 5. Tras enviar, el job guarda
+ * el prompt y las referencias que de verdad salieron, en el orden de sus etiquetas @ImageN / @AudioN.
+ */
+function sentPayloadPatch(job: Job, resolved: ResolvedSubmitPayload, request: unknown): Partial<JobPayload> | null {
+  if (job.kind !== "video" || !job.shot_id) return null;
+  const body = (request && typeof request === "object" ? ((request as { body?: unknown }).body ?? request) : null) as Record<string, unknown> | null;
+  const p = resolved.payload as Record<string, unknown>;
+  const images = httpsList(body?.reference_images) ?? httpsList(p.reference_images) ?? httpsList(p.reference_image_urls);
+  const audios = httpsList(body?.reference_audios) ?? httpsList(p.reference_audios) ?? httpsList(p.reference_audio_urls);
+  const prompt = typeof body?.prompt === "string" ? body.prompt : typeof p.prompt === "string" ? p.prompt : null;
+  return {
+    reference_image_urls: images,
+    reference_audio_urls: audios,
+    ...(prompt ? { prompt } : {}),
+  } as Partial<JobPayload>;
+}
+
 /** Procesa un job `queued`: marca `submitting`, resuelve el payload (R2V o legacy), envía (con 1
  * reintento) y pasa a `running`. Un bloqueo duro del compilador (`resolved.blockedMessage`) falla el
  * job SIN llamar a ningún proveedor. */
@@ -629,7 +672,9 @@ export async function submitJob(repo: Repo, providers: ProviderGetters, job: Job
       console.warn(`[jobs] submit falló (reintento 1) para ${job.id}:`, firstError);
       result = await doSubmit(repo, providers, job, resolved);
     }
+    const sent = sentPayloadPatch(job, resolved, result.request);
     await repo.updateJob(job.id, {
+      ...(sent ? { payload: { ...(job.payload ?? {}), ...sent } } : {}),
       ext_job_id: result.extId,
       status: "running",
       started_at: nowIso(),
