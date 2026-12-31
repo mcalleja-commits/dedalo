@@ -220,6 +220,13 @@ export const CORE_TOOLS: ToolDef[] = [
       visual_style: z.string().optional().describe(
         "Texto compilado del estilo visual. Normalmente lo rellena set_visual_style; úsalo tú solo para ajustes puntuales.",
       ),
+      pronunciations: z
+        .array(z.object({ word: z.string().describe("como se escribe: «Callahan»"), say: z.string().describe("como debe sonar, escrito para la voz en español: «Cálajan»") }))
+        .optional()
+        .describe(
+          "Diccionario de pronunciación de la serie (SUSTITUYE al anterior): nombres que la voz lee mal (un apellido " +
+            "inglés con el acento en otra sílaba). Lo usan la voz en off del montaje y el diálogo del clip; subtítulos y guion no cambian.",
+        ),
     }),
     async run(i, ctx) {
       const sid = needSeries(ctx);

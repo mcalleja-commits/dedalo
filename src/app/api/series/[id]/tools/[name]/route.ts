@@ -54,6 +54,8 @@ const ALLOWED_TOOLS = new Set([
   "create_episode", "update_episode", "delete_episode", "add_choice", "link_scene", "delete_choice",
   "update_series", "update_series_script", "set_episode_plan", "write_episode_script", "update_script_scene",
   "compose_scene_from_shots", "write_scene",
+  // Formato (interactiva/lineal) e idioma de la serie, con la conversión temporadas ↔ actos (gratis).
+  "set_series_format_and_language",
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; name: string }> }) {

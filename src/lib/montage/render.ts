@@ -9,7 +9,7 @@
  * - Modo "animatic": clips que faltan → fotograma congelado durante su duración, o cartón negro.
  */
 
-import { voiceFxFilter } from "@/lib/voice-fx";
+import { renderVoiceFx, RADIO_LEAD_SECONDS, VOICE_FX_VERSION } from "./voice-fx-render";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { writeFile, mkdir, rename } from "fs/promises";
@@ -208,6 +208,30 @@ async function transcribeDialogueClips(
 }
 
 /** Baja cada clip (4 a la vez) a `clip_i.mp4` y mide su audio; un clip que no se pueda medir queda sin medir. */
+/**
+ * Tramos de habla de la voz aislada, afinados (30-12-2026, cabina del Mustang): con un motor de fondo, el
+ * ruido que se cuela en la pista de voz hacía que la separación diera UN tramo de 7-11 s («Jack habla todo
+ * el clip») y la voz en off no encontraba hueco. Se cruzan con la envolvente medida en la propia pista de
+ * voz y se quitan los golpes de menos de 0,3 s (jadeos, chasquidos). Si el cruce no deja nada, los de antes.
+ */
+async function refineStemSpeech(stem: [number, number][], voiceFile: string): Promise<[number, number][]> {
+  const MIN = 0.3;
+  try {
+    const env = (await analyzeClipAudio(voiceFile)).speech;
+    const out: [number, number][] = [];
+    for (const [es, ee] of env) {
+      for (const [ss, se] of stem) {
+        const s = Math.max(es, ss);
+        const e = Math.min(ee, se);
+        if (e - s >= MIN) out.push([s, e]);
+      }
+    }
+    return out.length ? out.sort((x, y) => x[0] - y[0]) : stem;
+  } catch {
+    return stem;
+  }
+}
+
 async function analyzeClips(montage: EpisodeMontage, clips: ClipData[], workDir: string, warnings: string[]): Promise<(ClipAudioAnalysis | undefined)[]> {
   const out: (ClipAudioAnalysis | undefined)[] = new Array(montage.clips.length).fill(undefined);
   let next = 0;
@@ -225,7 +249,8 @@ async function analyzeClips(montage: EpisodeMontage, clips: ClipData[], workDir:
         if (shot && shot.clip_video_url === url && stemsValid(shot)) {
           const voiceFile = path.join(workDir, `voice_${i}.mp3`);
           if (!existsSync(voiceFile)) await downloadFile(shot.audio_stems!.voice_url, voiceFile);
-          out[i] = { has_audio: true, speech: shot.audio_stems!.speech.map(([a, b]) => [a, b] as [number, number]) };
+          const stemSpeech = shot.audio_stems!.speech.map(([a, b]) => [a, b] as [number, number]);
+          out[i] = { has_audio: true, speech: await refineStemSpeech(stemSpeech, voiceFile) };
           continue;
         }
         out[i] = await analyzeClipAudio(file);
@@ -767,17 +792,20 @@ async function mixAudio(
     // Efecto de la frase (por radio, teléfono…): se aplica ANTES de medir la sonoridad, porque el paso de
     // banda la baja. La voz del personaje sigue siendo la suya (src/lib/voice-fx.ts).
     let narrPath = rawNarrPath;
-    const fxFilter = voiceFxFilter(narr.voice_fx);
-    if (fxFilter) {
-      narrPath = path.join(workDir, `narr_${narr.id}_fx.wav`);
-      if (!existsSync(narrPath)) {
-        await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", rawNarrPath, "-af", `aresample=48000,${fxFilter}`, "-acodec", "pcm_s16le", narrPath], BIG_BUFFER);
+    // La radio empieza con el chasquido de pulsar: la voz entra RADIO_LEAD_SECONDS después, así que el tramo
+    // se adelanta ese tiempo para que la frase siga sonando donde se colocó.
+    let fxLead = 0;
+    if (narr.voice_fx) {
+      const fxPath = path.join(workDir, `narr_${narr.id}_${narr.voice_fx}_v${VOICE_FX_VERSION}.wav`);
+      if (existsSync(fxPath) || (await renderVoiceFx(rawNarrPath, fxPath, narr.voice_fx))) {
+        narrPath = fxPath;
+        if (narr.voice_fx === "radio") fxLead = RADIO_LEAD_SECONDS;
       }
     }
     inputs.push("-i", narrPath);
 
     const gain = gainToTarget(await measureLufs(narrPath), STEM_LUFS.narration) + (narr.gain_db ?? 0);
-    const delay = Math.round(narr.from * 1000);
+    const delay = Math.round(Math.max(0, narr.from - fxLead) * 1000);
     fc.push(`[${inputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,adelay=${delay}:all=1,apad=whole_dur=${totalDuration}[narr${inputIdx}]`);
     narrationLabels.push(`[narr${inputIdx}]`);
     inputIdx++;
@@ -793,10 +821,11 @@ async function mixAudio(
       warnings.push(`Toma doblada ${v.line_id}: no se pudo descargar; esa frase va en silencio.`);
       continue;
     }
-    const fx = voiceFxFilter(v.voice_fx ?? null);
     const tempo = v.tempo > 1.001 ? `atempo=${v.tempo.toFixed(3)},` : "";
     const prepared = path.join(workDir, `dub_${v.line_id}.wav`);
-    await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", raw, "-af", `${tempo}aresample=48000${fx ? `,${fx}` : ""}`, "-ac", "1", "-acodec", "pcm_s16le", prepared], BIG_BUFFER);
+    if (!(await renderVoiceFx(raw, prepared, v.voice_fx ?? null, { pre: tempo, mono: true }))) {
+      await execFileAsync("ffmpeg", ["-v", "error", "-y", "-i", raw, "-af", `${tempo}aresample=48000`, "-ac", "1", "-acodec", "pcm_s16le", prepared], BIG_BUFFER);
+    }
     const gain = gainToTarget(await measureLufs(prepared), STEM_LUFS.dialogue);
     inputs.push("-i", prepared);
     fc.push(`[${inputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,adelay=${Math.round(v.from * 1000)}:all=1,apad=whole_dur=${totalDuration}[narr${inputIdx}]`);

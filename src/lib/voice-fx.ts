@@ -50,7 +50,8 @@ export function voiceFxFilter(fx: VoiceFx | null | undefined): string | null {
     case "phone":
       return "highpass=f=300,lowpass=f=3400,acompressor=threshold=0.125:ratio=4:attack=5:release=60";
     case "radio":
-      return "highpass=f=400,lowpass=f=3000,acompressor=threshold=0.1:ratio=6:attack=3:release=50,acrusher=bits=10:mode=log:aa=1:mix=0.25";
+      // Solo la voz (sin siseo ni chasquidos): el montaje usa `renderVoiceFx` (montage/voice-fx-render.ts), que los añade.
+      return "highpass=f=320:p=2,highpass=f=320:p=2,lowpass=f=3000:p=2,lowpass=f=3000:p=2,equalizer=f=1600:t=q:w=1.1:g=6,volume=9dB,asoftclip=type=tanh,acompressor=threshold=0.15:ratio=5:attack=2:release=60:makeup=2";
     case "walkie":
       return "highpass=f=500,lowpass=f=2600,acompressor=threshold=0.08:ratio=8:attack=2:release=40,acrusher=bits=8:mode=log:aa=1:mix=0.35";
     case "megaphone":

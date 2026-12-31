@@ -22,46 +22,58 @@ export interface OverlayPNG {
 }
 
 /**
- * Genera un PNG transparente con un rótulo de lugar/época.
- * Estilo: zona superior, tipografía sans legible, sombra suave.
+ * Rótulo de localización («super», 30-12-2026) como en cine: abajo a la izquierda, sobre una franja oscura
+ * degradada que lo hace legible aunque detrás haya nubes blancas; el LUGAR grande, en letra de máquina de escribir, y la FECHA
+ * debajo, más pequeña, separados por un filete ámbar. «Normandía, 6 de junio de 1944» → «Normandía» / «6 de
+ * junio de 1944» (parte por la primera coma). El narrador lo lee en voz en off (línea de narración del plano).
  */
 export async function generateTitleOverlay(
   text: string,
   canvas: CanvasDimensions,
 ): Promise<OverlayPNG> {
+  const W = canvas.width;
+  const H = canvas.height;
+  const k = W / 720; // tamaños pensados para 720 px de ancho
+  const comma = text.indexOf(",");
+  const place = (comma > 0 ? text.slice(0, comma) : text).trim();
+  const when = comma > 0 ? text.slice(comma + 1).trim() : "";
+  const x = Math.round(56 * k);
+  const placeSize = Math.round(Math.min(60, Math.max(36, 620 / Math.max(8, place.length) * 1.5)) * k);
+  const whenSize = Math.round(32 * k);
+  const baseY = Math.round(H * 0.7);
+  const bandTop = Math.round(baseY - placeSize * 2.2);
+  const bandBottom = Math.round(baseY + (when ? whenSize * 2.6 : placeSize * 1.2));
+  const font = "'American Typewriter', 'Courier Prime', 'Courier New', Courier, monospace";
   const svg = `
-    <svg width="${canvas.width}" height="${canvas.height}" xmlns="http://www.w3.org/2000/svg">
+    <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
-          <feOffset dx="0" dy="2" result="offsetblur"/>
-          <feComponentTransfer>
-            <feFuncA type="linear" slope="0.8"/>
-          </feComponentTransfer>
-          <feMerge>
-            <feMergeNode/>
-            <feMergeNode in="SourceGraphic"/>
-          </feMerge>
+        <linearGradient id="band" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#000" stop-opacity="0"/>
+          <stop offset="0.35" stop-color="#000" stop-opacity="0.55"/>
+          <stop offset="0.7" stop-color="#000" stop-opacity="0.55"/>
+          <stop offset="1" stop-color="#000" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="side" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="1"/>
+          <stop offset="0.75" stop-color="#fff" stop-opacity="0.6"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+        <mask id="fadeRight"><rect x="0" y="0" width="${W}" height="${H}" fill="url(#side)"/></mask>
+        <filter id="shadow" x="-20%" y="-50%" width="140%" height="200%">
+          <feDropShadow dx="0" dy="${Math.round(2 * k)}" stdDeviation="${Math.round(3 * k)}" flood-color="#000" flood-opacity="0.85"/>
         </filter>
       </defs>
-      <text
-        x="${canvas.width / 2}"
-        y="180"
-        font-family="'Inter', 'Helvetica Neue', Arial, sans-serif"
-        font-size="22"
-        font-weight="700"
-        letter-spacing="0.26em"
-        text-anchor="middle"
-        fill="#E8EEF5"
-        filter="url(#shadow)"
-        style="text-transform: uppercase;"
-      >${escapeXml(text)}</text>
-      <rect x="56" y="195" width="4" height="32" fill="#F0B24A" rx="2"/>
+      <rect x="0" y="${bandTop}" width="${W}" height="${bandBottom - bandTop}" fill="url(#band)" mask="url(#fadeRight)"/>
+      <text x="${x}" y="${baseY}" font-family="${font}" font-size="${placeSize}" font-weight="700"
+        letter-spacing="0.08em" fill="#F4F1EA" filter="url(#shadow)">${escapeXml(place)}</text>
+      ${when ? `<rect x="${x}" y="${Math.round(baseY + whenSize * 0.55)}" width="${Math.round(64 * k)}" height="${Math.max(2, Math.round(3 * k))}" fill="#F0B24A" rx="1"/>
+      <text x="${x}" y="${Math.round(baseY + whenSize * 1.75)}" font-family="${font}" font-size="${whenSize}" font-weight="400"
+        letter-spacing="0.04em" fill="#E8E4DA" filter="url(#shadow)">${escapeXml(when)}</text>` : ""}
     </svg>
   `;
 
   const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
-  return { buffer, width: canvas.width, height: canvas.height };
+  return { buffer, width: W, height: H };
 }
 
 /**

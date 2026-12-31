@@ -260,8 +260,22 @@ function defaultDeps(repo: Repo): JobsEngineDeps {
   };
 }
 
-/** Instancia única del proceso (producción). Las pruebas instancian `new JobsEngine(deps)` a mano. */
+/**
+ * Motor inerte: lo que devuelve `getEngine()` FUERA del servidor Next (tests, scripts sueltos). Cualquier
+ * método no hace nada. 30-12-2026: un test llamaba sin querer a `getEngine().kick()` (vía `enqueueElementImage`
+ * con un repo falso); eso arrancaba un motor con el repo REAL (.data/db.json) y SIN las claves del servidor,
+ * que cogió los clips en curso de una serie y los dio por fallidos («DEDALO_VULCANO no configurada»).
+ */
+function inertEngine(): JobsEngine {
+  return new Proxy({}, { get: () => () => Promise.resolve(undefined) }) as unknown as JobsEngine;
+}
+
+/**
+ * Instancia única del proceso (producción). Las pruebas instancian `new JobsEngine(deps)` a mano. Solo
+ * arranca dentro del servidor Next (`NEXT_RUNTIME`); fuera, motor inerte salvo `DEDALO_ENGINE_STANDALONE=1`.
+ */
 export function getEngine(): JobsEngine {
+  if (!process.env.NEXT_RUNTIME && process.env.DEDALO_ENGINE_STANDALONE !== "1") return inertEngine();
   if (!globalThis.__dedaloJobsEngine) {
     const engine = new JobsEngine(defaultDeps(getRepo()));
     engine.startHeartbeat();

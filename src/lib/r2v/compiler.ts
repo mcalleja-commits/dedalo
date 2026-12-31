@@ -14,6 +14,7 @@
  * `"${Name} from ${tag}"` la primera vez y el nombre solo después; 7) diálogo/voz en off, idioma,
  * turnos y restricción de habla extra; 8) cierre de consistencia y estilo + banda sonora.
  */
+import { spokenText } from "@/lib/pronunciation";
 import { voiceFxPhrase } from "@/lib/voice-fx";
 import type { SeriesGraph, StoryNode, Shot, ShotBeat, DialogueLine, Character } from "@/lib/types";
 import { extractMentions } from "@/lib/elements/alias";
@@ -374,7 +375,9 @@ export function compileShot(opts: {
    */
   cutFrame?: { url: string; observed?: string | null } | null;
 }): CompiledShot {
-  const { graph, shot, lines, modelId, previousShotLastFrameUrl, startState } = opts;
+  const { graph, shot, modelId, previousShotLastFrameUrl, startState } = opts;
+  // Pronunciación de la serie (Callahan → Cálajan): el modelo dice la frase como se pronuncia.
+  const lines = opts.lines.map((l) => ({ ...l, text: spokenText(l.text, graph.series.pronunciations) }));
   const firstLast = opts.firstLast === true;
   const requestedModel = getR2VModel(modelId);
   // narration_mode "montage" (por defecto): la voz en off se queda FUERA del clip entero — ni frase en el

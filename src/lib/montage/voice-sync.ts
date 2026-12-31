@@ -410,7 +410,10 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
         // Con las ventanas sin palabras también: una exclamación que el transcriptor deja vacía
         // («¡Ha vuelto!») ocupa su hueco de voz entre las frases encontradas.
         const groups = alignLinesToWords(tagged, texts);
-        dialogueWindows.push(...mergeWindows(spoken.map((w) => [w.s, w.e] as [number, number]), 0.45));
+        // Solo los tramos donde de verdad suena voz dentro de cada ventana transcrita (30-12-2026): el
+        // transcriptor estira la última palabra hasta el final del segmento («Gracias, Brooks.» ocupaba 8 s
+        // con la foto en silencio), y la voz en off no encontraba hueco aunque lo había.
+        dialogueWindows.push(...mergeWindows(spoken.flatMap((w) => (w.voiced?.length ? w.voiced : [[w.s, w.e] as [number, number]])), 0.45));
         const placed: { s: MontageSubtitle; from: number; to: number; speechEnd: number; voice: [number, number] | null }[] = [];
         let prevEnd = span.from;
         ordered.forEach((s, k) => {

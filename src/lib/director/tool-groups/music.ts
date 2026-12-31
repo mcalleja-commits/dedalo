@@ -10,6 +10,7 @@
  * La narración NO diseña voces: usa la voz ya elegida del narrador (Character con kind="narrator"). Si
  * no hay narrador, avisa y no encola nada.
  */
+import { spokenText } from "@/lib/pronunciation";
 import { z } from "zod";
 import { def, needSeries, budgetCap, isConfirmationMessage, outcomeToText, type ToolDef, type ToolContext, type ToolOutcome } from "./shared";
 import { proposeMusicKit, validateMusicKit } from "@/lib/music/kit";
@@ -332,6 +333,11 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   const unknownIds = (i.redo_ids ?? []).filter((rid) => !allSlots.some((x) => x.id === rid));
   if (unknownIds.length) return { status: "error", message: `Tramos inexistentes en el montaje de ${node.code}: ${unknownIds.join(", ")}.` };
   for (const rid of i.redo_ids ?? []) redoSlots.add(rid);
+  // Voz en off grabada con otra pronunciación (se añadió «Callahan → Cálajan» al diccionario de la serie
+  // después de grabarla): se rehace sola. `asset.prompt` es el texto EXACTO que se envió al TTS.
+  for (const x of node.montage.narration) {
+    if (x.asset?.prompt && x.asset.prompt.trim() !== spokenText(x.text, series.pronunciations).trim()) redoSlots.add(x.id);
+  }
   const withRedo = (m: NonNullable<typeof node.montage>) => ({
     ...m,
     narration: m.narration.map((x) => (redoSlots.has(x.id) ? { ...x, asset: null } : x)),
@@ -435,30 +441,54 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
     };
   }
 
-  // Narración: comprueba que el narrador existe y tiene voz de catálogo (xAI Grok preferido, luego ElevenLabs).
+  // Voz de cada frase en off (30-12-2026): la de QUIEN la dice (la línea guarda su personaje: el compañero
+  // que habla por radio sin salir en cuadro), y el narrador de la serie solo si la frase no tiene
+  // personaje o el suyo no tiene voz. Antes todas iban con el narrador, y sin narrador no se montaba.
+  // Orden por voz (decisión del usuario, 22-12-2026: se habla con la voz confirmada en la ficha):
+  // 1) la muestra confirmada, clonada en cada llamada con XTTS-v2 sin crear voces; 2) voz de catálogo de
+  // xAI Grok; 3) ElevenLabs. Va la muestra COMPLETA (20-30 s); el recorte solo si no la hay.
   const characters = await ctx.repo.listCharacters(sid);
   const narrator = characters.find((c) => c.kind === "narrator");
   const narrationItems = montage.narration.filter((n) => !n.asset);
-  if (narrationItems.length && !narrator) {
+  const lineById = new Map((narrationItems.length ? await ctx.repo.listLines(sid) : []).map((l) => [l.id, l]));
+  const norm = (t: string | null | undefined) => (t ?? "").trim().toLowerCase();
+  type Voice = { provider: string; model: string; cloneRef: string | null; voiceId: string | null };
+  const voiceOf = (c: (typeof characters)[number] | undefined): Voice | null => {
+    if (!c) return null;
+    const cloneRef = c.voice?.sample_url ?? c.voice?.reference_url ?? null;
+    const xai = c.voice?.voice_ids?.xai ?? null;
+    const voiceId = xai ?? c.voice?.voice_ids?.elevenlabs ?? null;
+    if (!cloneRef && !voiceId) return null;
     return {
-      status: "error",
-      message: `Hay ${narrationItems.length} narración(es) sin asset y la serie no tiene narrador. Crea un personaje con kind="narrator", dale su voz (design_character_voice + choose_character_voice + set_character_provider_voice con provider:"xai") y vuelve a intentarlo.`,
+      provider: cloneRef ? "wiroai" : xai ? "grok" : "elevenlabs",
+      model: cloneRef ? VOICE_CLONE_TTS_MODEL : xai ? "grok_tts" : "elevenlabs",
+      cloneRef,
+      voiceId: cloneRef ? null : voiceId,
     };
+  };
+  const speakerOf = (n: (typeof narrationItems)[number]) => {
+    const line = n.line_id ? lineById.get(n.line_id) : undefined;
+    const byId = line?.character_id ? characters.find((c) => c.id === line.character_id) : undefined;
+    if (byId && byId.kind !== "narrator") return byId;
+    const sp = norm(n.speaker);
+    const byName = sp ? characters.find((c) => c.kind !== "narrator" && (norm(c.name) === sp || norm(c.alias) === sp)) : undefined;
+    return byName;
+  };
+  const voiceFor = new Map<string, Voice>();
+  const noVoice: string[] = [];
+  for (const n of narrationItems) {
+    const who = speakerOf(n);
+    const v = voiceOf(who) ?? voiceOf(narrator);
+    if (v) voiceFor.set(n.id, v);
+    else noVoice.push(who?.name ?? narrator?.name ?? (n.speaker || "sin narrador"));
   }
-  // Orden de resolución (decisión del usuario, 22-12-2026: el narrador habla con la voz que se confirmó
-  // en su ficha): 1) la muestra confirmada, clonada en cada llamada con XTTS-v2 sin crear voces;
-  // 2) voz de catálogo de xAI Grok; 3) ElevenLabs.
-  // Va la muestra COMPLETA (20-30 s, más información de la voz); el recorte solo si no la hay.
-  const cloneRef = narrator?.voice?.sample_url ?? narrator?.voice?.reference_url ?? null;
-  const xaiVoiceId = narrator?.voice?.voice_ids?.xai ?? null;
-  const elevenVoiceId = narrator?.voice?.voice_ids?.elevenlabs ?? null;
-  const voiceId = xaiVoiceId ?? elevenVoiceId;
-  const ttsProvider = cloneRef ? "wiroai" : xaiVoiceId ? "grok" : "elevenlabs";
-  const ttsModel = cloneRef ? VOICE_CLONE_TTS_MODEL : xaiVoiceId ? "grok_tts" : "elevenlabs";
-  if (narrationItems.length && !cloneRef && !voiceId) {
+  if (noVoice.length) {
+    const names = [...new Set(noVoice)].join(", ");
     return {
       status: "error",
-      message: `El narrador (${narrator?.name ?? "sin narrador"}) no tiene voz confirmada. Diseña y confirma su voz en la ficha (design_character_voice + choose_character_voice): la narración usa esa muestra. Las voces NO se crean en ElevenLabs.`,
+      message: narrator || noVoice.some((x) => x !== "sin narrador")
+        ? `Hay ${noVoice.length} frase(s) en off sin voz (${names}). Diseña y confirma la voz en la ficha de ese personaje (design_character_voice + choose_character_voice), o la del narrador. Las voces NO se crean en ElevenLabs.`
+        : `Hay ${noVoice.length} narración(es) sin personaje y la serie no tiene narrador. Asigna la frase a un personaje con voz o crea un personaje con kind="narrator" y confirma su voz (design_character_voice + choose_character_voice).`,
     };
   }
 
@@ -503,21 +533,22 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   // Encola los jobs de narración, ambiente y música que no tengan asset.
   const jobIds: string[] = [];
 
-  // Narración: TextToSpeech con la voz del narrador (voice_id de catálogo: xAI Grok o ElevenLabs).
+  // Narración: TextToSpeech con la voz de quien dice la frase (o la del narrador).
   for (const narr of narrationItems) {
     const cost = estimateNarrationCost(narr.text);
+    const { provider: ttsProvider, model: ttsModel, cloneRef, voiceId } = voiceFor.get(narr.id)!;
     const job = await ctx.repo.createJob({
       series_id: sid,
       node_id: i.node_id,
       kind: "narration",
       provider: ttsProvider,
       model: ttsModel,
-      label: `Narración · ${node.code}`,
+      label: `${speakerOf(narr)?.name ?? "Narración"} · ${node.code}`,
       ...inBatch(),
       cost_usd: cost.cost_usd,
       target: { entity: "montage_audio", id: i.node_id, slot: narr.id },
       payload: {
-        prompt: narr.text,
+        prompt: spokenText(narr.text, series.pronunciations),
         ...(cloneRef ? { reference_audio_urls: [cloneRef] } : { voiceId: voiceId! }),
         // Idioma de la serie: sin él la voz de Grok leía el español con acento inglés (QA E1, 22-12-2026).
         ...(series.language ? { language_code: series.language } : {}),

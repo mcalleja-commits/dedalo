@@ -20,6 +20,11 @@ export interface Series {
    * atrezo romanos; foto fija cinematográfica 35mm. SIN ropa, objetos ni escenarios modernos."
    */
   visual_style?: string | null;
+  /**
+   * Cómo se PRONUNCIA un nombre (30-12-2026: «Callahan» → «Cálajan»). Lo usa todo lo que habla (la voz en off
+   * del montaje y el diálogo del prompt del clip); los subtítulos y el guion siguen con la palabra escrita.
+   */
+  pronunciations?: { word: string; say: string }[] | null;
   format: SeriesFormat;
   type: SeriesType;
   age_rating?: string | null;

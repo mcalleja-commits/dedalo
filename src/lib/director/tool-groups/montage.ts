@@ -105,8 +105,8 @@ const BUILD_MONTAGE = def({
 const UPDATE_MONTAGE_SCHEMA = z.object({
   node_id: z.string().describe("ID del nodo (episodio) cuyo montaje editar"),
   clips: z.array(z.any()).optional().describe("Recortes de clips: [{ shot_id, in, out, speed, gain_db }]"),
-  titles: z.array(z.any()).optional().describe("Rótulos: [{ id?, from, to, text, kind, position }]. id ausente = crear nuevo."),
-  subtitles: z.array(z.any()).optional().describe("Subtítulos: [{ id?, from, to, text, speaker }]. id ausente = crear nuevo."),
+  titles: z.array(z.any()).optional().describe("Rótulos: lista COMPLETA [{ id?, from, to, text, kind, position }] (los que no pases se quitan). Con id se mezcla con el existente (basta {id, from, to} para moverlo); id ausente = crear nuevo."),
+  subtitles: z.array(z.any()).optional().describe("Subtítulos: lista COMPLETA [{ id?, from, to, text, speaker }]. Con id se mezcla con el existente; id ausente = crear nuevo."),
   mix: z.any().optional().describe("Ajustes de mezcla: { ducking, loudness_lufs, burn_subtitles }"),
   audio: z
     .array(z.object({ id: z.string(), from: z.number().optional(), to: z.number().optional(), gain_db: z.number().optional() }))
@@ -162,13 +162,21 @@ async function runUpdateMontage(i: z.infer<typeof UPDATE_MONTAGE_SCHEMA>, ctx: T
 
   // Actualizar rótulos
   if (titles) {
-    montage.titles = titles.map((t) => ({ ...t, id: t.id ?? nanoid() }));
+    // Con `id`, se MEZCLA con el rótulo que ya había (30-12-2026: pasar solo {id, from, to} borraba el texto,
+    // el tipo y el anclaje, y el render fallaba). Sin `id`, rótulo nuevo.
+    montage.titles = titles.map((t) => {
+      const prev = t.id ? montage.titles.find((x) => x.id === t.id) : undefined;
+      return { ...(prev ?? {}), ...t, id: t.id ?? nanoid() };
+    });
     changes.push(`${titles.length} rótulo(s) actualizado(s)`);
   }
 
   // Actualizar subtítulos
   if (subtitles) {
-    montage.subtitles = subtitles.map((s) => ({ ...s, id: s.id ?? nanoid() }));
+    montage.subtitles = subtitles.map((s) => {
+      const prev = s.id ? montage.subtitles.find((x) => x.id === s.id) : undefined;
+      return { ...(prev ?? {}), ...s, id: s.id ?? nanoid() };
+    });
     changes.push(`${subtitles.length} subtítulo(s) actualizado(s)`);
   }
 
