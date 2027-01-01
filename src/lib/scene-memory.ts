@@ -201,9 +201,17 @@ export function memoryPropLine(tag: string | null, owner: Character, prop: Scene
   return `${head}${desc}. ${sentence(aliasesToNames(prop.how, graph))}`;
 }
 
-/** Eje de cámara de la escena (la memoria manda sobre el `axis` del plano). */
+/**
+ * Profundidad del decorado (02-01-2027): con la cámara delante del piloto, Muse y HappyWan ponían el panel de
+ * instrumentos DETRÁS de Jack en los planos de lado o de tres cuartos (la hoja de la cabina es el panel visto
+ * desde el asiento). Lo que el decorado pone delante de alguien no se cuela a su espalda.
+ */
+export const AXIS_DEPTH_RULE =
+  "Whatever the set places in front of a person stays in front of them (between them and the camera, or out of frame), never behind them or beside their head.";
+
+/** Eje de cámara de la escena (la memoria manda sobre el `axis` del plano), con la regla de profundidad. */
 export function memoryAxis(mem: SceneMemory, graph: GraphLike): string {
-  return sentence(aliasesToNames(mem.camera_axis, graph));
+  return `${sentence(aliasesToNames(mem.camera_axis, graph))} ${AXIS_DEPTH_RULE}`;
 }
 
 /** Encuadre del plano (en inglés): `shot_type`; sin él, null (el llamante decide). */

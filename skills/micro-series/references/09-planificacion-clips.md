@@ -128,7 +128,12 @@ decorado y el visor rojo (Muse, ~1,64 $).
 **Paso a paso, escena por escena:**
 1. `set_scene_memory` con TODO lo que no cambia en la escena, **en inglés** (salvo los @alias):
    - `layout`: qué hay a la izquierda, al centro y a la derecha, y «nothing else in the room».
+     **Dentro de un vehículo o delante de un mueble** (cabina, coche, puesto de mando, escritorio), di también
+     qué hay DETRÁS de quien está sentado: «behind his seat only the armoured seat back, headrest and the rear
+     canopy with sky, no gauges». Si solo dices lo que tiene delante, en los planos de lado o de tres cuartos
+     Muse y HappyWan ponen el panel de instrumentos a su espalda (E2 de «Fuera de su tiempo», 02-01-2027).
    - `light` y `camera_axis`: la cámara siempre del mismo lado («the door is always on the LEFT of the frame»).
+     El compilador añade al eje que lo que el decorado pone delante de alguien nunca pasa a su espalda.
    - Por personaje: `state` (visor rojo, gafas subidas a la frente), `start` (dónde está al empezar) y `props`
      con `how`. `wardrobe` solo si no tiene hoja o para decir un LADO («copper plate on the LEFT shoulder»).
    - **La mano, por su POSICIÓN EN PANTALLA**, no solo «derecha/izquierda» del personaje: «ONE gauntlet only,
@@ -216,7 +221,7 @@ de la hoja y el eje, y dijeron las tres frases exactas, cada una en su plano.
 | `axis` | El eje en una frase: dónde está la cámara y quién queda a cada lado. El mismo en todos los clips de la escena; el compilador pide mantenerlo en todos los planos |
 | `timeline` | **Los planos**: 2-6 tramos `{from, to, shot, action}` seguidos de 0 a la duración, cada uno de 1,5-4 s |
 | `timeline[].shot` | El encuadre **en inglés**, ≤ 10 palabras: tamaño, ángulo y cámara. Puede llevar `@alias` («Close-up of @bibo, static») |
-| `timeline[].action` | Lo que pasa en ese plano, ≤ 15 palabras en español con `@alias`: un gesto, una mirada, una reacción, con 1-2 personajes como mucho. Sin la frase (va en `dialogue`) |
+| `timeline[].action` | Lo que pasa en ese plano, ≤ 15 palabras en español con `@alias`: un gesto, una mirada, una reacción, con 1-2 personajes como mucho. Sin la frase (va en `dialogue`). **La emoción, por lo que se VE**: ojos, boca, cuerpo («los ojos muy abiertos y la boca entreabierta, se inclina hacia el cristal, en shock y fascinado»). Nunca solo «sin entender nada» ni «con la boca cerrada»: sale como tristeza o ensimismamiento (Jack sobre el Nueva York de 2026 parecía apenado en vez de en shock, E2, 02-01-2027). Una revelación (otra época, algo imposible) pide shock y fascinación visibles |
 | `timeline[].dialogue` | **Lo que se dice en ese plano**, literal y en orden: `[{character: "Bibo", text: "¿Tiene arreglo, Elian?…"}]`. Toda frase de diálogo del clip va en el plano donde se oye; el compilador la escribe ahí (`Bibo says: "…"`) |
 | `lines` | Solo la **voz en off** (la pone el montaje), cada frase con `beat`: el plano en el que se oye, uno en el que nadie hable en cuadro (la radio de quien no sale, ver `14-dialogo-y-voz.md` 5b). El diálogo no va aquí: va en el `dialogue` de su plano |
 | `duration_seconds` | La suma de los planos, ≤ 15 s |
