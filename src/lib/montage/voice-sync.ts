@@ -50,6 +50,8 @@ export const VOICE_PAUSE_S = 0.35;
 export const NARRATION_TAIL_GAP_S = 0.8;
 /** Velocidad de lectura para estimar una narración sin audio aún (caracteres por segundo). */
 const NARRATION_CPS = 14;
+/** El subtítulo se queda este tiempo tras la última palabra (skill video-motion: voz medida + 0,35 s). */
+export const SUBTITLE_TAIL_S = 0.35;
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
@@ -372,7 +374,8 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
 
   // 1. SUBTÍTULOS → voz real de su clip.
   const byClip = new Map<number, MontageSubtitle[]>();
-  for (const s of montage.subtitles) {
+  // Los subtítulos de las voces en off los rehace el render con su audio (`narrationSubtitles`).
+  for (const s of montage.subtitles.filter((x) => !x.narration_id)) {
     const own = s.shot_id ? montage.clips.findIndex((c) => c.shot_id === s.shot_id) : -1;
     const i = own >= 0 ? own : clipIndexAt(spans, s.from + 0.01);
     byClip.set(i, [...(byClip.get(i) ?? []), s]);
@@ -432,19 +435,16 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
             prevEnd = to;
             return;
           }
-          const from = Math.max(span.from, g[0] - 0.1);
-          placed.push({ s, from, to: Math.min(span.to, Math.max(g[1] + 0.35, from + 1.0)), speechEnd: g[1], voice: g });
+          const from = Math.max(span.from, g[0]);
+          placed.push({ s, from, to: Math.min(span.to, g[1] + SUBTITLE_TAIL_S), speechEnd: g[1], voice: g });
           prevEnd = g[1];
         });
-        // En una conversación cada subtítulo se quita cuando empieza el siguiente (nunca dos a la vez),
-        // pero nunca antes de que acabe su propia voz.
+        // Como el skill video-motion (31-12-2026): el subtítulo está en pantalla MIENTRAS suena su voz, de su
+        // primera a su última palabra + SUBTITLE_TAIL_S. Antes se alargaba hasta un tiempo mínimo de lectura y
+        // se quedaba en pantalla con el personaje ya callado. Nunca dos a la vez.
         placed.forEach((p, k) => {
           const next = placed[k + 1];
-          // Tiempo mínimo de lectura (palabras × 0,4 s + 1 s, mín. 2 s; skill video-motion): se alarga si hay
-          // hueco, sin pasar del clip ni del siguiente subtítulo.
-          const read = Math.max(2, words(p.s.text).length * 0.4 + 1);
-          const want = Math.min(span.to, Math.max(p.to, p.from + read));
-          const to = next ? Math.max(Math.min(want, next.from - 0.04), Math.min(p.speechEnd, next.from)) : want;
+          const to = next ? Math.max(Math.min(p.to, next.from - 0.04), Math.min(p.speechEnd, next.from)) : p.to;
           // Tramo EXACTO de la voz (el doblaje coloca ahí su toma). Sin voz reconocida, el estimado.
           const [vf, vt] = p.voice ?? [p.from, p.to];
           subtitles.push({ ...p.s, from: round(p.from), to: round(Math.max(to, p.from + 0.3)), voice_from: round(vf), voice_to: round(vt) });
@@ -456,8 +456,8 @@ export function syncVoices(montage: EpisodeMontage, analyses: (ClipAudioAnalysis
     const groups = splitWindows(voice, ordered.length, ordered.map((s) => s.text));
     ordered.forEach((s, k) => {
       const [gs, ge] = groups[k];
-      const from = Math.max(span.from, gs - 0.1);
-      const to = Math.min(span.to, Math.max(ge + 0.35, from + 1.0));
+      const from = Math.max(span.from, gs);
+      const to = Math.min(span.to, ge + SUBTITLE_TAIL_S);
       subtitles.push({ ...s, from: round(from), to: round(to), voice_from: round(gs), voice_to: round(ge) });
     });
     // Frase cortada: la voz llega al final del tramo usado del clip.

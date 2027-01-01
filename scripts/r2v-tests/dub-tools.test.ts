@@ -65,7 +65,7 @@ console.log("✓ tools registradas (y assemble_episode con language)");
 {
   assert.deepEqual(dub.validateDubLanguage("fr-fr", "es-ES"), { lang: "fr-FR" });
   assert.match((dub.validateDubLanguage("es-MX", "es-ES") as { error: string }).error, /idioma de la serie/);
-  assert.match((dub.validateDubLanguage("sv-SE", "es-ES") as { error: string }).error, /XTTS-v2 no habla/);
+  assert.match((dub.validateDubLanguage("sv-SE", "es-ES") as { error: string }).error, /La voz clonada no habla/);
   assert.match((dub.validateDubLanguage("xx yy", "es-ES") as { error: string }).error, /no es un código/);
   assert.match((dub.validateDubLanguage("fr-CA", "es-ES", [{ lang: "fr-FR" }]) as { error: string }).error, /Ya hay un doblaje/);
   console.log("✓ idioma: válido, de XTTS, distinto del de la serie y sin duplicar");
@@ -109,8 +109,8 @@ console.log("✓ tools registradas (y assemble_episode con language)");
   await repo.updateCharacter(elian.id, { voice: { sample_url: "https://cdn.x/elian.mp3" } as never });
   const d = await dub.runGenerateDubVoices({ language: "fr-FR", dry_run: true }, ctx());
   assert.equal(d.status, "needs_confirmation");
-  assert.equal(d.cost_usd, 0.006, "2 frases × 0,003 $");
-  assert.match(d.message, /\| E1 \| 2 \| ~\$0\.006 \|/);
+  assert.equal(d.cost_usd, 0.01, "2 frases × 0,005 $");
+  assert.match(d.message, /\| E1 \| 2 \| ~\$0\.010 \|/);
   assert.equal((await repo.listJobs(sid)).length, 0, "dry run: ningún job");
   console.log("✓ generate_dub_voices: voces que faltan, coste por frase, dry run sin jobs");
 }
@@ -184,7 +184,7 @@ console.log("✓ tools registradas (y assemble_episode con language)");
   const r = await dub.runUpdateDubLine({ line_id: l2.id, language: "fr-FR", text: "Je te le jure, Bibo." }, ctx());
   assert.equal((r.data as { stale_take: boolean }).stale_take, true);
   const d = await dub.runGenerateDubVoices({ language: "fr-FR", dry_run: true }, ctx());
-  assert.equal(d.cost_usd, 0.003, "solo la frase con la toma vieja");
+  assert.equal(d.cost_usd, 0.005, "solo la frase con la toma vieja");
   assert.match(d.message, /1 a rehacer/);
   console.log("✓ toma vieja al cambiar el texto: solo se rehace esa");
 }

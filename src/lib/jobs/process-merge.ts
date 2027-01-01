@@ -17,6 +17,7 @@ import { buildAssetKey, putPublicObject } from "@/lib/storage";
 import { ensureStemsForShots, voiceStemsOn } from "@/lib/audio/stems";
 import { readFile, mkdir, rm } from "fs/promises";
 import path from "path";
+import { randomUUID } from "crypto";
 
 export async function processMergeJob(repo: Repo, deps: PersistDeps, job: Job): Promise<void> {
   await repo.updateJob(job.id, { status: "persisting", submitted_at: nowIso(), started_at: nowIso() });
@@ -137,7 +138,9 @@ async function processMontageJob(
   const nodeLines = lines.filter((l) => l.node_id === node.id);
 
   // Render en su carpeta de trabajo.
-  const workDir = path.join(process.cwd(), ".tmp", `montage-${Date.now()}`);
+  // Única por render (01-01-2027): con solo Date.now() los renders del E1A y el E2 arrancaron en el mismo
+  // milisegundo, compartieron carpeta y el E1A salió con los clips del E2 (clip_N.mp4 pisados).
+  const workDir = path.join(process.cwd(), ".tmp", `montage-${Date.now()}-${job.id}-${randomUUID().slice(0, 8)}`);
   await mkdir(workDir, { recursive: true });
 
   // VOZ Y FONDO de cada clip con diálogo (una vez por clip, 0,02 $): subtítulos exactos medidos en la voz
@@ -183,6 +186,7 @@ async function processMontageJob(
       outputPath,
       lang,
       lines: nodeLines,
+      clipAudio: series.production_settings?.clip_audio ?? "native",
     });
     result.warnings.unshift(...stemsWarnings);
 
@@ -215,6 +219,8 @@ async function processMontageJob(
       clip_video_url: url,
       montage: {
         ...montage,
+        // Recortes automáticos de las continuaciones (montage/continue-trim.ts).
+        clips: result.montage.clips,
         // Subtítulos y narración ajustados al audio real de los clips (ver montage/voice-sync.ts).
         subtitles: result.montage.subtitles,
         narration: result.montage.narration,

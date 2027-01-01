@@ -11,7 +11,7 @@ ambiente y la música son los mismos. Plan técnico: `docs/doblaje-y-voces.md`.
 - Cuando el original de al menos un episodio esté **montado** (`assemble_episode` sin idioma) y le guste:
   el doblaje se monta encima de ese montaje (recortes y tiempos de cada voz). No lo propongas antes.
 - No lo ofrezcas a cada paso: una vez, al terminar un episodio, basta.
-- Idiomas posibles (los de XTTS-v2): inglés, español, francés, alemán, italiano, portugués, polaco, turco,
+- Idiomas posibles: inglés, español, francés, alemán, italiano, portugués, polaco, turco,
   ruso, neerlandés, checo, árabe, chino, japonés, húngaro, coreano e hindi. Nunca el idioma de la serie (ni
   otra variante suya: la voz no cambia de acento). Usa BCP-47 («fr-FR», «en-US», «pt-BR»).
 
@@ -26,9 +26,9 @@ ambiente y la música son los mismos. Plan técnico: `docs/doblaje-y-voces.md`.
    marcados como editados y no se vuelven a traducir. Si una frase te parece larga para su tiempo, propón
    acortarla. Entre trozos muy cortos, comas y no puntos («Pas un mot sur le gant, à personne.»): la voz se
    come o repite las frases cortas separadas por punto.
-3. **Voces** — `generate_dub_voices {language}` 💰, siempre con el coste confirmado (~0,003 $ por frase).
-   Cada frase con la voz de SU personaje, clonada desde la muestra de su ficha con XTTS-v2 en cada llamada
-   (la narración, con la del narrador). **Nunca se crean voces en ElevenLabs** ni se usa una voz de
+3. **Voces** — `generate_dub_voices {language}` 💰, siempre con el coste confirmado (~0,005 $ por frase).
+   Cada frase con la voz de SU personaje, clonada desde la muestra de su ficha con ElevenLabs Voice Clone v4 (por Wiro) en cada llamada
+   (la narración, con la del narrador). **Nunca se crean ni se guardan voces en nuestra cuenta de ElevenLabs** (la clonación va por Wiro) ni se usa una voz de
    catálogo. Si un personaje no tiene voz confirmada, la tool lo dice: confírmala en su ficha antes.
    Cada toma se comprueba sola (se escucha y se compara con el texto) y se repite una vez si no lo dice.
    Sigue los trabajos como siempre (`13-seguimiento-trabajos.md`).
@@ -63,7 +63,7 @@ títulos y resúmenes de temporadas y episodios, las opciones de un film interac
 | Paso | Coste |
 |---|---|
 | Traducción (LLM) | ~0,05 $ por episodio e idioma |
-| Voces (XTTS-v2) | ~0,003 $ por frase → ~0,06 $ por episodio e idioma |
+| Voces (ElevenLabs Voice Clone v4) | ~0,005 $ por frase → ~0,10 $ por episodio e idioma |
 | Comprobación de cada toma | < 0,001 $ |
 | Golpes bajo la voz (efectos) | los del montaje (céntimos por golpe) |
 | Render | gratis |

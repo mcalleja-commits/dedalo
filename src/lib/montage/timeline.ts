@@ -27,8 +27,11 @@ import type {
   ScriptScene,
   ProductionSettings,
   Job,
+  MusicKit,
+  MontageMusicSection,
 } from "@/lib/types";
 import { nanoid } from "nanoid";
+import { musicSectionStyles } from "@/lib/music/prompts";
 
 /** Información de un clip para construir el timeline. */
 export interface ClipInfo {
@@ -71,7 +74,13 @@ export function buildDefaultTimeline(
   script: EpisodeScript | null,
   settings?: ProductionSettings | null,
   jobs?: Job[] | null,
+  kit?: MusicKit | null,
 ): BuildTimelineResult {
+  // «Una sola pista de sonido» (31-12-2026, skill video-motion): el montaje pone el ambiente de cada lugar y la
+  // música. Por defecto el clip conserva su audio (voz y efectos del modelo, 01-01-2027); con "scene_mix", o en
+  // un plano marcado `clip_fx: "montage"` (trajo música), del clip solo la voz y los efectos los pone el montaje.
+  const sceneMix = (settings?.clip_audio ?? "native") === "scene_mix";
+  const fxFromMontage = (shot: Shot) => sceneMix || shot.clip_fx === "montage";
   const warnings: string[] = [];
   const montageClips: MontageClip[] = [];
   const titles: MontageTitle[] = [];
@@ -228,20 +237,24 @@ export function buildDefaultTimeline(
         to: lastTime.to,
         prompt: scene.ambience,
         kind: "bed",
-        gain_db: -14, // ambiente de fondo (sobre la referencia de sonoridad del render)
+        // Ambiente de fondo (sobre la referencia de sonoridad del render). Sin el audio del clip debajo, la
+        // cama es todo el fondo: va más alta. Con el audio del clip, por debajo de él, pero presente: es lo que
+        // une los cortes (el fondo de cada clip cambia en cada uno).
+        gain_db: sceneMix ? -6 : -12,
       });
     }
   }
 
   // 4b. EFECTOS DE PLANO: un clip que llegó sin pista de audio no tiene ni sus golpes ni su ambiente
   //     (el martillazo del plano 1 del E1). Se encarga un efecto con el sonido del plano, al fotograma.
+  //     Con `clip_audio` "scene_mix" (TODOS los planos) o en un plano `clip_fx: "montage"`: del clip solo la voz.
   for (const { shot, has_audio } of clips) {
-    if (has_audio !== false) continue;
+    if (has_audio !== false && !fxFromMontage(shot)) continue;
     const t = clipTimestamps.get(shot.id);
     const prompt = (shot.sound ?? "").trim();
     if (!t) continue;
     if (!prompt) {
-      warnings.push(`El clip del plano ${shot.order_index + 1} no trae audio y el plano no describe su sonido: queda sin efectos propios.`);
+      if (has_audio === false) warnings.push(`El clip del plano ${shot.order_index + 1} no trae audio y el plano no describe su sonido: queda sin efectos propios.`);
       continue;
     }
     ambience.push({
@@ -254,34 +267,67 @@ export function buildDefaultTimeline(
       prompt,
       gain_db: -6,
     });
-    warnings.push(`El clip del plano ${shot.order_index + 1} no trae audio: se añade un efecto de sonido propio del plano (se genera con generate_montage_audio).`);
+    if (has_audio === false) warnings.push(`El clip del plano ${shot.order_index + 1} no trae audio: se añade un efecto de sonido propio del plano (se genera con generate_montage_audio).`);
   }
 
-  // 5. MÚSICA: por escena, según script_doc.scenes[].music
+  // 5. MÚSICA (31-12-2026, skill video-motion: «una pista para todo el capítulo, nunca una por plano»): las
+  //    escenas seguidas con música forman UNA pista con una sección por escena (plan de composición de Eleven
+  //    Music, estilos del cue del kit). La secuencia se corta en un silencio pedido (`silence_before`) o en una
+  //    escena sin música. Antes, una pista de 8-10 s por escena con fundidos: la música bajaba en cada corte.
   if (script?.scenes) {
-    for (const scene of script.scenes) {
-      if (!scene.music) continue;
-
-      // Buscar primer y último plano de esta escena
-      const sceneShotIds = clips.filter((c) => c.shot.scene_id === scene.id).map((c) => c.shot.id);
-      if (sceneShotIds.length === 0) continue;
-
-      const firstTime = clipTimestamps.get(sceneShotIds[0]);
-      const lastTime = clipTimestamps.get(sceneShotIds[sceneShotIds.length - 1]);
-      if (!firstTime || !lastTime) continue;
-
-      // Silencio antes de la música si la escena lo pide
-      const from = scene.music.silence_before ? Math.max(0, firstTime.from - 1.5) : firstTime.from;
-
+    type Seq = { scenes: ScriptScene[]; from: number; to: number; silence: boolean };
+    const seqs: Seq[] = [];
+    let cur: Seq | null = null;
+    const ordered = script.scenes.slice().sort((a, b) => a.order_index - b.order_index);
+    for (const scene of ordered) {
+      const ids = clips.filter((c) => c.shot.scene_id === scene.id).map((c) => c.shot.id);
+      const first = ids.length ? clipTimestamps.get(ids[0]) : undefined;
+      const last = ids.length ? clipTimestamps.get(ids[ids.length - 1]) : undefined;
+      if (!scene.music || !first || !last) {
+        cur = null;
+        continue;
+      }
+      if (!cur || scene.music.silence_before) {
+        cur = { scenes: [], from: first.from, to: last.to, silence: !!scene.music.silence_before };
+        seqs.push(cur);
+      }
+      cur.scenes.push(scene);
+      cur.to = last.to;
+    }
+    for (const seq of seqs) {
+      const sceneFrom = (sc: ScriptScene) => {
+        const id = clips.find((c) => c.shot.scene_id === sc.id)?.shot.id;
+        const t = id ? clipTimestamps.get(id)?.from : undefined;
+        return typeof t === "number" ? t : seq.from;
+      };
+      const sections: MontageMusicSection[] = seq.scenes.map((sc, k) => {
+        const start = k === 0 ? seq.from : sceneFrom(sc);
+        const end = k + 1 < seq.scenes.length ? sceneFrom(seq.scenes[k + 1]) : seq.to;
+        const m = sc.music!;
+        return { scene_id: sc.id, duration_seconds: Math.round((end - start) * 10) / 10, styles: musicSectionStyles(kit ?? null, m) };
+      });
+      // Eleven Music pide secciones de ≥ 3 s: una más corta se suma a la anterior (o a la siguiente).
+      const merged: MontageMusicSection[] = [];
+      for (const sec of sections) {
+        const prev = merged[merged.length - 1];
+        if (prev && sec.duration_seconds < 3) prev.duration_seconds = Math.round((prev.duration_seconds + sec.duration_seconds) * 10) / 10;
+        else merged.push({ ...sec });
+      }
+      if (merged.length > 1 && merged[0].duration_seconds < 3) {
+        merged[1].duration_seconds = Math.round((merged[1].duration_seconds + merged[0].duration_seconds) * 10) / 10;
+        merged.shift();
+      }
+      const from = seq.silence ? Math.max(0, seq.from - 1.5) : seq.from;
       music.push({
         id: nanoid(),
-        cue_id: scene.music.cue_id ?? null,
-        scene_ids: [scene.id],
+        cue_id: seq.scenes[0].music!.cue_id ?? null,
+        scene_ids: seq.scenes.map((sc) => sc.id),
         from,
-        to: lastTime.to,
-        prompt: buildMusicPrompt(scene),
-        gain_db: -8, // música de fondo, con ducking
-        fade_in: 2.0,
+        to: seq.to,
+        prompt: seq.scenes.map((sc) => buildMusicPrompt(sc)).join(" Then: "),
+        sections: merged,
+        gain_db: -5, // música de fondo, con ducking suave bajo la voz
+        fade_in: 1.5,
         fade_out: 2.0,
       });
     }
@@ -487,7 +533,7 @@ export function mergeMontageAssets(next: EpisodeMontage, prev: EpisodeMontage | 
     const old = prev.clips.find((o) => o.shot_id === c.shot_id);
     if (!old || old.out > c.out + 0.05) return c;
     if (old.src_url && c.src_url && old.src_url !== c.src_url) return c;
-    return { ...c, in: old.in, out: old.out, speed: old.speed ?? c.speed, gain_db: old.gain_db ?? c.gain_db };
+    return { ...c, in: old.in, out: old.out, speed: old.speed ?? c.speed, gain_db: old.gain_db ?? c.gain_db, auto_in: old.auto_in ?? null };
   });
   return { montage: { ...next, clips, narration, ambience, music, mix: prev.mix ?? next.mix ?? null }, kept };
 }

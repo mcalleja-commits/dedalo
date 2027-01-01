@@ -19,9 +19,10 @@ import {
   estimateNarrationCost,
   estimateMontageAudioCost,
   MUSIC_COST_PER_SECOND,
+  musicCompositionPlan,
 } from "@/lib/music/prompts";
 import { ACTIVE_JOB_STATUSES, type MusicKit } from "@/lib/types";
-import { VOICE_CLONE_TTS_MODEL } from "@/lib/providers/vulcano";
+import { VOICE_CLONE_ENGINE, VOICE_CLONE_TTS_MODEL } from "@/lib/providers/vulcano";
 
 // ───────────────────────── propose_music_kit ─────────────────────────
 
@@ -337,6 +338,9 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   // después de grabarla): se rehace sola. `asset.prompt` es el texto EXACTO que se envió al TTS.
   for (const x of node.montage.narration) {
     if (x.asset?.prompt && x.asset.prompt.trim() !== spokenText(x.text, series.pronunciations).trim()) redoSlots.add(x.id);
+    // Voz clonada con otro motor (sin `engine` = XTTS-v2, descartado el 01-01-2027 por lento y con acento
+    // inglés): se rehace sola con el actual.
+    if (x.asset?.model === VOICE_CLONE_TTS_MODEL && x.asset.engine !== VOICE_CLONE_ENGINE) redoSlots.add(x.id);
   }
   const withRedo = (m: NonNullable<typeof node.montage>) => ({
     ...m,
@@ -445,7 +449,7 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
   // que habla por radio sin salir en cuadro), y el narrador de la serie solo si la frase no tiene
   // personaje o el suyo no tiene voz. Antes todas iban con el narrador, y sin narrador no se montaba.
   // Orden por voz (decisión del usuario, 22-12-2026: se habla con la voz confirmada en la ficha):
-  // 1) la muestra confirmada, clonada en cada llamada con XTTS-v2 sin crear voces; 2) voz de catálogo de
+  // 1) la muestra confirmada, clonada en cada llamada con ElevenLabs Voice Clone v4 por Wiro (nunca XTTS: sonaba lento y con acento inglés), sin crear voces; 2) voz de catálogo de
   // xAI Grok; 3) ElevenLabs. Va la muestra COMPLETA (20-30 s); el recorte solo si no la hay.
   const characters = await ctx.repo.listCharacters(sid);
   const narrator = characters.find((c) => c.kind === "narrator");
@@ -549,7 +553,7 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
       target: { entity: "montage_audio", id: i.node_id, slot: narr.id },
       payload: {
         prompt: spokenText(narr.text, series.pronunciations),
-        ...(cloneRef ? { reference_audio_urls: [cloneRef] } : { voiceId: voiceId! }),
+        ...(cloneRef ? { reference_audio_urls: [cloneRef], engine: VOICE_CLONE_ENGINE } : { voiceId: voiceId! }),
         // Idioma de la serie: sin él la voz de Grok leía el español con acento inglés (QA E1, 22-12-2026).
         ...(series.language ? { language_code: series.language } : {}),
         ...(ttsProvider === "elevenlabs" ? { engine: "eleven_v4" } : {}),
@@ -599,7 +603,10 @@ export async function runGenerateMontageAudio(i: z.infer<typeof GENERATE_MONTAGE
       ...inBatch(),
       cost_usd: duration * MUSIC_COST_PER_SECOND,
       target: { entity: "montage_audio", id: i.node_id, slot: mus.id },
-      payload: { prompt: mus.prompt, duration_seconds: duration },
+      // Pista de varias escenas: plan de composición con una sección por escena (31-12-2026).
+      payload: mus.sections?.length
+        ? { composition_plan: JSON.stringify(musicCompositionPlan(mus.sections)), duration_seconds: duration }
+        : { prompt: mus.prompt, duration_seconds: duration },
     });
     jobIds.push(job.id);
   }

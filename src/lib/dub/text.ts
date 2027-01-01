@@ -6,8 +6,8 @@
 import type { Character, DialogueLine, Job, LineTranslation } from "@/lib/types";
 import { xttsLanguage } from "@/lib/providers/vulcano";
 
-/** XTTS-v2 en Wiro: ~0,003 $ por frase (prueba F0, 24-12-2026). */
-export const DUB_VOICE_COST_PER_LINE = 0.003;
+/** ElevenLabs Voice Clone v4 en Wiro: ~0,005 $ por frase (01-01-2027; XTTS-v2 costaba ~0,003 y se descartó). */
+export const DUB_VOICE_COST_PER_LINE = 0.005;
 /** Similitud mínima entre lo que se oye en la toma y el texto (palabras normalizadas). */
 export const DUB_TAKE_MIN_SIMILARITY = 0.75;
 /** Velocidad de habla para estimar la duración de una frase sin medir (la misma que el planificador). */

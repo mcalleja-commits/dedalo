@@ -9,7 +9,7 @@
  * - **Narración** (TextToSpeech con la voz del narrador): texto + voz del personaje narrador
  *   (Character con kind="narrator"). Coste: 0.08 USD/1000 caracteres (eleven_v4).
  */
-import type { MusicKit, MusicCue, MusicFunction, MontageNarration, MontageAmbience, MontageMusic } from "@/lib/types";
+import type { MusicKit, MusicCue, MusicFunction, MontageNarration, MontageAmbience, MontageMusic, SceneMusic, MontageMusicSection } from "@/lib/types";
 
 /** Precio de Eleven Music en USD por segundo (0.275 USD/min). */
 export const MUSIC_COST_PER_SECOND = 0.0045833;
@@ -205,5 +205,47 @@ export function estimateMontageAudioCost(opts: {
     music_seconds: musicSeconds,
     music_cost_usd: musicCost,
     total_cost_usd: narrationCost + ambienceCost + musicCost,
+  };
+}
+
+
+const INTENSITY_WORD = ["", "very soft, calm", "soft, low intensity", "medium intensity", "high intensity, driving", "epic, full intensity"] as const;
+
+/**
+ * Estilos EN INGLÉS de una sección de música (una escena dentro de una pista larga, 31-12-2026): las frases
+ * del cue del kit (el de la escena o el que toca por función e intensidad), la intensidad y el matiz de la
+ * escena. Sin kit, la función y el matiz. Máx. 10 estilos cortos, como los que devuelve Eleven Music.
+ */
+export function musicSectionStyles(kit: MusicKit | null, m: SceneMusic): string[] {
+  const cue = kit ? (m.cue_id ? kit.cues.find((c) => c.id === m.cue_id) : null) ?? chooseCue(kit, m.function, m.intensity) : null;
+  const phrases = (cue?.prompt ?? "")
+    .split(/[.;]/)
+    .flatMap((sentence) => sentence.split(/,| and (?=[a-z])/))
+    .map((x) => x.trim().replace(/^(it|this|the cue)\s+/i, ""))
+    .filter((x) => x.length >= 4 && x.length <= 70 && !/\bseconds?\b/i.test(x));
+  const out: string[] = [];
+  const add = (x: string) => {
+    const t = x.trim();
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  };
+  add("instrumental cinematic film score");
+  for (const ph of phrases.slice(0, 6)) add(ph);
+  add(INTENSITY_WORD[m.intensity] ?? "medium intensity");
+  if (m.mood?.trim()) add(m.mood.trim().slice(0, 80));
+  if (!cue) add(`${m.function} music`);
+  return out.slice(0, 10);
+}
+
+/** Plan de composición de Eleven Music (`{chunks}`) para una pista con secciones (ver `MontageMusic.sections`). */
+export function musicCompositionPlan(sections: MontageMusicSection[], opts: { allowVoices?: boolean } = {}): { chunks: Record<string, unknown>[] } {
+  const negative = opts.allowVoices ? ["lyrics", "spoken words"] : ["vocals", "singing", "lyrics", "spoken words"];
+  return {
+    chunks: sections.map((sec, k) => ({
+      text: `[Section ${k + 1}]`,
+      duration_ms: Math.round(sec.duration_seconds * 1000),
+      positive_styles: sec.styles,
+      negative_styles: negative,
+      context_adherence: "high",
+    })),
   };
 }

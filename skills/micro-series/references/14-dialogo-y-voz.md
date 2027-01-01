@@ -196,6 +196,22 @@ una escena una frase se oye **a través de un aparato o de una pared**, márcala
 - El usuario también puede cambiarlo en el detalle del clip («Cómo se oye»). En una frase del clip, el
   clip queda para rehacer; en una voz en off, basta con volver a montar.
 
+## 5c. Cómo suena la voz en off y cómo se pronuncian los nombres
+
+- **Motor de la voz en off (narrador, compañero por radio, torre…)**: `generate_montage_audio` clona la
+  muestra de la ficha del personaje en CADA frase con **ElevenLabs Voice Clone v4 por Wiro** (~0,005 $ por
+  frase). No crea ni guarda voces en nuestra cuenta de ElevenLabs. **Nunca XTTS-v2**: sonaba lento y
+  arrastrado, con acento inglés («Callahán» aunque ponía «Cálajan»), y el usuario lo descartó el 01-01-2027.
+  Una voz en off grabada con otro motor se rehace sola al volver a montar (céntimos, con el coste confirmado).
+- **Nombres extranjeros**: si la serie tiene nombres que en español se leen mal (un apellido inglés, un
+  topónimo), crea el diccionario de la serie con `update_series {pronunciations: [{word: "Callahan", say:
+  "Cálajan"}]}` **antes de montar**. `say` se escribe como debe sonar en español, con tilde donde va el
+  acento. Lo usan la voz en off y el diálogo que se pide al clip; los subtítulos siguen con la grafía
+  original. Si lo añades después, las voces en off afectadas se rehacen solas al montar. Pregunta al
+  usuario cómo quiere que suene un nombre cuando dudes (Callahan: «Cálajan», con el acento en la primera a).
+- **Tras montar, escucha o haz escuchar la voz en off**: si suena rara (acento, ritmo lento, palabra mal
+  dicha), no la des por buena. Díselo al usuario y rehaz esa frase con `generate_montage_audio {redo_ids}`.
+
 ## 6. La voz vive solo en la ficha del personaje
 
 No hay una voz a nivel de serie. **Todo** personaje —incluido el narrador— puede llevar un campo

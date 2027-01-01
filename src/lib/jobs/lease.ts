@@ -25,7 +25,9 @@ export function pollIntervalMs(kind: JobKind): number {
 
 /** A partir de cuánto tiempo en `running` sin terminar se considera timeout, según el kind (ms). */
 export function timeoutMs(kind: JobKind): number {
-  if (kind === "video") return envMs("DEDALO_JOB_TIMEOUT_VIDEO_MS", 20 * 60_000);
+  // 45 min (01-01-2027): con la cola de Wiro llena, HappyWan R2V pasaba de 20 min y el job se daba por perdido
+  // aunque el proveedor lo terminaba y lo cobraba.
+  if (kind === "video") return envMs("DEDALO_JOB_TIMEOUT_VIDEO_MS", 45 * 60_000);
   // Eleven Music es asíncrona y puede pasar de 5 min con varios tramos a la vez (21-12-2026).
   if (kind === "music") return envMs("DEDALO_JOB_TIMEOUT_MUSIC_MS", 20 * 60_000);
   return envMs("DEDALO_JOB_TIMEOUT_IMAGE_MS", 5 * 60_000);

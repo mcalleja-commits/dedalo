@@ -37,6 +37,42 @@ lámpara que vuelve a encenderse, el personaje que aparece sentado donde estaba 
    - `"cut"`: sin último fotograma (puede ser una cara y no dice nada del sitio); viajan el plató, las fichas y el
      bloque de estado. Los cortes se pueden generar en paralelo.
 
+### Continuidad entre clips SIN último fotograma: la memoria dice cómo empezar (31-12-2026)
+
+**Qué pidió el usuario:** «aun habiendo un corte y cambio de plano debe dar la sensación de continuidad de la
+escena; si mandamos el último fotograma no podemos paralelizar: tira de memoria para decirle al clip la situación
+y cómo empezar». Fallos reales (E2 de «Fuera de su tiempo»):
+- El clip 7 acababa en la cabina con luz verde y Jack mirando arriba. El 8 (otra escena del guion, misma cabina)
+  abría ya con la luz blanca a tope, otro color y otra postura: salto brusco.
+- El 8 acababa con Jack empezando a abrir los ojos. El 9 (continue) los volvía a cerrar y los abría otra vez: el
+  gesto se veía dos veces.
+
+**Reglas (el código hace la mitad; tú, la otra):**
+1. **El sitio no se reinicia al cambiar de escena del guion.** El primer clip de una escena parte de cómo acabó el
+   último clip del episodio en ESE MISMO LUGAR (postura, manos, mirada, objetos y luz), aunque haya planos de otro
+   sitio en medio (un exterior intercalado, un flashback). Lo hereda el código: en `set_scene_memory` NO repitas
+   ese estado en `start_state`; escribe solo a los personajes y lo que de verdad es distinto. Si la escena es un
+   salto de tiempo («horas después»), pon `fresh_start: true`.
+2. **La luz cambia DENTRO del clip, nunca en el corte.** Si la escena nueva tiene otra luz (`light` de su memoria)
+   y el sitio venía con otra, el primer clip EMPIEZA con la de antes y el cambio ocurre en su acción («la luz verde
+   se vuelve un fogonazo blanco cegador»). El código lo escribe en el bloque de estado («Light at the first
+   frame: … During this clip it gradually turns into: …»). Tú escribe en la acción del primer plano el momento del
+   cambio. Si un clip cambia la luz, pon la luz del final en su `state_after.light`: una luz QUIETA
+   («normal daylight again, clear blue sky»), nunca un proceso («blinding white light, then slowly fading»). Si
+   no la pones, el clip siguiente hereda la `light` de la memoria tal cual y arrancaría con el proceso entero.
+   Si las dos luces son la misma con otras palabras, el código no anuncia ningún cambio.
+3. **Termina cada clip sabiendo qué gesto queda a medias.** Si el clip acaba a mitad de un movimiento (abriendo
+   los ojos, bajando la mano, girando la cabeza), escríbelo en `state_after.characters[].moving` («starting to
+   open his eyes»). El siguiente clip lo recibe como «Already in motion at the first frame: …; it carries on from
+   that point, never restarted» y su acción lo CONTINÚA: en su primer plano escribe el final del gesto («termina
+   de abrir los ojos y baja la mano»), nunca el gesto entero otra vez.
+4. **El primer plano de un corte empieza en el mismo instante en que acabó el anterior**: misma luz, mismo
+   gesto, otro ángulo. Corta en mitad de una acción (la mano va hacia la cara → corte → la mano la tapa), no en
+   una pausa.
+5. **En un continue el montaje recorta solo** el arranque que repite el final del anterior (busca en sus 2
+   primeros segundos el fotograma que casa con el último del anterior; `MontageClip.auto_in`). No hace falta
+   alargar el clip para compensar, pero tampoco describas en el continue lo que ya pasó.
+
 **Qué escribe el código en cada prompt** (no lo repitas en la descripción): referencias → estilo → **SCENE STATE
 AT THE START** (decorado fijo, eje, cada personaje con su sitio, postura, mirada y cada mano con su lado del
 cuadro, la regla de las manos, objetos, luz) → **ACTION** (los planos con su encuadre, acción y frase) → **AT THE

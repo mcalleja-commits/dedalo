@@ -5,7 +5,7 @@
 El montaje es el último paso antes de entregar el episodio. Hasta ahora, los clips se concatenaban sin más (merge simple). Con el sistema de montaje:
 
 - **Rótulos y subtítulos** se incrustan como PNG transparentes con fundido.
-- **La narración** (voz en off) va como pista TTS aparte, no dentro de los clips, y habla con la **voz que se confirmó en la ficha del narrador**: su muestra completa se clona en cada frase con XTTS-v2 vía Wiro, sin crear voces nuevas. Solo si el narrador no tiene muestra confirmada se usa su voz de catálogo de Grok.
+- **La narración** (voz en off) va como pista TTS aparte, no dentro de los clips, y habla con la **voz que se confirmó en la ficha del narrador**: su muestra completa se clona en cada frase con ElevenLabs Voice Clone v4 vía Wiro, sin crear ni guardar voces (nunca XTTS: sonaba lento y con acento inglés; ver `14-dialogo-y-voz.md` §5c, también para la pronunciación de nombres). Solo si el narrador no tiene muestra confirmada se usa su voz de catálogo de Grok.
 - **El ambiente** (lluvia, viento, sala…) suena en bucle continuo por escena.
 - **La música** sigue el guion: cada escena tiene su cue (calma, tensión, batalla…) del kit de la serie, con ducking bajo la voz.
 - **Una sola mezcla de audio**: clips + narración + ambiente + música, con ducking (sidechaincompress) y loudnorm -14 LUFS.
@@ -38,14 +38,46 @@ El montaje es el último paso antes de entregar el episodio. Hasta ahora, los cl
 
 Los assets que falten (narración/música/ambiente sin URL) se omiten sin fallar; el render avisa en warnings.
 
+## Una sola pista de sonido (31-12-2026, como el skill video-motion) — LO PRIMERO
+
+**Qué pidió el usuario:** «la música no debe ir en los clips, eso es en el montaje final, y aun así no se oye
+mucho»; «hay que mejorar los subtítulos, a veces aparecen antes o se mantienen después de la voz»; «los cortes
+entre clips de una misma escena no deben notarse». Muse mete música aunque el prompt diga «no music» (clip 6 de E2),
+cada clip traía su propio fondo y el sonido saltaba en cada corte.
+
+**Cómo es ahora (01-01-2027, `production_settings.clip_audio: "native"`, por defecto).** El usuario: «no veo mal
+que el clip tenga efectos generados por el modelo».
+- **El clip conserva su audio**: la voz y los efectos del modelo, al fotograma.
+- **Ambiente**: por debajo, una cama en bucle por escena (`script_doc.scenes[].ambience`, −12 dB). Es lo que une
+  los cortes: el fondo de cada clip cambia en cada uno y la cama sigue. Dos camas seguidas se solapan y se funden
+  en 1 s. Cada clip entra y sale con un fundido de 30 ms (sin chasquido en el corte).
+- **Si un clip trae MÚSICA** (Muse la mete aunque el prompt diga «no music»; no hay forma fiable de detectarla
+  sola: se probaron un detector local, Scribe y Gemini Transcribe), márcalo con `update_shot` `clip_fx: "montage"`
+  cuando el usuario lo diga, y vuelve a montar. De ESE clip solo se usa la voz aislada (`audio_stems`) y el montaje
+  genera sus efectos con `shot.sound`. No se regenera el clip.
+- `clip_audio: "scene_mix"` hace eso con TODOS los clips: de cada uno solo la voz; los efectos de cada plano
+  (`shot.sound`) los pone el montaje y la cama va a −6 dB porque es todo el fondo. El diseño de sonido separa
+  `sound` en fondo (ya lo pone la cama), golpe suelto (portazo, crujido de cristal: un golpe corto en cada
+  impacto que se oye en el clip) y sonidos de acción (ráfagas, motor, explosión: una pista del plano). Escribe
+  `sound` pensando en eso: qué se OYE en el plano, sin música.
+- **Música**: UNA pista por secuencia (escenas seguidas con música), con una sección por escena (plan de
+  composición de Eleven Music) hecha con el **cue del kit** de la escena (`scenes[].music.cue_id` o el que toca
+  por `function` e `intensity`) y su matiz. La música cambia con la escena dentro de la misma pieza, sin huecos
+  ni fundidos en cada corte. La secuencia se corta en un `silence_before` o en una escena sin música. Nivel −5 dB
+  con un bajón suave bajo la voz (ratio 3).
+- **Subtítulos** como en video-motion: en pantalla mientras suena la voz, de su primera palabra medida a la última
+  + 0,35 s (antes se alargaban a un mínimo de lectura y se quedaban con el personaje callado). Las voces en off
+  (radio, narrador) también llevan subtítulo, medido en su propio audio.
+- **Continuaciones**: el montaje salta el arranque del clip que repite el final del anterior (`clips[].auto_in`).
+
 ## Sincronía de voces con el audio real (QA E1, 22-12-2026)
 
 El diálogo en cuadro lo genera el modelo de vídeo dentro de cada clip, en un momento que el plan no sabe. Por eso **el render mide el audio real de cada clip** antes de montar:
 
-- **Subtítulos**: entran con la voz detectada en su clip y salen al acabar la frase (no duran el plano entero). Varias frases en un clip se reparten por los silencios.
+- **Subtítulos**: entran con la voz detectada en su clip y salen 0,35 s después de su última palabra (no duran el plano entero ni se alargan a un tiempo de lectura). Varias frases en un clip se reparten por los silencios.
 - **Narración**: dura lo que dura su audio real y se coloca en el hueco libre más cercano a su sitio, **sin pisar el diálogo** y con una pausa de ~0,35 s antes y después. Si no cabe, el render lo deja anotado en `montage.output.voice_conflicts`: hay que **acortar el texto, moverla a otro plano o alargar el plano**. No la dejes pisando a un personaje.
-- **Niveles**: cada pista se lleva a una sonoridad de referencia antes de su `gain_db` (diálogo de todos los clips al mismo nivel; música −8 dB y ambiente −14 dB por debajo, con ducking bajo la voz).
-- **Reparto del sonido**: el CLIP lleva el diálogo y los efectos al fotograma (el compilador lo pide siempre, nunca música); el MONTAJE lleva la música, la narración y el ambiente continuo de cada escena.
+- **Niveles**: cada pista se lleva a una sonoridad de referencia antes de su `gain_db` (diálogo de todos los clips al mismo nivel; música −5 dB y la cama de ambiente −12 dB bajo el audio del clip (−6 dB en `scene_mix`), con ducking bajo la voz).
+- **Reparto del sonido**: ver «Una sola pista de sonido». El CLIP lleva el diálogo y los efectos al fotograma (salvo `clip_fx: "montage"`) y el MONTAJE la música, la narración y el ambiente continuo.
 - **Diseño de sonido** (`build_montage`): el ambiente de escena se pasa a un prompt en inglés solo con el fondo continuo (sin golpes ni acciones). Se cachea: al reconstruir no se vuelve a diseñar si las notas no cambian.
 - **Clip sin pista de audio** (pasa con Seedance en planos sin diálogo): `build_montage` lo detecta y añade un tramo `kind:"shot_sfx"`. Si su sonido es un impacto (martillazo, portazo), se genera UN golpe corto y el render lo coloca en cada impacto detectado en el vídeo (destellos de brillo; `hits`, segundos dentro del clip). Si no, el fondo del plano. Se genera con `generate_montage_audio`.
 - Los tiempos ajustados se guardan en el montaje tras cada render, y los avisos en `montage.output.warnings`: **léelos y cuéntaselos al usuario** después de cada render.
@@ -123,13 +155,13 @@ El **kit musical de la serie** (`Series.music_spec`) define:
 
 El silencio es un recurso: la música se apaga antes de una revelación y antes de la frase del gancho final (`SceneMusic.silence_before`).
 
-El montador (`build_montage`) coloca cada cue en su tramo según `script_doc.scenes[].music`. El agente de música genera los assets con Eleven Music (duración exacta, tema de la serie como reference_id, edición de tramos).
+El montador (`build_montage`) junta las escenas seguidas en UNA pista con una sección por escena (el cue del kit de cada una) según `script_doc.scenes[].music`; el agente de música la genera con Eleven Music como plan de composición (secciones de ≥ 3 s con su duración exacta). Nunca una pista por plano.
 
 ## Reparto de audio decidido
 
 **En el clip** (audio propio del vídeo generado):
-- Diálogo en cuadro (personajes que se ven hablar, con labios).
-- Efectos de acción (golpes, puertas, pasos sincronizados).
+- Diálogo en cuadro (personajes que se ven hablar, con labios): solo esto llega al montaje (voz aislada).
+- El modelo genera también efectos: sirven para colocar los golpes del montaje, pero no se oyen (`scene_mix`).
 
 **En el montaje** (pista TTS/efectos/música aparte):
 - Narración (voz en off, TTS).

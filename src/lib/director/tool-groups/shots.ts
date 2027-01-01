@@ -306,6 +306,14 @@ const SCENE_CHARACTER_STATE_SCHEMA = z.object({
   right_hand: z.string().optional().describe("qué hay en SU mano derecha, en inglés y sin lado del cuadro: «wears the gauntlet, the jacket sleeve over it»"),
   left_hand: z.string().optional().describe("qué hay en SU mano izquierda: «bare, empty»"),
   look: z.string().optional().describe("estado visible que cambia: «visor glows warm amber», «sleeve pulled up»"),
+  moving: z
+    .string()
+    .optional()
+    .describe(
+      "SOLO en el `state_after` de un clip que ACABA A MEDIAS de un gesto, en inglés: «starting to open his eyes», «lowering his right hand " +
+        "from his face», «turning his head toward the window». El clip siguiente (corte o continue) lo CONTINÚA desde ahí en vez de repetirlo. " +
+        "No se arrastra: vale para ese instante. Omítelo si el clip acaba quieto.",
+    ),
 });
 const SCENE_STATE_SCHEMA = z.object({
   characters: z.array(SCENE_CHARACTER_STATE_SCHEMA).optional(),
@@ -374,7 +382,9 @@ const SHOT_SCHEMA = z.object({
   start_context: z.string().optional().describe("SOLO plano a plano con memoria de escena: «así empieza», el PRIMER instante del plano en inglés y con @alias (≤ 35 palabras): dónde está cada uno, por posición en pantalla, y qué hace cada mano. Sin él vale el «así termina» del plano anterior de la escena (o las posiciones de inicio de la memoria en el primero). Escríbelo cuando el plano empiece distinto de como acabó el anterior."),
   state_after: SCENE_STATE_SCHEMA.optional().describe(
     "Con memoria de escena: lo que CAMBIA al terminar este clip (quién se movió y adónde, postura, hacia dónde mira al final, qué tiene en cada mano, objetos, luz). " +
-      "Solo lo que cambia; el estado al empezar el clip siguiente lo calcula el código y va en su prompt.",
+      "Solo lo que cambia; el estado al empezar el clip siguiente lo calcula el código y va en su prompt. " +
+      "Si el clip acaba A MEDIAS de un gesto (abriendo los ojos, bajando la mano), dilo en `moving`: el siguiente lo continúa y no lo repite. " +
+      "Si la luz cambia DENTRO del clip (la aurora verde se vuelve un fogonazo blanco), pon la luz del final en `light`.",
   ),
 });
 
@@ -486,6 +496,14 @@ const SCENE_MEMORY_SCHEMA = z.object({
   light: z.string().optional().describe("luz de la escena, en inglés"),
   camera_axis: z.string().describe("eje de cámara de TODA la escena en inglés: «the camera always stays on the workbench side: the door is always on the LEFT of the frame and the round window on the RIGHT»"),
   start_ambience: z.string().optional().describe("ambiente al empezar (puerta cerrada, una línea roja bajo ella…), en inglés"),
+  fresh_start: z
+    .boolean()
+    .optional()
+    .describe(
+      "true SOLO si la escena NO sigue a la anterior en el mismo sitio (salto de tiempo: «horas después», «al día siguiente»). Sin él, el " +
+        "primer clip de la escena parte de cómo acabó el último clip del episodio en ese mismo lugar (postura, manos, mirada, objetos y luz), " +
+        "aunque haya planos de otro sitio en medio: no repitas ese estado en `start_state`, el código lo hereda.",
+    ),
   sound: z.string().optional().describe("sonido de fondo de la escena, en inglés (lluvia en la ventana…)"),
   characters: z
     .array(
@@ -799,6 +817,16 @@ export const SHOT_TOOLS: ToolDef[] = [
       transition: z.enum(["continue", "cut"]).optional(),
       location: z.string().optional(),
       music_override: z.string().optional(),
+      clip_fx: z
+        .enum(["model", "montage"])
+        .nullable()
+        .optional()
+        .describe(
+          'Efectos de ESTE clip en el montaje: "model" (por defecto) = los suyos, al fotograma; "montage" = el clip ' +
+            "trajo MÚSICA (el modelo la mete aunque se le pida que no): de él solo se usa la voz aislada y el montaje " +
+            "genera sus efectos con `sound`. Úsalo cuando el usuario diga que un clip suena con música; no regenera el " +
+            "clip (gratis); después vuelve a montar (build_montage + generate_montage_audio + render_montage).",
+        ),
       generation_mode: z
         .enum(["r2v", "first_last"])
         .optional()

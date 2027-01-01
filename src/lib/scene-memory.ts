@@ -264,12 +264,18 @@ const said = (v: unknown) => v !== undefined && v !== null && !(typeof v === "st
 /** Suma un cambio a un estado: por personaje (`ref`) y por objeto (`name`), lo que dice el cambio manda. */
 export function mergeSceneState(base: SceneStateChange | null | undefined, change: SceneStateChange | null | undefined): SceneStateChange {
   const chars = new Map<string, SceneCharacterState>();
-  for (const c of base?.characters ?? []) chars.set(norm(c.ref), { ...c });
+  // El gesto a medias (`moving`) es de UN instante: solo sobrevive el del cambio que se suma ahora.
+  for (const c of base?.characters ?? []) {
+    const { moving: _moving, ...rest } = c;
+    void _moving;
+    chars.set(norm(c.ref), { ...rest });
+  }
   for (const c of change?.characters ?? []) {
     const key = norm(c.ref);
     if (!key) continue;
     const next: SceneCharacterState = { ...(chars.get(key) ?? { ref: c.ref }) };
     for (const f of CHAR_FIELDS) if (said(c[f])) (next as unknown as Record<string, unknown>)[f] = c[f];
+    if (said(c.moving)) next.moving = c.moving;
     chars.set(key, next);
   }
   const objects = new Map<string, SceneObjectState>();
@@ -283,20 +289,100 @@ export function mergeSceneState(base: SceneStateChange | null | undefined, chang
 
 const hasState = (s: SceneStateChange | null | undefined) => !!s && ((s.characters?.length ?? 0) > 0 || (s.objects?.length ?? 0) > 0 || !!s.light?.trim());
 
+type StateGraph = Pick<SeriesGraph, "nodes" | "shots">;
+const sameText = (a: string | null | undefined, b: string | null | undefined) =>
+  (a ?? "").trim().toLowerCase().replace(/[.\s]+$/, "") === (b ?? "").trim().toLowerCase().replace(/[.\s]+$/, "");
+
+const LIGHT_STOP = new Set(["the", "and", "with", "from", "into", "through", "outside", "inside", "canopy", "whole", "light", "lit", "of", "a", "an", "on", "in", "at", "its"]);
+const lightWords = (t: string) => new Set(t.toLowerCase().split(/[^a-záéíóúñü]+/).filter((w) => w.length > 2 && !LIGHT_STOP.has(w)));
+/**
+ * Misma luz dicha con otras palabras («clear blue midday sky, clean sunlight» y «clear blue midday sky outside
+ * the canopy, clean sunlight»): casi todas las palabras de una están en la otra. Así no se anuncia un cambio de luz
+ * que no existe (31-12-2026).
+ */
+export function sameLight(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (sameText(a, b)) return true;
+  const wa = lightWords(a ?? ""), wb = lightWords(b ?? "");
+  if (!wa.size || !wb.size) return false;
+  const [small, big] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  return [...small].filter((w) => big.has(w)).length >= 0.8 * small.size;
+}
+
+/**
+ * Último clip del episodio ANTES de la escena de `shot`, en el MISMO lugar y con memoria (31-12-2026). Mira
+ * hacia atrás saltando los planos de otros sitios (un exterior intercalado, un flashback): la cabina sigue
+ * como se dejó. null si la escena es la primera en ese sitio o su memoria dice `fresh_start` (salto de tiempo).
+ */
+export function previousShotSameLocation(graph: StateGraph, shot: Shot): Shot | null {
+  const mem = sceneMemoryFor(graph, shot);
+  if (!mem || mem.fresh_start) return null;
+  const node = graph.nodes.find((n) => n.id === shot.node_id);
+  const loc = (s: Shot) => s.location_id ?? node?.location_id ?? null;
+  const first = sceneShotsOf(graph, shot)[0] ?? shot;
+  const where = loc(first);
+  if (!where) return null;
+  const siblings = graph.shots.filter((s) => s.node_id === shot.node_id).sort((a, b) => a.order_index - b.order_index);
+  for (let k = siblings.findIndex((s) => s.id === first.id) - 1; k >= 0; k--) {
+    const s = siblings[k];
+    if (s.scene_id === first.scene_id) continue;
+    if (loc(s) === where) return sceneMemoryFor(graph, s) ? s : null;
+  }
+  return null;
+}
+
+/**
+ * Cómo acabó el sitio antes de esta escena (estado al terminar el clip de `previousShotSameLocation`), con solo
+ * los personajes de esta escena. Con él la escena NO arranca de cero: el primer clip parte de ahí.
+ */
+function inheritedStart(graph: StateGraph, shot: Shot, mem: SceneMemory): SceneStateChange | null {
+  const prev = previousShotSameLocation(graph, shot);
+  if (!prev) return null;
+  const end = sceneStateAfter(graph, prev) ?? { characters: [], objects: [], light: null };
+  const keep = new Set([...mem.characters.map((m) => norm(m.ref)), ...(mem.start_state?.characters ?? []).map((c) => norm(c.ref))]);
+  // La luz del sitio al acabar: la del estado si algún clip la cambió; si no, la de la memoria de esa escena.
+  const light = end.light?.trim() || sceneMemoryFor(graph, prev)?.light?.trim() || null;
+  return { characters: (end.characters ?? []).filter((c) => keep.has(norm(c.ref))), objects: end.objects ?? [], light };
+}
+
+/**
+ * Cambio de luz al entrar en la escena: el sitio venía con una luz (la del final del clip anterior en el mismo
+ * lugar) y la escena tiene otra. El primer clip de la escena EMPIEZA con la de antes y el cambio ocurre dentro
+ * del clip (la luz verde se vuelve blanca), en vez de abrir ya con la nueva. null si no hay cambio.
+ */
+export function sceneLightChange(graph: StateGraph, shot: Shot): { from: string; to: string } | null {
+  const mem = sceneMemoryFor(graph, shot);
+  if (!mem?.light?.trim()) return null;
+  const first = sceneShotsOf(graph, shot)[0];
+  if (!first || first.id !== shot.id) return null;
+  const from = inheritedStart(graph, shot, mem)?.light?.trim();
+  if (!from || sameLight(from, mem.light) || sameLight(from, shot.state_after?.light)) return null;
+  return { from, to: shot.state_after?.light?.trim() || mem.light.trim() };
+}
+
 /** Estado de la escena al EMPEZAR el clip (null si la escena no tiene estado). */
-export function sceneStateAt(graph: Pick<SeriesGraph, "nodes" | "shots">, shot: Shot): SceneStateChange | null {
+export function sceneStateAt(graph: StateGraph, shot: Shot): SceneStateChange | null {
   const mem = sceneMemoryFor(graph, shot);
   if (!mem) return null;
-  const before = sceneShotsOf(graph, shot).filter((s) => s.order_index < shot.order_index);
+  const scene = sceneShotsOf(graph, shot);
+  const before = scene.filter((s) => s.order_index < shot.order_index);
   let state = mergeSceneState(null, mem.start_state);
-  for (const s of before) state = mergeSceneState(state, s.state_after);
+  // La continuidad manda: lo que dejó el clip anterior en este sitio pisa el inicio escrito de la escena.
+  const inherited = inheritedStart(graph, scene[0] ?? shot, mem);
+  if (inherited) state = mergeSceneState(state, inherited);
+  for (const s of before) {
+    state = mergeSceneState(state, s.state_after);
+    const change = s.id === scene[0]?.id ? sceneLightChange(graph, s) : null;
+    if (change && !s.state_after?.light?.trim()) state = { ...state, light: change.to };
+  }
   return hasState(state) ? state : null;
 }
 
 /** Estado al TERMINAR el clip (el de inicio + sus cambios). */
-export function sceneStateAfter(graph: Pick<SeriesGraph, "nodes" | "shots">, shot: Shot): SceneStateChange | null {
+export function sceneStateAfter(graph: StateGraph, shot: Shot): SceneStateChange | null {
   const at = sceneStateAt(graph, shot);
-  const after = mergeSceneState(at, shot.state_after);
+  let after = mergeSceneState(at, shot.state_after);
+  const change = sceneLightChange(graph, shot);
+  if (change && !shot.state_after?.light?.trim()) after = { ...after, light: change.to };
   return hasState(after) ? after : null;
 }
 
@@ -354,6 +440,12 @@ export function sceneCharacterStateLine(graph: GraphLike, c: SceneCharacterState
     const now = handSideNow(hand, c.facing);
     out += ` ${label}${now ? ` (now ${now})` : ""}: ${text}.`;
   }
+  if (said(c.moving)) {
+    const what = aliasesToNames(c.moving!.trim().replace(/\.+$/, ""), graph);
+    out += full
+      ? ` Already in motion at the first frame: ${what}; it carries on from that point, never restarted.`
+      : ` Still in motion at the last frame: ${what}.`;
+  }
   return out;
 }
 
@@ -361,7 +453,7 @@ export function sceneCharacterStateLine(graph: GraphLike, c: SceneCharacterState
  * El bloque «SCENE STATE AT THE START»: el decorado fijo y el eje, cada personaje del sitio (también el que no
  * sale en cuadro: Bibo escondido tras el banco sigue ahí), los objetos que se mueven y la luz.
  */
-export function sceneStateStartBlock(graph: GraphLike, mem: SceneMemory, state: SceneStateChange): string {
+export function sceneStateStartBlock(graph: GraphLike, mem: SceneMemory, state: SceneStateChange, lightChange?: { from: string; to: string } | null): string {
   const lines = [
     "SCENE STATE AT THE START (the same moment for every camera angle of this clip; keep all of it exactly unless the action below changes it):",
     `Set (fixed, never changes): ${sentence(aliasesToNames(mem.layout, graph))}`,
@@ -375,13 +467,22 @@ export function sceneStateStartBlock(graph: GraphLike, mem: SceneMemory, state: 
   lines.push(GAZE_RULE_LINE);
   const objs = (state.objects ?? []).map((o) => `${aliasesToNames(o.name, graph)}: ${aliasesToNames(o.where.trim().replace(/\.+$/, ""), graph)}`);
   if (objs.length) lines.push(`Objects: ${objs.join("; ")}.`);
+  if (lightChange) {
+    lines.push(
+      `Light at the first frame: ${aliasesToNames(lightChange.from.trim().replace(/\.+$/, ""), graph)} (exactly as the previous shot ended). ` +
+        `During this clip it gradually turns into: ${aliasesToNames(lightChange.to.trim().replace(/\.+$/, ""), graph)}.`,
+    );
+    return lines.join("\n");
+  }
   const light = state.light?.trim() || mem.light?.trim();
   if (light) lines.push(`Light: ${sentence(aliasesToNames(light, graph))}`);
   return lines.join("\n");
 }
 
 /** «AT THE END»: solo lo que cambia en el clip (sus `state_after`), con las manos traducidas igual. */
-export function sceneStateEndLines(graph: GraphLike, before: SceneStateChange | null, change: SceneStateChange | null | undefined): string[] {
+export function sceneStateEndLines(graph: GraphLike, before: SceneStateChange | null, rawChange: SceneStateChange | null | undefined, lightChange?: { from: string; to: string } | null): string[] {
+  // Con cambio de luz al entrar en la escena, el final lleva la luz nueva aunque el clip no la escriba.
+  const change = lightChange && !rawChange?.light?.trim() ? { ...(rawChange ?? {}), light: lightChange.to } : rawChange;
   if (!hasState(change ?? null)) return [];
   const merged = mergeSceneState(before, change);
   const out: string[] = [];
@@ -390,7 +491,7 @@ export function sceneStateEndLines(graph: GraphLike, before: SceneStateChange | 
     if (!full) continue;
     // Las manos y la mirada del final con el estado completo (la mano depende de hacia dónde mira).
     // Solo lo que cambia; la mirada de antes solo sirve para saber de qué lado queda cada mano.
-    const shown: SceneCharacterState = { ref: c.ref, in_scene: c.in_scene, place: c.place, posture: c.posture, look: c.look, facing: c.facing, looks_at: c.looks_at };
+    const shown: SceneCharacterState = { ref: c.ref, in_scene: c.in_scene, place: c.place, posture: c.posture, look: c.look, facing: c.facing, looks_at: c.looks_at, moving: c.moving };
     if (said(c.right_hand) || (said(c.facing) && said(full.right_hand))) shown.right_hand = full.right_hand;
     if (said(c.left_hand) || (said(c.facing) && said(full.left_hand))) shown.left_hand = full.left_hand;
     out.push(sceneCharacterStateLine(graph, shown, false));

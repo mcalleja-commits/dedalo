@@ -26,7 +26,7 @@ import { hasFreshReference } from "@/lib/voice-reference";
 import type { StartState } from "@/lib/continuity-check";
 import {
   PROP_SHEET_APPEARANCE, SHEET_APPEARANCE, characterHeightM, heightsSentence, memoryAxis, memoryCharacterLine, memoryFraming, memoryPropAliases,
-  memoryPropLine, memoryPropsOnScreen, memorySetLine, memoryStartText, sceneMemoryFor, sceneStateAt,
+  memoryPropLine, memoryPropsOnScreen, memorySetLine, memoryStartText, sceneLightChange, sceneMemoryFor, sceneStateAt,
   sceneStateEndLines, sceneStateStartBlock,
 } from "@/lib/scene-memory";
 import type { SceneMemory } from "@/lib/types";
@@ -867,6 +867,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
 
   // Estado de la escena al empezar (28-12-2026): va en su propio bloque, antes de la acción.
   const stateAt = memory ? sceneStateAt(graph, shot) : null;
+  const lightChange = memory ? sceneLightChange(graph, shot) : null;
 
   // 1. Referencias: qué es cada imagen y qué usar de ella.
   const refLines = memory
@@ -891,7 +892,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   } else if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))}`);
   if (shot.camera_motion?.trim()) head.push(`Camera: ${ensureSentence(shot.camera_motion.trim())}`);
   if (head.length) out.push(head.join("\n"));
-  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt));
+  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt, lightChange));
 
   // 3. Acción: inicio encadenado, descripción con las etiquetas, tramos, final.
   const action: string[] = [];
@@ -915,7 +916,7 @@ function buildCompactPrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType
   if (desc.trim()) action.push(`${memory ? "Action" : "Shot"}: ${desc}${only}`);
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
   for (const b of beats) action.push(`${secs(b.from)}-${secs(b.to)} s: ${ensureSentence(namesForAliases(b.action.trim(), graph))}`);
-  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after) : [];
+  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after, lightChange) : [];
   if (endState.length) action.push(`At the end:\n${endState.join("\n")}`);
   else if (shot.last_frame_context?.trim()) action.push(`${memory ? "At the end" : "End"}: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
   if (action.length) out.push(action.join("\n"));
@@ -997,6 +998,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   const transforms = shotTransforms(shot);
   // Memoria + estado de escena (28-12-2026): el bloque de estado va antes de la acción y lo escribe el código.
   const stateAt = memory ? sceneStateAt(graph, shot) : null;
+  const lightChange = memory ? sceneLightChange(graph, shot) : null;
   const narrationOnly = (l: DialogueLine) => {
     const c = l.character_id ? graph.characters.find((x) => x.id === l.character_id) : null;
     return l.kind === "narration" || c?.kind === "narrator";
@@ -1039,7 +1041,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
     if (!stateAt) head.push(`Camera axis: ${memoryAxis(memory, graph)} Keep it in every shot.`);
   } else if (shot.axis?.trim()) head.push(`Axis: ${ensureSentence(namesForAliases(shot.axis.trim(), graph))} Keep it in every shot.`);
   if (head.length) out.push(head.join("\n"));
-  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt));
+  if (memory && stateAt) out.push(sceneStateStartBlock(graph, memory, stateAt, lightChange));
 
   // 4. Los planos, con la frase de cada uno dentro.
   const beats = (shot.timeline ?? []).filter((b) => b.action?.trim());
@@ -1072,7 +1074,7 @@ function buildScenePrompt(opts: Parameters<typeof buildPrompt>[0]): ReturnType<t
   });
   const loose = byBeat.get(-1) ?? [];
   if (loose.length) shotLines.push(...loose.map(spoken));
-  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after) : [];
+  const endState = memory ? sceneStateEndLines(graph, stateAt, shot.state_after, lightChange) : [];
   if (endState.length) shotLines.push(`AT THE END OF THE CLIP:\n${endState.join("\n")}`);
   else if (shot.last_frame_context?.trim()) shotLines.push(`End: ${ensureSentence(namesForAliases(shot.last_frame_context.trim(), graph))}`);
   if (memory && shotLines.length) shotLines.unshift(beats.length >= 2 ? `ACTION (one continuous moment seen from ${beats.length} camera angles):` : "ACTION:");

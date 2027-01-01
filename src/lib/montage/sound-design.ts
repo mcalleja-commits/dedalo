@@ -18,13 +18,16 @@ import { parseJsonObject } from "@/lib/continuity-check";
 export interface SoundPrompts {
   bed: string | null;
   impact: string | null;
+  /** Sonidos de acción del PLANO que no son un golpe suelto ni el fondo (ráfagas, motor que acelera…). */
+  events?: string | null;
   costUsd: number;
 }
 
 const SYSTEM = `You are a film sound designer. You turn sound notes (usually in Spanish) into prompts for the ElevenLabs sound-effects model, in ENGLISH.
-Return ONLY a JSON object: {"bed": string|null, "impact": string|null}.
+Return ONLY a JSON object: {"bed": string|null, "impact": string|null, "events": string|null}.
 - "bed": the continuous background ambience of the place only: room tone, embers crackling, bellows, wind, rain, distant crowd murmur, a radio far away, distant bells tolling repeatedly if they define the place. Remove every discrete or action-synced event (hammer strikes, footsteps, door slams, a single bell ring, glass breaking, a hum when something glows), every voice and any music. Max 25 words, concrete and physical. null if nothing continuous remains.
 - "impact": only if the notes describe a discrete physical impact that must be synchronized with the picture (a hammer strike on an anvil, a door slam, a punch, a sword clash): a prompt for ONE single short impact sound, e.g. "single heavy blacksmith hammer strike on an anvil, sharp metallic clang, short ring-out". Otherwise null.
+- "events": the other action sounds of the shot that are neither the continuous background nor one single impact: a burst of machine-gun fire, an engine revving up and screaming into a dive, an explosion and debris, a rising high-pitched whine. One prompt of max 25 words for the whole shot, in the order they happen. null if there are none.
 Never music, never speech.`;
 
 /** Respuesta del LLM → prompts limpios (pura, testeable). */
@@ -32,7 +35,8 @@ export function parseSoundPrompts(text: string): { bed: string | null; impact: s
   const o = parseJsonObject(text);
   if (!o) return null;
   const clean = (v: unknown) => (typeof v === "string" && v.trim() && v.trim().toLowerCase() !== "null" ? v.trim() : null);
-  return { bed: clean(o.bed), impact: clean(o.impact) };
+  const events = clean(o.events);
+  return { bed: clean(o.bed), impact: clean(o.impact), ...(events ? { events } : {}) };
 }
 
 /**
@@ -80,6 +84,8 @@ export async function designMontageAmbience(
     );
     if (cached) {
       out.push({ ...a, source_text: source, prompt: cached.prompt, hits: cached.hits ?? null });
+      const ev = prev?.ambience.find((o) => o.source_text === `${source} [events]` && (o.shot_id ?? null) === (a.shot_id ?? null));
+      if (ev) out.push({ ...a, id: `${a.id}_ev`, source_text: ev.source_text, prompt: ev.prompt, hits: null });
       continue;
     }
     const shot = a.kind === "shot_sfx" ? shots.find((s) => s.id === a.shot_id) : undefined;
@@ -117,9 +123,17 @@ export async function designMontageAmbience(
         hits = [0.3];
       }
       out.push({ ...a, source_text: source, prompt: p.impact, hits });
+      if (p.events) out.push({ ...a, id: `${a.id}_ev`, source_text: `${source} [events]`, prompt: p.events, hits: null });
       if (p.bed) warnings.push(`Plano ${shot.order_index + 1}: su fondo («${p.bed.slice(0, 40)}…») lo cubre el ambiente de la escena.`);
       continue;
     }
+    // Con una cama de escena debajo, el fondo del plano ya suena: solo sus sonidos de acción (si los hay).
+    const bedOver = montage.ambience.some((b) => (b.kind ?? "bed") === "bed" && b.from <= a.from + 0.05 && b.to >= a.to - 0.05);
+    if (p.events) {
+      out.push({ ...a, source_text: source, prompt: p.events, hits: null });
+      continue;
+    }
+    if (bedOver) continue;
     out.push({ ...a, source_text: source, prompt: p.bed ?? source, hits: null });
   }
   montage.ambience = out;

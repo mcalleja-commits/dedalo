@@ -62,7 +62,7 @@ async function runBuildMontage(i: z.infer<typeof BUILD_MONTAGE_SCHEMA>, ctx: Too
   const jobs = allJobs.filter((j) => j.node_id === node_id && j.kind === "video");
 
   // Construir timeline
-  const result = buildDefaultTimeline(clips, lines, node.script_doc ?? null, series.production_settings ?? null, jobs);
+  const result = buildDefaultTimeline(clips, lines, node.script_doc ?? null, series.production_settings ?? null, jobs, series.music_spec ?? null);
 
   // Diseño de sonido: ambientes de escena solo con el fondo continuo y golpes al fotograma en los clips
   // mudos (prompts en inglés para ElevenLabs). Reutiliza el diseño anterior de las mismas notas.

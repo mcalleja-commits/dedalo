@@ -536,13 +536,16 @@ export function buildTtsBody(job: JobPayload): Record<string, unknown> {
 /** Modelo lógico de Dedalo para la narración con voz clonada de una muestra (ver `submit`). */
 export const VOICE_CLONE_TTS_MODEL = "voice_clone_tts";
 /**
- * Modelo real en Wiro: XTTS-v2 (`wiro/voice-clone`), voz desde una muestra sin crear voces. Elegido el
- * 22-12-2026 tras comparar con MOSS-TTS v1.5 y Fish S2 Pro: MOSS leía «Aeron» como «Iron» y cambiaba
- * de voz en cada frase (temperatura alta); XTTS fue el único que dijo bien «Aeron» y «Malakar».
+ * Modelo real en Wiro: ElevenLabs Voice Clone v4 (`elevenlabs/voice-clone-v4`, motor `eleven_v4`). Clona
+ * la voz de la muestra EN CADA LLAMADA, en la cuenta de Wiro: no crea ni guarda voces en la nuestra de
+ * ElevenLabs. ~0,005 $ por frase. Desde el 01-01-2027: XTTS-v2 (`wiro/voice-clone`) sonaba lento, arrastrado
+ * y con acento inglés con muestras rápidas (Brooks decía «Callahán» aun escrito «Cálajan»); el usuario lo
+ * descartó del todo. MOSS-TTS y Fish S2 Pro se habían descartado antes (cambiaban de voz, decían «Iron»).
+ * El idioma lo detecta del texto; admite etiquetas de actuación de v4 ([shouting], [whispering]…).
  */
-export const VOICE_CLONE_TTS_ROUTER_MODEL = "wiro/voice-clone";
-/** Baja = entrega más estable entre frases (por defecto 0.75). */
-const VOICE_CLONE_TTS_TEMP = "0.5";
+export const VOICE_CLONE_TTS_ROUTER_MODEL = "elevenlabs/voice-clone-v4";
+/** Se guarda en `AudioAsset.engine`: una voz con otro motor (o sin él = XTTS) se rehace al montar. */
+export const VOICE_CLONE_ENGINE = VOICE_CLONE_TTS_ROUTER_MODEL;
 
 /** Código de idioma de XTTS-v2 desde el BCP-47 de la serie (es-ES → es); inglés si no lo admite. */
 export function xttsLanguage(code?: string | null): string {
@@ -601,9 +604,10 @@ export class VulcanoAudioProvider implements AudioProvider {
         config: { provider: "elevenlabs", model: "music_v2_5" },
         // La música es SIEMPRE asíncrona en Vulcano: sin esto no devolvía async_job_struct (21-12-2026).
         asynchronous_method: true,
-        prompt: job.prompt,
-        ...(typeof job.duration_seconds === "number" ? { duration_seconds: job.duration_seconds } : {}),
-        ...(typeof job.composition_plan === "string" ? { composition_plan: job.composition_plan } : {}),
+        // El plan de composición no se combina con prompt ni duración (la duración es la suma de sus secciones).
+        ...(typeof job.composition_plan === "string"
+          ? { composition_plan: job.composition_plan }
+          : { prompt: job.prompt, ...(typeof job.duration_seconds === "number" ? { duration_seconds: job.duration_seconds } : {}) }),
         ...(typeof job.reference_id === "string" ? { reference_id: job.reference_id } : {}),
       };
     } else if (model === "sound_effects") {
@@ -616,8 +620,8 @@ export class VulcanoAudioProvider implements AudioProvider {
         ...(typeof job.loop === "boolean" ? { loop: job.loop } : {}),
       };
     } else if (model === VOICE_CLONE_TTS_MODEL) {
-      // Narración con la voz CONFIRMADA del personaje: XTTS-v2 (Wiro) clona la voz de la muestra en
-      // cada llamada, sin crear ni guardar voces. Va por la ruta TextToVideo A PROPÓSITO: la de
+      // Narración con la voz CONFIRMADA del personaje: ElevenLabs Voice Clone v4 (Wiro) clona la voz de la
+      // muestra en cada llamada, sin crear ni guardar voces. Va por la ruta TextToVideo A PROPÓSITO: la de
       // TextToSpeech de Wiro decodifica como base64 la URL del audio y guarda basura (probado el
       // 22-12-2026); la de vídeo copia bien la URL (un MP3) a su CDN. Asíncrona, como el vídeo.
       const ref = job.reference_audio_urls?.[0];
@@ -630,9 +634,10 @@ export class VulcanoAudioProvider implements AudioProvider {
         model: VOICE_CLONE_TTS_ROUTER_MODEL,
         prompt: job.prompt,
         // `reference_audios` (Vulcano lo pasa a `inputAudio` de Wiro). NO `audio`: por HTTP no se traduce,
-        // XTTS se queda sin muestra y Wiro falla con pexit=1 (el MCP sí lo traduce; probado el 22-12-2026).
+        // el modelo se queda sin muestra y Wiro falla con pexit=1 (el MCP sí lo traduce; probado el 22-12-2026).
         reference_audios: [ref],
-        extra_params: { language: xttsLanguage(job.language_code), temp: VOICE_CLONE_TTS_TEMP },
+        // `model` aquí es el parámetro PROPIO de Wiro (motor de ElevenLabs), no el router (probado el 01-01-2027).
+        extra_params: { model: "eleven_v4", outputFormat: "mp3_44100_128" },
       };
     } else if (model === "grok_tts" || provider === "grok") {
       // TTS de Grok (xAI): config.provider="grok", config.model="grok_tts"

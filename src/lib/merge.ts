@@ -21,6 +21,7 @@ import { promisify } from "util";
 import { writeFile, mkdir, rm, readFile, stat } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
+import { randomUUID } from "crypto";
 import { buildAssetKey, putPublicObject } from "@/lib/storage";
 
 const execFileAsync = promisify(execFile);
@@ -159,7 +160,8 @@ export async function mergeClipsWithFFmpeg(clipUrls: string[], opts: { projectId
     throw new Error("No se puede mergear clips de MockProvider (son placeholders). Usa proveedores reales.");
   }
 
-  const tmpDir = path.join(process.cwd(), ".tmp", `merge-${Date.now()}`);
+  // Única (01-01-2027): dos merges en el mismo milisegundo compartían carpeta y se pisaban los clips.
+  const tmpDir = path.join(process.cwd(), ".tmp", `merge-${Date.now()}-${randomUUID().slice(0, 8)}`);
   await mkdir(tmpDir, { recursive: true });
 
   try {

@@ -407,6 +407,8 @@ async function testRenderFinal() {
     canvas: { width: 720, height: 1280 },
     workDir,
     outputPath,
+    // Mezcla sintética: la «voz» es un tono en el audio del clip (sin voz separada) → modo nativo.
+    clipAudio: "native",
   });
 
   // Comprobar duración (5 s ± 0.5)
@@ -530,6 +532,8 @@ async function testRenderAnimatic() {
     canvas: { width: 720, height: 1280 },
     workDir,
     outputPath,
+    // Mezcla sintética: la «voz» es un tono en el audio del clip (sin voz separada) → modo nativo.
+    clipAudio: "native",
   });
 
   const duration = await getDuration(outputPath);
@@ -579,6 +583,8 @@ async function testMissingAssets() {
     canvas: { width: 720, height: 1280 },
     workDir,
     outputPath,
+    // Mezcla sintética: la «voz» es un tono en el audio del clip (sin voz separada) → modo nativo.
+    clipAudio: "native",
   });
 
   if (result.warnings.length === 0) {

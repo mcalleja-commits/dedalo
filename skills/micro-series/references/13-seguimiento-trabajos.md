@@ -89,6 +89,19 @@ termine entero. En su lugar:
    llegar a ese tope sigue en marcha, dilo explícitamente: *"Sigue en producción; verás el avance en
    la tarjeta y te aviso aquí cuando termine."* y termina el turno.
 
+### Si un modelo de vídeo falla en bloque
+
+- **Muse falla en todos los clips con `pexit=1`** (pasó el 01-01-2027: 22 clips × 3 intentos, sin cobro): no
+  es el prompt, es el proveedor. No sigas reintentando Muse. Propón al usuario pasar esos planos a
+  **HappyWan R2V** (`alibaba/happywan-r2v`, 720p, ~0,083 $/s, el mismo modo Omni Reference) con su coste,
+  y con su sí cambia el modelo de cada plano (`update_shot` con provider/model/resolution) o el de la serie.
+  Su parecido con las hojas y su continuidad son casi iguales a los de Muse.
+- **HappyWan en Wiro es lento**: cada clip tarda de 7 a 22 minutos con la cola llena. El motor espera hasta
+  45 min antes de darlo por perdido; no lo relances antes ni lo des por fallido mientras siga «en curso».
+- **Corte de red con Vulcano** («No se pudo enviar al proveedor: fetch failed» o «Error de red reiterado al
+  sondear»): lo que no llegó a enviarse no se cobró y se puede relanzar. Lo que ya tenía id en el proveedor
+  puede estar pagado: dilo y no lo relances sin avisar de que podría cobrarse dos veces.
+
 ## Cuando el usuario pide parar o cancelar
 
 "Para", "cancela", "no quiero que lo lances", "no generes eso"… son una orden, no una decisión de

@@ -136,5 +136,5 @@ import type { Character, DialogueLine } from "@/lib/types";
 }
 
 // Coste de las voces.
-assert.equal(T.DUB_VOICE_COST_PER_LINE, 0.003);
+assert.equal(T.DUB_VOICE_COST_PER_LINE, 0.005);
 console.log("dub-text: OK");

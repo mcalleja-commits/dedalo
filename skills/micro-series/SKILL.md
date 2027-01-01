@@ -227,7 +227,7 @@ Lee `references/12-validacion-storyboard.md` antes de empezar.
     «Música») debe estar aprobado ANTES: el usuario escucha sus demos y lo aprueba.
 11. **Doblaje** → `references/19-doblaje.md`. Con el original montado, la serie se puede doblar a otros
     idiomas sin volver a rodar: `create_dub` 💰 (traducción, céntimos) → el usuario revisa el texto
-    (`update_dub_line`) → `generate_dub_voices` 💰 (~0,003 $ por frase, voz del personaje con XTTS-v2, nunca
+    (`update_dub_line`) → `generate_dub_voices` 💰 (~0,005 $ por frase, voz del personaje clonada con ElevenLabs Voice Clone v4 por Wiro, nunca
     voces nuevas en ElevenLabs) → `prepare_dub_sfx` → `assemble_episode` con `language`. Estado con `get_dub_status`.
 
 **Nunca generes vídeo por tu cuenta.** Ni después de planificar, ni al terminar un episodio para
@@ -269,7 +269,7 @@ mismo coste y los mismos avisos.
 | `references/tools.md` | Catálogo de tools de la skill |
 | `references/16-montaje-y-sonido.md` | Montaje del episodio: línea de tiempo, rótulos, subtítulos, reparto del audio, mezcla, animática |
 | `references/17-musica.md` | Kit musical: tema, leitmotivs, cues por función dramática con su instrumentación, silencio, costes |
-| `references/19-doblaje.md` | Doblaje a otros idiomas: cuándo ofrecerlo, traducción revisada por el usuario, voces con XTTS-v2 (nunca ElevenLabs), costes y montaje por idioma |
+| `references/19-doblaje.md` | Doblaje a otros idiomas: cuándo ofrecerlo, traducción revisada por el usuario, voces clonadas con ElevenLabs Voice Clone v4 por Wiro (nunca voces guardadas en ElevenLabs), costes y montaje por idioma |
 | `checklists/antes-de-generar-episodio.md` | Lo que debe cumplirse antes de gastar en un episodio |
 | `examples/` | Ejemplos de personaje, episodio planificado y tráiler |
 

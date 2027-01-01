@@ -64,7 +64,8 @@ export function buildDubMontage(original: EpisodeMontage, lines: DialogueLine[],
   };
 
   // 1. DIÁLOGO: cada subtítulo del original con su frase → la toma doblada en su sitio.
-  const subs = original.subtitles.slice().sort((a, b) => (a.voice_from ?? a.from) - (b.voice_from ?? b.from));
+  // Las voces en off (`narration_id`) se doblan aparte, con su narración.
+  const subs = original.subtitles.filter((x) => !x.narration_id).sort((a, b) => (a.voice_from ?? a.from) - (b.voice_from ?? b.from));
   const voices: DubVoice[] = [];
   const placed: { sub: MontageSubtitle; text: string; vFrom: number; vTo: number }[] = [];
   let prevEnd = 0;

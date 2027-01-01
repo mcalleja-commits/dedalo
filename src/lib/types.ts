@@ -226,6 +226,11 @@ export interface AudioAsset {
   model?: string | null;
   /** Prompt EXACTO enviado. */
   prompt?: string | null;
+  /**
+   * Motor real de una voz clonada (`voice_clone_tts`), p. ej. "elevenlabs/voice-clone-v4". Sin él = XTTS-v2
+   * (antes del 01-01-2027): esa voz se rehace sola al montar (sonaba lenta y con acento inglés).
+   */
+  engine?: string | null;
   cost_usd?: number | null;
   job_id?: string | null;
   created_at: string;
@@ -345,6 +350,15 @@ export interface ProductionSettings {
    * exactos medidos en la voz aislada y base de los doblajes. Por defecto sí; "off" lo apaga.
    */
   voice_stems?: "auto" | "off" | null;
+  /**
+   * Sonido del episodio (31-12-2026, como el skill video-motion: «una sola pista de sonido»):
+   * - "native" (por defecto desde el 01-01-2027, lo pidió el usuario: «no veo mal que el clip tenga efectos
+   *   generados por el modelo»): el audio del clip tal cual (voz y efectos al fotograma del modelo); el montaje
+   *   pone debajo una cama por lugar que cruza los cortes y la música. Un clip que trajo música se marca con
+   *   `Shot.clip_fx = "montage"` y para ese clip se hace como en "scene_mix".
+   * - "scene_mix": de TODOS los clips solo la VOZ aislada (`audio_stems`); efectos y ambiente los pone el montaje.
+   */
+  clip_audio?: "scene_mix" | "native" | null;
 }
 
 /** Pasos del asistente de creación de una micro-serie. */
@@ -724,6 +738,13 @@ export interface SceneMemory {
    * hacia dónde mira, qué lleva en cada mano, objetos y luz. Cada clip suma sus cambios (`Shot.state_after`).
    */
   start_state?: SceneStateChange | null;
+  /**
+   * true = la escena NO continúa la anterior en el mismo sitio (salto de tiempo: «horas después»). Sin él, el
+   * primer clip de la escena parte de cómo acabó el último clip del episodio en ese mismo lugar (postura, manos,
+   * mirada, objetos y LUZ), aunque sea otra escena del guion (31-12-2026, cabina del Mustang: el clip 8 abría
+   * con la luz blanca a tope cuando el 7 acababa en luz verde).
+   */
+  fresh_start?: boolean | null;
   updated_at?: string | null;
 }
 
@@ -753,6 +774,13 @@ export interface SceneCharacterState {
   left_hand?: string | null;
   /** Estado visible que cambia (vestuario, luz propia…): «visor glows warm amber», «sleeve pulled up». */
   look?: string | null;
+  /**
+   * Gesto A MEDIAS en ese instante (31-12-2026): «starting to open his eyes», «lowering his right hand». Solo
+   * vale para ese instante (no se arrastra a los clips siguientes): el clip que empieza ahí lo CONTINÚA en vez
+   * de repetirlo. Caso real: E2 de «Fuera de su tiempo», el clip 8 acababa abriendo los ojos y el 9 los volvía
+   * a cerrar para abrirlos otra vez.
+   */
+  moving?: string | null;
 }
 
 /** Dónde está un objeto o mueble que se puede mover (el fijo va en `layout`). */
@@ -889,6 +917,11 @@ export interface MontageClip {
   gain_db?: number | null;
   /** `clip_video_url` del plano cuando se montó: si el clip se regenera, el recorte deja de valer. */
   src_url?: string | null;
+  /**
+   * Recorte de entrada puesto por el render en una continuación (`montage/continue-trim.ts`): los segundos
+   * del arranque que repetían el final del clip anterior. null = sin recorte automático.
+   */
+  auto_in?: number | null;
 }
 
 /** Elemento con posición en la línea de tiempo DEL EPISODIO (segundos tras recortes). */
@@ -932,6 +965,11 @@ export interface MontageSubtitle extends MontageItemBase {
   /** Tramo EXACTO de la voz de la frase en el episodio (s), si se midió en la voz aislada o es una toma. */
   voice_from?: number | null;
   voice_to?: number | null;
+  /**
+   * Subtítulo de una voz en off (`MontageNarration.id`): lo escribe el render con el tramo con voz medido en
+   * su audio (31-12-2026; antes las voces en off no llevaban subtítulo).
+   */
+  narration_id?: string | null;
 }
 
 export interface MontageNarration extends MontageItemBase {
@@ -977,6 +1015,19 @@ export interface MontageMusic extends MontageItemBase, AnchoredItem {
   gain_db?: number | null;
   fade_in?: number | null;
   fade_out?: number | null;
+  /**
+   * Una pista para VARIAS escenas seguidas (31-12-2026): una sección por escena con su duración y su estilo,
+   * enviadas a Eleven Music como plan de composición. La música cambia con la escena dentro de la misma pieza,
+   * sin fundidos ni huecos en cada corte (antes, una pista de 8-10 s por escena: E2 tenía 10).
+   */
+  sections?: MontageMusicSection[] | null;
+}
+
+export interface MontageMusicSection {
+  scene_id?: string | null;
+  duration_seconds: number;
+  /** Estilos de la sección EN INGLÉS («tense low string ostinato», «60 BPM»…). */
+  styles: string[];
 }
 
 /** Línea de tiempo de montaje y sonido del episodio (`StoryNode.montage`). */
@@ -1205,6 +1256,12 @@ export interface Shot {
    * "none" = sin música; cualquier otro texto = música personalizada para este plano.
    */
   music_override?: string | null;
+  /**
+   * Efectos de este clip en el montaje (01-01-2027): null/"model" = los suyos (el audio del clip tal cual, con
+   * los efectos del modelo al fotograma); "montage" = el clip trajo MÚSICA (el modelo la mete aunque se le pida
+   * que no): de él solo se usa la voz aislada y el montaje genera sus efectos con `sound`. Ver `clip_audio`.
+   */
+  clip_fx?: "model" | "montage" | null;
   /** Escena del guion (`ScriptScene.id`) que cubre este plano. */
   scene_id?: string | null;
   /** Beats del guion (`ScriptBeat.id`) que cubre este plano. */

@@ -2,7 +2,7 @@
  * Tools del Director: doblaje multidioma (ver `docs/doblaje-y-voces.md` y `references/19-doblaje.md`).
  *
  * Los clips se generan una vez. Para otro idioma: se traduce cada frase (LLM, céntimos), el usuario la
- * revisa, se genera la voz de cada personaje en ese idioma con XTTS-v2 desde su muestra (~0,003 $ por
+ * revisa, se genera la voz de cada personaje en ese idioma con ElevenLabs Voice Clone v4 desde su muestra (~0,003 $ por
  * frase; NUNCA se crean voces en ElevenLabs) y el montaje coloca esas voces donde estaba la original,
  * sobre el fondo del clip sin voz.
  *
@@ -17,7 +17,7 @@
 import { z } from "zod";
 import { def, needSeries, budgetCap, isConfirmationMessage, outcomeToText, type ToolDef, type ToolContext, type ToolOutcome } from "./shared";
 import type { DialogueLine, MontageAmbience, Series, SeriesDub, Shot, StoryNode } from "@/lib/types";
-import { VOICE_CLONE_TTS_MODEL } from "@/lib/providers/vulcano";
+import { VOICE_CLONE_ENGINE, VOICE_CLONE_TTS_MODEL } from "@/lib/providers/vulcano";
 import {
   DUB_VOICE_COST_PER_LINE,
   activeDubJobsByLine,
@@ -57,14 +57,14 @@ export function langLabel(code: string): string {
 }
 
 /**
- * Valida el idioma de un doblaje NUEVO: BCP-47 válido, que lo hable XTTS-v2 y que no sea el idioma de la
- * serie (misma lengua base: XTTS no cambia de acento, solo de lengua). Pura (test en dub-tools.test.ts).
+ * Valida el idioma de un doblaje NUEVO: BCP-47 válido, que lo hable el motor de voz clonada y que no sea el idioma de la
+ * serie (misma lengua base: la voz clonada no cambia de acento, solo de lengua). Pura (test en dub-tools.test.ts).
  */
 export function validateDubLanguage(code: string, seriesLanguage: string | null | undefined, existing: { lang: string }[] = []): { lang: string } | { error: string } {
   const lang = canonicalLang(code);
   if (!lang) return { error: `«${code}» no es un código de idioma válido (usa BCP-47, p. ej. "fr-FR").` };
   if (!isXttsLanguage(lang)) {
-    return { error: `XTTS-v2 no habla ${langLabel(lang)} (${lang}). Idiomas posibles: inglés, español, francés, alemán, italiano, portugués, polaco, turco, ruso, neerlandés, checo, árabe, chino, japonés, húngaro, coreano e hindi.` };
+    return { error: `La voz clonada no habla ${langLabel(lang)} (${lang}). Idiomas posibles: inglés, español, francés, alemán, italiano, portugués, polaco, turco, ruso, neerlandés, checo, árabe, chino, japonés, húngaro, coreano e hindi.` };
   }
   if (baseLang(lang) === baseLang(seriesLanguage || "es-ES")) {
     return { error: `${langLabel(lang)} es el idioma de la serie (${seriesLanguage}): el original no se dobla.` };
@@ -350,7 +350,7 @@ export async function runGenerateDubVoices(i: z.infer<typeof GENERATE_DUB_VOICES
       status: "needs_confirmation",
       message:
         `**Voces del doblaje en ${langLabel(lang)} (${lang})**\n\n${table}\n\n` +
-        `Cada frase con la voz de su personaje (XTTS-v2 desde su muestra, sin crear voces). Cada toma se comprueba escuchándola y, si no dice el texto, se repite una vez (sin coste extra apreciable).`,
+        `Cada frase con la voz de su personaje (ElevenLabs Voice Clone v4 desde su muestra, sin crear voces). Cada toma se comprueba escuchándola y, si no dice el texto, se repite una vez (sin coste extra apreciable).`,
       cost_usd: cost,
       warnings,
       options: [
@@ -379,6 +379,7 @@ export async function runGenerateDubVoices(i: z.infer<typeof GENERATE_DUB_VOICES
         prompt: t.text,
         reference_audio_urls: [samples.get(l.id)!],
         language_code: lang,
+        engine: VOICE_CLONE_ENGINE,
         // Para `finalizeDubTake`: el texto de la toma (lo que queda en `voiced_text`) y el intento.
         dub_text: t.text,
         attempt: 1,
@@ -682,7 +683,7 @@ export const DUB_TOOLS: ToolDef[] = [
   def({
     name: "create_dub",
     description:
-      "Añade un doblaje de la serie a otro idioma (BCP-47, distinto del de la serie; los de XTTS-v2) y traduce con el LLM todas las " +
+      "Añade un doblaje de la serie a otro idioma (BCP-47, distinto del de la serie; inglés, español, francés, alemán, italiano, portugués, polaco, turco, ruso, neerlandés, checo, árabe, chino, japonés, húngaro, coreano o hindi) y traduce con el LLM todas las " +
       "frases de todos los episodios y los rótulos del montaje, ajustando cada frase a lo que dura la original, con nombres propios " +
       "intactos y el registro de cada personaje. Coste: céntimos (~0,05 $ por episodio): sin user_confirmed_cost devuelve el coste a " +
       "confirmar. Respeta las frases editadas a mano; al repetirla solo traduce lo que falte o cuya frase original cambió (retranslate:true " +
@@ -704,7 +705,7 @@ export const DUB_TOOLS: ToolDef[] = [
     name: "generate_dub_voices",
     description:
       "Genera las tomas de voz de un doblaje (DE PAGO: ~0,003 $ por frase), con confirmación del coste ANTES de encolar: cada frase con " +
-      "la voz de su personaje (o del narrador) clonada en cada llamada con XTTS-v2 desde la muestra de su ficha; NUNCA se crean voces en " +
+      "la voz de su personaje (o del narrador) clonada en cada llamada con ElevenLabs Voice Clone v4 (por Wiro) desde la muestra de su ficha; NUNCA se crean voces en " +
       "ElevenLabs. Solo encola las frases sin toma, con la toma vieja (cambió el texto) o fallida. Cada toma se limpia, se comprueba " +
       "transcribiéndola y se repite una vez si no dice el texto. Error si alguna frase no tiene personaje con voz. node_id limita a un episodio.",
     schema: GENERATE_DUB_VOICES_SCHEMA,

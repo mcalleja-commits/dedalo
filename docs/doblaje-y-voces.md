@@ -30,7 +30,7 @@ El montaje de cualquier versión mezcla lo mismo:
 **Cambio decidido tras la prueba (24-12-2026): el original suena con el audio del clip TAL CUAL** (voz,
 golpes y todo). La voz aislada solo sirve para MEDIR dónde empieza y acaba cada frase; de ahí salen los
 subtítulos exactos y la pista «Voces» del montaje (bloques visibles que no suenan, porque la voz ya está en
-el clip). En un doblaje, esa pista lleva la voz del personaje en el otro idioma (XTTS-v2 desde su muestra;
+el clip). En un doblaje, esa pista lleva la voz del personaje en el otro idioma (ElevenLabs Voice Clone v4 por Wiro desde su muestra;
 nunca se crean voces en ElevenLabs) y sí suena, sobre el fondo sin voz, colocada donde estaba la original.
 
 ## Piezas
@@ -51,7 +51,7 @@ nunca se crean voces en ElevenLabs) y sí suena, sobre el fondo sin voz, colocad
   cada frase.
 - Cada frase se corta en un fichero, que es la toma original:
   `line.takes[idioma] = { audio_url, shot_id, offset, duration, source: "clip" }`.
-- La narración en off ya es un fichero de XTTS-v2: es su toma (`source: "tts"`).
+- La narración en off ya es un fichero de voz clonada: es su toma (`source: "tts"`).
 - Si una frase no se oye (MATER bajita), queda marcada con un aviso y su subtítulo se estima, como hoy.
 
 ### 3. Montaje por idioma
@@ -70,7 +70,7 @@ nunca se crean voces en ElevenLabs) y sí suena, sobre el fondo sin voz, colocad
      quién habla;
    - nombres propios intactos;
    - se puede revisar y editar por idioma antes de generar las voces.
-2. **Voz** de cada frase con XTTS-v2 desde la muestra del personaje, en el idioma de destino. El efecto
+2. **Voz** de cada frase con ElevenLabs Voice Clone v4 (por Wiro) desde la muestra del personaje, en el idioma de destino. El efecto
    de la frase (radio, interfono…) lo pone el render, como hoy.
 3. **Encaje**: la toma doblada empieza donde la original.
    - Si dura más, se acelera hasta 1,15×.
@@ -133,7 +133,7 @@ Una serie puede estar en varios idiomas. Cada idioma es una entidad propia, el o
 | Separación de voz | Por medir en la prueba (céntimos por clip) |
 | STT con tiempos por palabra | < 0,05 $ |
 | Traducción con el LLM | ~0,05 $ por idioma |
-| XTTS-v2 | ~0,003 $ por frase → ~0,06 $ por idioma |
+| ElevenLabs Voice Clone v4 | ~0,005 $ por frase → ~0,10 $ por idioma |
 | Render | Gratis |
 
 ## Fases
@@ -161,7 +161,7 @@ Una serie puede estar en varios idiomas. Cada idioma es una entidad propia, el o
 - **Efectos bajo la voz** (`underVoiceEvents`): cuenta como golpe lo que deja la máscara cuando suena tan
   fuerte como la voz y sube de golpe. El doblaje lo repone con `MontageAmbience.dub_only` (impacto de
   ElevenLabs en cada golpe).
-- **XTTS-v2:**
+- **XTTS-v2 (histórico; descartado el 01-01-2027 por lento y con acento inglés, hoy ElevenLabs Voice Clone v4):**
   - con textos muy cortos alucina (repite la frase, mete ruido, añade 15-25 s de relleno), y puede
     comerse la segunda oración;
   - regla: la frase entera en una sola llamada, con comas en vez de puntos entre trozos cortos;

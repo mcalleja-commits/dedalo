@@ -21,9 +21,10 @@ import { buildDubMontage, type DubVoice } from "./dub-mix";
 import { probeClip, type ClipProbe } from "@/lib/merge";
 import type { CanvasDimensions } from "./overlays";
 import { generateTitleOverlay, generateSubtitleOverlay, generateStoryboardCard, subtitleCards } from "./overlays";
-import { syncVoices, clipSpans, type ClipAudioAnalysis } from "./voice-sync";
+import { syncVoices, clipSpans, SUBTITLE_TAIL_S, type ClipAudioAnalysis } from "./voice-sync";
 import { retimeAnchored } from "./anchors";
 import { analyzeClipAudio, measureLufs, gainToTarget } from "./audio-analysis";
+import { continueTrimSeconds } from "./continue-trim";
 
 const execFileAsync = promisify(execFile);
 const BIG_BUFFER = { maxBuffer: 128 * 1024 * 1024 };
@@ -45,6 +46,8 @@ export interface RenderOptions {
   lang?: string | null;
   /** Frases del episodio con sus traducciones (obligatorio con `lang`). */
   lines?: DialogueLine[] | null;
+  /** `ProductionSettings.clip_audio`: "native" (por defecto) = el audio del clip con sus efectos; "scene_mix" = de todos solo la voz. */
+  clipAudio?: "scene_mix" | "native" | null;
 }
 
 /** Resultado del render. */
@@ -87,6 +90,8 @@ export async function renderMontage(
   await mkdir(workDir, { recursive: true });
 
   try {
+    // -1. CONTINUACIONES: el arranque que repite el final del clip anterior se salta (ver continue-trim.ts).
+    montage = await autoTrimContinues(montage, clips, canvas, workDir, warnings);
     // 0. AUDIO REAL: baja cada clip una vez, mide si trae audio y dónde hay voz, y ajusta subtítulos
     //    y narración a esa voz (antes iban por estimación y la voz en off pisaba el diálogo).
     const analyses = await analyzeClips(montage, clips, workDir, warnings);
@@ -95,7 +100,7 @@ export async function renderMontage(
     // Rótulos, música y ambientes anclados a sus planos: segundos según la duración real de cada plano.
     montage = retimeAnchored(montage);
     const synced = syncVoices(montage, analyses);
-    montage = synced.montage;
+    montage = await narrationSubtitles(synced.montage, workDir);
     warnings.push(...synced.warnings);
     // DOBLAJE: sobre el original sincronizado (tramo exacto de cada voz), las tomas del idioma en su sitio.
     let dubVoices: DubVoice[] | null = null;
@@ -123,7 +128,7 @@ export async function renderMontage(
     // Duración en pantalla = material / velocidad (antes multiplicaba: a 0,8× el audio salía más corto y
     // el episodio se cortaba por el final).
     const totalDuration = clipSpans(montage).at(-1)?.to ?? 0;
-    await mixAudio(montage, clips, videoSegments, finalAudio, totalDuration, workDir, warnings, dubVoices);
+    await mixAudio(montage, clips, videoSegments, finalAudio, totalDuration, workDir, warnings, dubVoices, (opts.clipAudio ?? "native") === "scene_mix");
 
     // 5. UNIÓN: vídeo + audio → salida final
     await execFileAsync(
@@ -151,6 +156,79 @@ export async function renderMontage(
   } catch (error) {
     throw new Error(`Error al renderizar el montaje: ${(error as Error).message}`);
   }
+}
+
+/**
+ * Recorte automático de entrada en cada clip "continue" (31-12-2026): busca en sus primeros 2 s el fotograma
+ * que casa con el último que se ve del anterior y empieza ahí. Respeta un recorte puesto a mano (`in` > 0 que no
+ * es el automático) y nunca corta la primera frase del clip.
+ */
+async function autoTrimContinues(montage: EpisodeMontage, clips: ClipData[], canvas: CanvasDimensions, workDir: string, warnings: string[]): Promise<EpisodeMontage> {
+  const out = montage.clips.map((c) => ({ ...c }));
+  let changed = false;
+  for (let i = 1; i < out.length; i++) {
+    const mc = out[i];
+    const cd = clips.find((c) => c.shot.id === mc.shot_id);
+    const pd = clips.find((c) => c.shot.id === out[i - 1].shot_id);
+    if (!cd?.videoUrl || !pd?.videoUrl || (cd.shot.transition ?? "continue") !== "continue") continue;
+    const manual = mc.in > 0.001 && !(mc.auto_in != null && Math.abs(mc.in - mc.auto_in) < 0.005);
+    if (manual) continue;
+    try {
+      const a = path.join(workDir, `clip_${i - 1}.mp4`);
+      const b = path.join(workDir, `clip_${i}.mp4`);
+      if (!existsSync(a)) await downloadFile(pd.videoUrl, a);
+      if (!existsSync(b)) await downloadFile(cd.videoUrl, b);
+      const speech = stemsValid(cd.shot) ? cd.shot.audio_stems!.speech : [];
+      const maxTrim = speech.length ? Math.max(0, speech[0][0] - 0.15) : undefined;
+      const r = await continueTrimSeconds(a, out[i - 1].out, b, { aspect: canvas.width / canvas.height, maxTrim });
+      const next = r.trim > 0 && r.trim < mc.out - 1 ? r.trim : 0;
+      if (Math.abs(next - (mc.auto_in ?? 0)) > 0.005 || Math.abs(mc.in - next) > 0.005) {
+        mc.in = next;
+        mc.auto_in = next || null;
+        changed = true;
+      }
+      if (next) console.log(`[montage] clip ${i + 1} (continue): se salta ${next.toFixed(2)} s del arranque que repetía el final del anterior`);
+    } catch (e) {
+      warnings.push(`Clip ${i + 1}: no se pudo comprobar el arranque de la continuación (${String((e as Error).message ?? e).slice(0, 60)}).`);
+    }
+  }
+  return changed ? { ...montage, clips: out } : montage;
+}
+
+/**
+ * Subtítulos de las voces en off (31-12-2026), como el skill video-motion: de la primera a la última palabra
+ * medidas en SU audio (sin el silencio del principio y del final del TTS) + SUBTITLE_TAIL_S. Sustituyen a los
+ * de la pasada anterior (`narration_id`). Un diálogo en cuadro que coincida manda: la voz en off se corta antes.
+ */
+async function narrationSubtitles(montage: EpisodeMontage, workDir: string): Promise<EpisodeMontage> {
+  const own = montage.subtitles.filter((x) => !x.narration_id);
+  const added: EpisodeMontage["subtitles"] = [];
+  for (const n of montage.narration) {
+    if (!n.asset?.url || !n.text.trim()) continue;
+    const file = path.join(workDir, `narr_${n.id}.mp3`);
+    let a = 0;
+    let b = n.asset.duration_seconds ?? n.to - n.from;
+    try {
+      if (!existsSync(file)) await downloadFile(n.asset.url, file);
+      const sp = (await analyzeClipAudio(file)).speech;
+      if (sp.length) {
+        a = sp[0][0];
+        b = sp[sp.length - 1][1];
+      }
+    } catch {
+      // Sin medir: el tramo entero de la frase.
+    }
+    const from = Math.round((n.from + a) * 100) / 100;
+    const to = Math.round((n.from + b + SUBTITLE_TAIL_S) * 100) / 100;
+    if (to - from < 0.3) continue;
+    const speaker = n.speaker && n.speaker.toLowerCase() !== "narrador" ? n.speaker : null;
+    added.push({ id: `sub_${n.id}`, narration_id: n.id, line_id: n.line_id ?? null, shot_id: null, speaker, text: n.text, from, to, voice_from: from, voice_to: Math.round((n.from + b) * 100) / 100 });
+  }
+  const all = [...own, ...added].sort((x, y) => x.from - y.from);
+  for (let k = 1; k < all.length; k++) {
+    if (all[k].from < all[k - 1].to) all[k - 1] = { ...all[k - 1], to: Math.round(all[k].from * 100) / 100 };
+  }
+  return { ...montage, subtitles: all };
 }
 
 /** Narraciones con audio pero sin duración guardada: se bajan ya (el mix las reutiliza) y se miden. */
@@ -659,6 +737,7 @@ async function mixAudio(
   workDir: string,
   warnings: string[],
   dubVoices: DubVoice[] | null = null,
+  sceneMix = false,
 ): Promise<void> {
   const inputs: string[] = [];
   const fc: string[] = [];
@@ -672,7 +751,7 @@ async function mixAudio(
   let anyClipAudio = false;
   // Clips con diálogo (tienen subtítulo): su voz se iguala a la de los demás personajes.
   const spans = clipSpans(montage);
-  const hasDialogue = (i: number) => montage.subtitles.some((s) => s.from < spans[i].to && s.to > spans[i].from);
+  const hasDialogue = (i: number) => montage.subtitles.some((s) => !s.narration_id && s.from < spans[i].to && s.to > spans[i].from);
   for (let i = 0; i < montage.clips.length; i++) {
     const mc = montage.clips[i];
     const clipData = clips.find((c) => c.shot.id === mc.shot_id);
@@ -699,6 +778,26 @@ async function mixAudio(
       }
     }
 
+    // UNA SOLA PISTA DE SONIDO (31-12-2026, skill video-motion): en "scene_mix", o en un clip marcado
+    // `clip_fx: "montage"` porque el modelo le metió música (clip 6 de E2), del clip solo su VOZ aislada; sus
+    // efectos los pone el montaje. En un doblaje ese clip no aporta nada (la voz es la toma doblada).
+    if ((sceneMix || clipData?.shot.clip_fx === "montage") && hasAudio) {
+      const shot = clipData?.shot;
+      if (dub || !hasDialogue(i)) {
+        hasAudio = false;
+      } else if (shot && stemsValid(shot)) {
+        const voiceFile = path.join(workDir, `voice_${i}.mp3`);
+        try {
+          if (!existsSync(voiceFile)) await downloadFile(shot.audio_stems!.voice_url, voiceFile);
+          originalPath = voiceFile;
+        } catch {
+          warnings.push(`Clip ${i + 1}: no se pudo bajar su voz aislada; va con el audio original del clip.`);
+        }
+      } else {
+        warnings.push(`Clip ${i + 1}: sin voz separada; va con el audio original del clip (puede traer música o fondo del modelo).`);
+      }
+    }
+
     // DOBLAJE: el audio del clip es su FONDO sin voz (`audio_stems.background_url`). Su nivel se calcula
     // con el audio ORIGINAL del tramo: normalizar el fondo por su propia sonoridad subiría los restos de voz.
     let bgPath: string | null = null;
@@ -721,7 +820,8 @@ async function mixAudio(
         "-v", "error", "-y",
         "-ss", String(mc.in), "-t", String(mc.out - mc.in),
         "-i", src, "-vn",
-        "-af", `${tempo}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${segDuration.toFixed(3)}`,
+        // Fundido de 30 ms en cada borde: el fondo de cada clip es distinto y sin él el corte suena con un chasquido.
+        "-af", `${tempo}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${segDuration.toFixed(3)},afade=t=in:d=0.03,afade=t=out:st=${Math.max(0, segDuration - 0.03).toFixed(3)}:d=0.03`,
         "-ar", "48000", "-ac", "2", "-acodec", "pcm_s16le", dest,
       ], BIG_BUFFER);
       const extract = () => extractFrom(originalPath, audioPath);
@@ -731,7 +831,9 @@ async function mixAudio(
         // Una descarga corrupta (audio AAC ilegible) tumbaba todo el render (animático E1, 21-12-2026):
         // se descarga otra vez y, si sigue sin leerse, ese tramo va en silencio con aviso.
         try {
-          await downloadFile(clipData!.videoUrl!, originalPath);
+          // La voz aislada se vuelve a bajar de SU url (no la del vídeo encima del fichero de voz).
+          const isVoice = path.basename(originalPath).startsWith("voice_");
+          await downloadFile(isVoice ? clipData!.shot.audio_stems!.voice_url : clipData!.videoUrl!, originalPath);
           await extract();
         } catch {
           hasAudio = false;
@@ -872,17 +974,25 @@ async function mixAudio(
     const ambProbe = await probeClip(ambPath);
     const assetDuration = ambProbe.duration;
 
+    // Camas seguidas (una escena tras otra): se solapan y se funden en 1 s en vez de bajar a cero en el corte.
+    const isBed = amb.kind !== "shot_sfx";
+    const beds = montage.ambience.filter((x) => x !== amb && x.kind !== "shot_sfx" && x.asset?.url && !(x.dub_only && !dub));
+    const joinStart = isBed && beds.some((x) => Math.abs(x.to - amb.from) < 0.6);
+    const joinEnd = isBed && beds.some((x) => Math.abs(x.from - amb.to) < 0.6);
+    const ambFrom = joinStart ? Math.max(0, amb.from - 0.5) : amb.from;
+    const ambTo = joinEnd ? Math.min(totalDuration, amb.to + 0.5) : amb.to;
+
     // Si el asset es más corto que el tramo, usar aloop; si no, recortar
-    const targetDuration = amb.to - amb.from;
+    const targetDuration = ambTo - ambFrom;
     // Un efecto de plano nunca se repite en bucle (se oiría el golpe dos veces).
     if (assetDuration < targetDuration && amb.kind !== "shot_sfx") {
       // Bucle con aloop
       inputs.push("-i", ambPath);
       const loopCount = Math.ceil(targetDuration / assetDuration);
       const gain = ambLevel + (amb.gain_db ?? -14);
-      const delay = Math.round(amb.from * 1000);
-      const fadeIn = 1.5;
-      const fadeOut = Math.min(2.5, targetDuration / 3);
+      const delay = Math.round(ambFrom * 1000);
+      const fadeIn = joinStart ? 1.0 : 1.5;
+      const fadeOut = joinEnd ? 1.0 : Math.min(2.5, targetDuration / 3);
 
       fc.push(
         `[${inputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,aloop=loop=${loopCount - 1}:size=48000*2*${assetDuration.toFixed(2)},atrim=0:${targetDuration.toFixed(2)},afade=t=in:d=${fadeIn},afade=t=out:st=${(targetDuration - fadeOut).toFixed(2)}:d=${fadeOut},adelay=${delay}:all=1,apad=whole_dur=${totalDuration}[amb${inputIdx}]`,
@@ -891,10 +1001,10 @@ async function mixAudio(
       // Asset largo: recortar
       inputs.push("-i", ambPath);
       const gain = ambLevel + (amb.gain_db ?? -14);
-      const delay = Math.round(amb.from * 1000);
+      const delay = Math.round(ambFrom * 1000);
       // Un efecto de plano empieza en seco (el golpe va en el primer fotograma); el ambiente entra suave.
-      const fadeIn = amb.kind === "shot_sfx" ? 0.02 : 1.5;
-      const fadeOut = amb.kind === "shot_sfx" ? Math.min(0.3, targetDuration / 4) : Math.min(2.5, targetDuration / 3);
+      const fadeIn = amb.kind === "shot_sfx" ? 0.02 : joinStart ? 1.0 : 1.5;
+      const fadeOut = amb.kind === "shot_sfx" ? Math.min(0.3, targetDuration / 4) : joinEnd ? 1.0 : Math.min(2.5, targetDuration / 3);
 
       fc.push(
         `[${inputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,atrim=0:${targetDuration.toFixed(2)},afade=t=in:d=${fadeIn},afade=t=out:st=${(targetDuration - fadeOut).toFixed(2)}:d=${fadeOut},adelay=${delay}:all=1,apad=whole_dur=${totalDuration}[amb${inputIdx}]`,
@@ -971,9 +1081,9 @@ async function mixAudio(
 
     let k = 0;
     if (musicLabels.length > 0) {
-      // La música baja bajo la voz: ratio 4 con ataque rápido (la voz no se come el arranque de la
-      // frase) y liberación media; con ratio 2,5 la música tapaba el diálogo (QA E1, 22-12-2026).
-      fc.push(`[music_mix]${keyLabels[k++]}sidechaincompress=threshold=0.015:ratio=4:attack=40:release=900[music_ducked]`);
+      // La música baja bajo la voz, sin bombeo (31-12-2026): ratio 3 y liberación larga; el nivel de la música
+      // sube (gain_db −5) para que se oiga entre frases. Antes ratio 4 + −8 dB: «la música se oye poco».
+      fc.push(`[music_mix]${keyLabels[k++]}sidechaincompress=threshold=0.02:ratio=3:attack=60:release=1200[music_ducked]`);
       finalMusicLabel = "[music_ducked]";
     }
     if (ambienceLabels.length > 0) {

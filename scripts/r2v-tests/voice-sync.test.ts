@@ -47,7 +47,7 @@ const base = (over: Partial<EpisodeMontage>): EpisodeMontage => ({
   });
   const r = syncVoices(m, [{ has_audio: true, speech: [] }, { has_audio: true, speech: [[0.72, 2.54], [3.39, 4.66]] }]);
   const s = r.montage.subtitles[0];
-  assert.ok(Math.abs(s.from - 9.62) < 0.01, `entra con la voz (${s.from})`);
+  assert.ok(Math.abs(s.from - 9.72) < 0.01, `entra con la voz (${s.from})`);
   assert.ok(Math.abs(s.to - 14.0) < 0.01 || s.to <= 14, "no pasa del final del clip");
   assert.ok(s.to <= 14 && s.to >= 13.66, `sale al acabar la frase (${s.to})`);
   console.log("✓ el subtítulo entra y sale con la voz real del clip");
@@ -65,7 +65,7 @@ const base = (over: Partial<EpisodeMontage>): EpisodeMontage => ({
   const r = syncVoices(m, [{ has_audio: true, speech: [[0.5, 1.6], [1.8, 2.2], [3.4, 5.0]] }]);
   const [a, b] = r.montage.subtitles;
   assert.ok(a.from >= 0.39 && a.to <= b.from, "no se solapan");
-  assert.ok(Math.abs(b.from - 3.3) < 0.01, `la segunda entra con su voz (${b.from})`);
+  assert.ok(Math.abs(b.from - 3.4) < 0.01, `la segunda entra con su voz (${b.from})`);
   console.log("✓ dos frases en un clip, repartidas por el silencio más largo");
 }
 
@@ -163,8 +163,8 @@ console.log("voice-sync: OK");
   const r = syncVoices(m, [{ has_audio: true, speech: [] }, { has_audio: true, speech: [[1.9, 4.3], [4.5, 5.55]] }, { has_audio: true, speech: [[0.6, 5.5]] }]);
   const a = r.montage.subtitles.find((s) => s.id === "a")!;
   const mk = r.montage.subtitles.find((s) => s.id === "m")!;
-  assert.ok(Math.abs(a.from - 9.3) < 0.01 && a.to >= 13.4, `Aeron se queda con toda su voz (${a.from}-${a.to})`);
-  assert.ok(Math.abs(mk.from - 14.0) < 0.01 && mk.to >= 18.9, `Malakar va con la voz de su clip (${mk.from}-${mk.to})`);
+  assert.ok(Math.abs(a.from - 9.4) < 0.01 && a.to >= 13.39, `Aeron se queda con toda su voz (${a.from}-${a.to})`);
+  assert.ok(Math.abs(mk.from - 14.1) < 0.01 && mk.to >= 18.9, `Malakar va con la voz de su clip (${mk.from}-${mk.to})`);
   console.log("✓ el subtítulo sigue a su plano aunque cambien recortes o velocidades");
 }
 
@@ -180,7 +180,7 @@ console.log("voice-sync: OK");
     { has_audio: true, speech: [[0.3, 1.1], [2.3, 2.7], [3.7, 4.7]], texts: ["", "Elena.", "¿Eso es lo que creo que es?"] },
   ]);
   const s = r.montage.subtitles[0];
-  assert.ok(Math.abs(s.from - 20.2) < 0.01, `entra con «Elena», no con el ruido (${s.from})`);
+  assert.ok(Math.abs(s.from - 20.3) < 0.01, `entra con «Elena», no con el ruido (${s.from})`);
   assert.ok(s.to >= 22.7 && s.to <= 23, `sale al acabar la pregunta (${s.to})`);
   console.log("✓ con transcripción, el ruido previo no adelanta el subtítulo");
 }
@@ -200,9 +200,9 @@ console.log("voice-sync: OK");
     { has_audio: true, speech: [[1.1, 1.3], [3.2, 3.5], [5.2, 6.0], [6.6, 7.4]], texts: ["", "Se ha ido.", "Se ha cortado de golpe.", "Como si alguien colgara."] },
   ]);
   const [d, e] = r.montage.subtitles;
-  assert.ok(Math.abs(d.from - 33.1) < 0.01, `«Se ha ido» entra a 33,1 (${d.from})`);
+  assert.ok(Math.abs(d.from - 33.2) < 0.01, `«Se ha ido» entra a 33,2 (${d.from})`);
   assert.ok(d.to <= e.from, "no se solapan");
-  assert.ok(Math.abs(e.from - 35.1) < 0.01 && e.to >= 37.4, `Elena entra con su voz y dura hasta «colgara» (${e.from}-${e.to})`);
+  assert.ok(Math.abs(e.from - 35.2) < 0.01 && e.to >= 37.4, `Elena entra con su voz y dura hasta «colgara» (${e.from}-${e.to})`);
   console.log("✓ con transcripción, cada frase va donde se oye su texto");
 }
 

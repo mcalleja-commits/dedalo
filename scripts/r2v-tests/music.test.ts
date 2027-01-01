@@ -456,12 +456,13 @@ console.log("music: OK");
     assert.equal(r.extId, "42");
     assert.ok(calls[0].url.endsWith("/model/TextToVideo"), calls[0].url);
     const b = calls[0].body;
-    assert.equal(b.router_model, "wiro/voice-clone");
-    assert.equal(b.model, "wiro/voice-clone");
+    assert.equal(b.router_model, "elevenlabs/voice-clone-v4", "ElevenLabs Voice Clone v4, nunca XTTS (01-01-2027)");
+    assert.equal(b.model, "elevenlabs/voice-clone-v4");
     assert.deepEqual(b.reference_audios, ["https://cdn.example.com/narrador-ref.mp3"]);
     assert.equal(b.audio, undefined);
     assert.equal(b.asynchronous_method, true);
-    assert.deepEqual(b.extra_params, { language: "es", temp: "0.5" });
+    assert.deepEqual(b.extra_params, { model: "eleven_v4", outputFormat: "mp3_44100_128" });
+    assert.equal(vul.VOICE_CLONE_ENGINE, "elevenlabs/voice-clone-v4");
     assert.equal((b.config as Record<string, unknown>).provider, "wiroai");
     await assert.rejects(new vul.VulcanoAudioProvider().submit({ provider: "wiroai", model: vul.VOICE_CLONE_TTS_MODEL, prompt: "x" } as never), /muestra/);
   } finally {
